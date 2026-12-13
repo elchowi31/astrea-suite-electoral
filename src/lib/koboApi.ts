@@ -1,0 +1,34 @@
+// Cliente de la conexión con KoboToolbox. El navegador nunca recibe el token: todo pasa por /api/kobo/*.
+import {authenticatedFetch} from './firebase';
+import type {SurveyDefinition,SurveyResponse} from './surveys';
+
+export type KoboForm={uid:string;name:string;submissions:number;deployed:boolean;modified:string};
+export type KoboStatus={configured:boolean;connected:boolean;server?:string;error?:string};
+
+async function post<T>(path:string,body:Record<string,unknown>):Promise<T>{
+  const response=await authenticatedFetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let data:Record<string,unknown>={};
+  try{data=await response.json();}catch{}
+  if(!response.ok||data.success===false)throw Object.assign(new Error(String(data.error||`La conexión con Kobo respondió ${response.status}.`)),{configured:data.configured});
+  return data as T;
+}
+
+export async function koboStatus(tenantId:string):Promise<KoboStatus>{
+  try{return await post<KoboStatus>('/api/kobo/status',{tenantId});}
+  catch(error){const configured=(error as {configured?:boolean}).configured;return {configured:configured!==false&&configured!==undefined,connected:false,error:(error as Error).message};}
+}
+export const koboForms=(tenantId:string)=>post<{forms:KoboForm[]}>('/api/kobo/forms',{tenantId}).then(data=>data.forms);
+export const koboForm=(tenantId:string,uid:string)=>post<{survey:SurveyDefinition;warnings:string[];submissions:number}>('/api/kobo/form',{tenantId,uid});
+export const deployToKobo=(tenantId:string,survey:SurveyDefinition)=>post<{uid:string;url:string}>('/api/kobo/deploy',{tenantId,survey});
+
+/** Descarga todos los envíos por páginas (100 por solicitud). */
+export async function koboSubmissions(tenantId:string,uid:string,onPage?:(loaded:number,total:number)=>void){
+  const responses:SurveyResponse[]=[];
+  let start:number|null=0,total=0,pages=0;
+  while(start!==null&&pages<200){
+    const page:{count:number;nextStart:number|null;responses:SurveyResponse[]}=await post('/api/kobo/submissions',{tenantId,uid,start});
+    responses.push(...page.responses);total=page.count;start=page.nextStart;pages++;
+    onPage?.(responses.length,total);
+  }
+  return {responses,total,complete:start===null};
+}

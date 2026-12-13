@@ -1,0 +1,91 @@
+// Conexión con KoboToolbox (API v2) desde el servidor.
+// El token vive solo en variables de entorno del servidor; nunca llega al navegador.
+import {createHmac,createHash} from 'node:crypto';
+import {koboContentToSurvey,surveyToKoboContent,toSurveyResponse,validateSurveyDefinition,type KoboContent,type SurveyDefinition,type SurveyResponse} from '../lib/surveys.js';
+
+export const KOBO_SERVERS=['https://kf.kobotoolbox.org','https://eu.kobotoolbox.org'] as const;
+export const KOBO_PAGE_LIMIT=100;
+export type KoboConfig={server:string;token:string;tenants:Set<string>;salt:string};
+export class KoboError extends Error{constructor(message:string,readonly status=502){super(message);}}
+type FetchLike=(input:string,init?:RequestInit)=>Promise<Response>;
+type Options={fetchImpl?:FetchLike;sleep?:(ms:number)=>Promise<void>};
+
+/** Lee la configuración. Sin token, servidor permitido u organizaciones autorizadas, la conexión queda apagada. */
+export function koboConfig(env:Record<string,string|undefined>=process.env):KoboConfig|null{
+  const token=env.KOBO_API_TOKEN?.trim()||'';
+  const server=(env.KOBO_SERVER?.trim()||KOBO_SERVERS[0]).replace(/\/+$/,'');
+  const tenants=new Set((env.KOBO_TENANT_IDS||'').split(',').map(item=>item.trim()).filter(item=>/^[a-zA-Z0-9_-]{1,120}$/.test(item)));
+  if(!token||!(KOBO_SERVERS as readonly string[]).includes(server)||!tenants.size)return null;
+  const salt=env.KOBO_HASH_SALT?.trim()||createHash('sha256').update(`astrea-kobo-hogar:${token}`).digest('hex');
+  return {server,token,tenants,salt};
+}
+
+export const validAssetUid=(uid:unknown):uid is string=>typeof uid==='string'&&/^[A-Za-z0-9]{8,64}$/.test(uid);
+
+const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
+
+export async function koboRequest(config:KoboConfig,path:string,init:RequestInit={},options:Options={}):Promise<unknown>{
+  if(!path.startsWith('/api/v2/'))throw new KoboError('Ruta de Kobo no permitida.',400);
+  const fetchImpl=options.fetchImpl||fetch,sleep=options.sleep||wait;
+  for(let attempt=0;;attempt++){
+    let response:Response;
+    try{
+      response=await fetchImpl(`${config.server}${path}`,{...init,redirect:'manual',signal:AbortSignal.timeout(20_000),headers:{Accept:'application/json',...(init.body?{'Content-Type':'application/json'}:{}),...init.headers as Record<string,string>,Authorization:`Token ${config.token}`}});
+    }catch{
+      if(attempt<2){await sleep(800*2**attempt);continue;}
+      throw new KoboError('KoboToolbox no respondió a tiempo. Intente de nuevo en unos minutos.',504);
+    }
+    if(response.status>=300&&response.status<400)throw new KoboError('KoboToolbox redirigió la solicitud; revise KOBO_SERVER.',502);
+    if((response.status===429||response.status>=500)&&attempt<2){await sleep(1000*2**attempt);continue;}
+    if(response.status===401||response.status===403)throw new KoboError('El token de Kobo no tiene acceso a este proyecto. Revise KOBO_API_TOKEN en el servidor.',502);
+    if(response.status===404)throw new KoboError('Kobo no encontró ese formulario. Revise el identificador del proyecto.',404);
+    if(!response.ok)throw new KoboError(`KoboToolbox respondió con error ${response.status}.`,502);
+    if(response.status===204)return {};
+    try{return await response.json();}catch{throw new KoboError('KoboToolbox entregó una respuesta que no es JSON.',502);}
+  }
+}
+
+export async function koboStatus(config:KoboConfig,options:Options={}){
+  await koboRequest(config,'/api/v2/assets/?asset_type=survey&limit=1',{},options);
+  return {connected:true,server:config.server};
+}
+
+type AssetRow={uid?:string;name?:string;asset_type?:string;deployment__submission_count?:number;deployment__active?:boolean;has_deployment?:boolean;date_modified?:string};
+export async function listKoboForms(config:KoboConfig,options:Options={}){
+  const data=await koboRequest(config,'/api/v2/assets/?asset_type=survey&limit=100&ordering=-date_modified',{},options) as {results?:AssetRow[]};
+  return (data.results||[]).filter(row=>validAssetUid(row.uid)).map(row=>({uid:row.uid!,name:String(row.name||row.uid).slice(0,200),submissions:Number(row.deployment__submission_count)||0,deployed:row.deployment__active===true||row.has_deployment===true,modified:String(row.date_modified||'')}));
+}
+
+export async function getKoboForm(config:KoboConfig,uid:string,options:Options={}){
+  if(!validAssetUid(uid))throw new KoboError('Identificador de formulario de Kobo inválido.',422);
+  const asset=await koboRequest(config,`/api/v2/assets/${uid}/`,{},options) as {name?:string;content?:KoboContent;deployment__submission_count?:number};
+  if(!asset.content?.survey?.length)throw new KoboError('El formulario de Kobo no tiene preguntas.',422);
+  const {survey,warnings}=koboContentToSurvey(asset.content,String(asset.name||'Encuesta de KoboToolbox'));
+  return {survey:{...survey,externalId:uid} as SurveyDefinition,warnings,submissions:Number(asset.deployment__submission_count)||0};
+}
+
+/**
+ * Lee una página de envíos y devuelve solo respuestas sin datos personales.
+ * Los campos de vivienda (localidad, dirección, número de hogar) se convierten en una clave irreversible.
+ */
+export async function getKoboSubmissions(config:KoboConfig,uid:string,start:number,options:Options={}):Promise<{count:number;nextStart:number|null;responses:SurveyResponse[];survey:SurveyDefinition}>{
+  const {survey}=await getKoboForm(config,uid,options);
+  const offset=Number.isInteger(start)&&start>=0&&start<=1_000_000?start:0;
+  const data=await koboRequest(config,`/api/v2/assets/${uid}/data/?format=json&start=${offset}&limit=${KOBO_PAGE_LIMIT}`,{},options) as {count?:number;next?:string|null;results?:Record<string,unknown>[]};
+  const results=Array.isArray(data.results)?data.results:[];
+  const hash=(text:string)=>createHmac('sha256',config.salt).update(`${uid}:${text}`).digest('hex');
+  const responses=(await Promise.all(results.map(raw=>toSurveyResponse(raw,survey,{source:'kobo',hash})))).filter(Boolean) as SurveyResponse[];
+  const count=Number(data.count)||0;
+  const nextStart=data.next&&offset+results.length<count&&results.length?offset+results.length:null;
+  return {count,nextStart,responses,survey};
+}
+
+/** Crea el formulario en Kobo a partir de una encuesta de la app y lo deja publicado para recolectar. */
+export async function deployKoboForm(config:KoboConfig,survey:SurveyDefinition,options:Options={}){
+  const errors=validateSurveyDefinition(survey);
+  if(errors.length)throw new KoboError(errors[0],422);
+  const created=await koboRequest(config,'/api/v2/assets/',{method:'POST',body:JSON.stringify({name:survey.title.slice(0,200),asset_type:'survey',content:surveyToKoboContent(survey)})},options) as {uid?:string};
+  if(!validAssetUid(created.uid))throw new KoboError('Kobo no devolvió el identificador del nuevo formulario.',502);
+  await koboRequest(config,`/api/v2/assets/${created.uid}/deployment/`,{method:'POST',body:JSON.stringify({active:true})},options);
+  return {uid:created.uid,url:`${config.server}/#/forms/${created.uid}/summary`};
+}

@@ -7,7 +7,7 @@ export const MODULE_LABELS = {
   finances: 'Finanzas y aportes', costs_report: 'Control de gastos', candidates: 'Candidaturas',
   districts: 'Territorios y censo', proposals: 'Programa y propuestas', workspace: 'Google Workspace',
   drive: 'Archivo documental', tenants: 'Organizaciones', zone_projections: 'Proyección territorial',
-  simulator: 'Simulador electoral', ai: 'Asistente de análisis', login: 'Mi cuenta',
+  simulator: 'Simulador electoral', ai: 'Asistente de análisis', surveys: 'Encuestas y sondeos', login: 'Mi cuenta',
 } as const;
 export type ActiveTab = keyof typeof MODULE_LABELS;
 export type PageEntry = { tab: ActiveTab; scrollY: number };

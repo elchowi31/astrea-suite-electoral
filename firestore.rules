@@ -94,7 +94,7 @@ service cloud.firestore {
           'comites_coordinaciones', 'jornadas_operativas', 'solicitudes_recursos',
           'viajes_operativos', 'reportes_jornada', 'registros_jornada', 'capas_geograficas', 'bases_datos',
           'rutas_transporte_electoral', 'recorridos', 'eventos_workspace', 'simulaciones',
-          'analisis_ia', 'fuentes_estadisticas', 'equipo_campana']
+          'analisis_ia', 'fuentes_estadisticas', 'equipo_campana', 'encuestas', 'respuestas_encuesta']
         && profileExists() && canOperateTenant(me().tenantId)
         && recordId.split('--')[0] == me().tenantId
         && !exists(/databases/$(database)/documents/$(collectionName)/$(recordId));
@@ -786,6 +786,51 @@ service cloud.firestore {
         && request.resource.data.reviewed is bool && request.resource.data.revision is int
         && ((!exists(/databases/$(database)/documents/formularios_diseno/$(id)) && request.resource.data.revision==1)
           || (resource.data.tenantId == request.resource.data.tenantId && resource.data.ownerId == request.auth.uid && request.resource.data.revision == resource.data.revision+1));
+    }
+    // Encuestas y sondeos (app, KoboToolbox, Google Forms). Los datos personales no se guardan aquí.
+    function validSurvey(data, id) {
+      return data.keys().hasOnly(['id','tenantId','ownerId','title','status','source','externalId','definition','excludedIds','revision','createdAt','updatedAt','lastSync'])
+        && data.id == id && id.split('--')[0] == data.tenantId
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 200
+        && data.status in ['borrador','abierta','cerrada'] && data.source in ['app','kobo','google-forms','file']
+        && data.definition is map && data.definition.questions is list
+        && data.definition.questions.size() > 0 && data.definition.questions.size() <= 200
+        && data.excludedIds is list && data.excludedIds.size() <= 500
+        && data.revision is int && data.updatedAt is string && data.createdAt is string;
+    }
+    match /encuestas/{id} {
+      allow read: if canReadTenant(resource.data.tenantId);
+      allow create: if canOperateTenant(request.resource.data.tenantId) && validSurvey(request.resource.data, id)
+        && request.resource.data.ownerId == request.auth.uid && request.resource.data.revision == 1;
+      allow update: if canOperateTenant(resource.data.tenantId) && immutableTenant() && validSurvey(request.resource.data, id)
+        && request.resource.data.ownerId == resource.data.ownerId && request.resource.data.revision == resource.data.revision + 1;
+      allow delete: if canManageTenant(resource.data.tenantId);
+    }
+    function surveyOf(data) {
+      return get(/databases/$(database)/documents/encuestas/$(data.surveyId)).data;
+    }
+    function validSurveyResponse(data, id) {
+      return data.keys().hasOnly(['id','tenantId','surveyId','source','externalId','submittedAt','answers','householdKey','respondentId','createdAt'])
+        && data.id == id && id.split('--')[0] == data.tenantId
+        && data.surveyId is string && id.matches('^' + data.surveyId + '--.+')
+        && exists(/databases/$(database)/documents/encuestas/$(data.surveyId))
+        && surveyOf(data).tenantId == data.tenantId
+        && data.source in ['app','kobo','google-forms','file']
+        && data.externalId is string && data.externalId.size() <= 120
+        && data.submittedAt is string && data.answers is map && data.answers.size() <= 200
+        && data.createdAt is string;
+    }
+    match /respuestas_encuesta/{id} {
+      // Las respuestas se leen desde perfiles operativos; Consulta e Invitado solo responden sondeos abiertos.
+      allow read: if canOperateTenant(resource.data.tenantId);
+      allow create: if validSurveyResponse(request.resource.data, id) && (
+        (canOperateTenant(request.resource.data.tenantId) && request.resource.data.source != 'app')
+        || (sameTenant(request.resource.data.tenantId) && request.resource.data.source == 'app'
+          && request.resource.data.respondentId == request.auth.uid && surveyOf(request.resource.data).status == 'abierta'));
+      allow update: if canOperateTenant(resource.data.tenantId) && immutableTenant() && resource.data.source != 'app'
+        && validSurveyResponse(request.resource.data, id) && request.resource.data.surveyId == resource.data.surveyId
+        && request.resource.data.source == resource.data.source;
+      allow delete: if canManageTenant(resource.data.tenantId);
     }
     match /workspace_conexiones/{id} {
       allow get: if signedIn() && !exists(/databases/$(database)/documents/workspace_conexiones/$(id));
