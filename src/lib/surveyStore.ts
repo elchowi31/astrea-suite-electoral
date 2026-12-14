@@ -33,9 +33,11 @@ export function subscribeSurveys(tenantId:string,user:UserProfile,onData:(survey
   const tenant=where('tenantId','==',tenantId),owner=where('ownerId','==',user.uid);
   const scope=supervisesSurveys(user.role)?and(tenant):and(tenant,!operatesSurveys(user.role)?where('status','==','abierta'):
     candidateRole(user.role)&&user.assignedCandidateId?or(owner,where('candidateId','==',user.assignedCandidateId)):owner);
-  return onSnapshot(query(collection(db,'encuestas'),scope),
+  const global=user.role==='AdminGlobal';
+  const surveys=collection(db,'encuestas');
+  return onSnapshot(global?surveys:query(surveys,scope),
     snapshot=>onData(snapshot.docs.map(item=>item.data() as StoredSurvey)
-      .filter(s=>s.tenantId===tenantId&&(operatesSurveys(user.role)?canReadSurveyResults(user,s):s.status==='abierta'))
+      .filter(s=>global||(s.tenantId===tenantId&&(operatesSurveys(user.role)?canReadSurveyResults(user,s):s.status==='abierta')))
       .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))),
     error=>onError(`No se pudieron consultar las encuestas: ${error.message}`));
 }

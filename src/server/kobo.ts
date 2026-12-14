@@ -9,7 +9,7 @@ export const KOBO_PAGE_LIMIT=100;
 export type KoboConfig={server:string;token:string;tenants:Set<string>;salt:string};
 export class KoboError extends Error{constructor(message:string,readonly status=502){super(message);}}
 type FetchLike=(input:string,init?:RequestInit)=>Promise<Response>;
-type Options={fetchImpl?:FetchLike;sleep?:(ms:number)=>Promise<void>};
+type Options={fetchImpl?:FetchLike;sleep?:(ms:number)=>Promise<void>;retry?:boolean};
 
 /** Lee la configuración. Sin token, servidor permitido u organizaciones autorizadas, la conexión queda apagada. */
 export function koboConfig(env:Record<string,string|undefined>=process.env):KoboConfig|null{
@@ -23,7 +23,7 @@ export function koboConfig(env:Record<string,string|undefined>=process.env):Kobo
 
 export const validAssetUid=(uid:unknown):uid is string=>typeof uid==='string'&&/^[A-Za-z0-9]{8,64}$/.test(uid);
 
-function householdHash(config:KoboConfig,uid:string){
+export function householdHash(config:KoboConfig,uid:string){
   return (text:string)=>createHmac('sha256',config.salt).update(`${uid}:${text}`).digest('hex');
 }
 
@@ -37,11 +37,12 @@ export async function koboRequest(config:KoboConfig,path:string,init:RequestInit
     try{
       response=await fetchImpl(`${config.server}${path}`,{...init,redirect:'manual',signal:AbortSignal.timeout(20_000),headers:{Accept:'application/json',...(init.body?{'Content-Type':'application/json'}:{}),...init.headers as Record<string,string>,Authorization:`Token ${config.token}`}});
     }catch{
+      if(options.retry===false)throw new KoboError('No se pudo confirmar el registro del servicio. Consulte el estado antes de reintentar.',504);
       if(attempt<2){await sleep(800*2**attempt);continue;}
       throw new KoboError('KoboToolbox no respondió a tiempo. Intente de nuevo en unos minutos.',504);
     }
     if(response.status>=300&&response.status<400)throw new KoboError('KoboToolbox redirigió la solicitud; revise KOBO_SERVER.',502);
-    if((response.status===429||response.status>=500)&&attempt<2){await sleep(1000*2**attempt);continue;}
+    if(options.retry!==false&&(response.status===429||response.status>=500)&&attempt<2){await sleep(1000*2**attempt);continue;}
     if(response.status===401||response.status===403)throw new KoboError('El token de Kobo no tiene acceso a este proyecto. Revise KOBO_API_TOKEN en el servidor.',502);
     if(response.status===404)throw new KoboError('Kobo no encontró ese formulario. Revise el identificador del proyecto.',404);
     if(!response.ok)throw new KoboError(`KoboToolbox respondió con error ${response.status}.`,502);

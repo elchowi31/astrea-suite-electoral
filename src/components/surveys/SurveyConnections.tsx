@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {CloudDownload,FileUp,RefreshCw,Send} from 'lucide-react';
 import type {UserProfile} from '../../types';
-import {koboForm,koboForms,koboStatus,koboSubmissions,deployToKobo,followUp,type KoboForm,type KoboStatus} from '../../lib/koboApi';
+import {koboForm,koboForms,koboStatus,koboSubmissions,deployToKobo,followUp,koboReception,type KoboForm,type KoboStatus} from '../../lib/koboApi';
 import {FOLLOW_UP_PAGE_SIZE} from '../../lib/surveyFollowUp';
 import {currentWorkspaceApi,getWorkspaceAccessToken,signInWithGoogleWorkspace} from '../../lib/googleWorkspace';
 import {subscribeFormDesigns,type SavedFormDesign} from '../../lib/workspaceDrafts';
@@ -56,6 +56,15 @@ async function syncKobo(survey:StoredSurvey,onProgress:(text:string)=>void){
 export function SurveySyncPanel({survey,canManage}:{survey:StoredSurvey;canManage:boolean}){
   const [busy,setBusy]=useState(false),[progress,setProgress]=useState(''),[result,setResult]=useState(''),[error,setError]=useState('');
   const [kobo,setKobo]=useState<KoboStatus|null>(null);
+  const [automatic,setAutomatic]=useState<boolean|null>(null);
+  useEffect(()=>{
+    let live=true;
+    setAutomatic(null);
+    if(canManage&&survey.source==='kobo')void koboReception(survey.tenantId,survey.id)
+      .then(enabled=>{if(live)setAutomatic(enabled)})
+      .catch(e=>{if(live){setAutomatic(false);setError(message(e));}});
+    return ()=>{live=false;};
+  },[survey.id,survey.tenantId,survey.source,canManage]);
   useEffect(()=>{if(canManage&&survey.source==='app')void koboStatus(survey.tenantId).then(setKobo);},[canManage,survey.source,survey.tenantId]);
   const run=async(task:()=>Promise<string>)=>{setBusy(true);setError('');setResult('');try{setResult(await task());}catch(e){setError(message(e));}finally{setBusy(false);setProgress('');}};
   const importFile=(file:File)=>run(async()=>{
@@ -70,13 +79,25 @@ export function SurveySyncPanel({survey,canManage}:{survey:StoredSurvey;canManag
   const deploy=()=>run(async()=>{
     const created=await deployToKobo(survey.tenantId,survey.definition);
     await saveSurvey({...survey,source:'kobo',externalId:created.uid,definition:{...survey.definition,source:'kobo',externalId:created.uid}});
+    await koboReception(survey.tenantId,survey.id,true);
     return `Formulario publicado en KoboToolbox. Ábralo en ${created.url} para compartir el enlace o usarlo en KoboCollect.`;
   });
   return <section aria-labelledby="encuesta-conexiones" className="grid gap-3">
     <h3 id="encuesta-conexiones" className="text-sm font-bold">Conexiones y carga de respuestas</h3>
+    {survey.source==='kobo'&&canManage&&<div className="grid gap-2 rounded-lg border border-slate-700 p-3">
+      <strong className={automatic?'text-emerald-300':'text-slate-200'} role="status">
+        {automatic===null?'Verificando recepción de Kobo…':automatic?'Recepción automática activa':'Recepción automática sin confirmar'}
+      </strong>
+      {automatic?<p className="text-sm text-slate-300">Los envíos nuevos llegan aunque Astrea esté cerrada. Use la actualización manual para recuperar envíos anteriores o correcciones.</p>:
+        automatic===false&&<button type="button" disabled={busy} className="compact-button is-primary" onClick={()=>run(async()=>{
+          const enabled=await koboReception(survey.tenantId,survey.id,true);
+          setAutomatic(enabled);
+          return enabled?'Kobo enviará los registros nuevos a esta encuesta.':'No se confirmó la recepción automática.';
+        })}>Activar recepción automática</button>}
+    </div>}
     {survey.lastSync&&<p className="text-xs text-slate-400">Última carga: {new Date(survey.lastSync.at).toLocaleString('es-CO')} desde {survey.lastSync.origin}: {survey.lastSync.imported} de {survey.lastSync.received} registros.</p>}
     <div className="module-actions">
-      {survey.source==='kobo'&&canManage&&<button type="button" className="compact-button is-primary" disabled={busy} onClick={()=>run(()=>syncKobo(survey,setProgress))}><RefreshCw size={16}/>Sincronizar con Kobo</button>}
+      {survey.source==='kobo'&&canManage&&<button type="button" className="compact-button" disabled={busy} onClick={()=>run(()=>syncKobo(survey,setProgress))}><RefreshCw size={16}/>Actualizar historial de Kobo</button>}
       {survey.source==='google-forms'&&<button type="button" className="compact-button is-primary" disabled={busy} onClick={()=>run(()=>syncGoogle(survey,setProgress))}><RefreshCw size={16}/>Sincronizar con Google Forms</button>}
       <label className="compact-button cursor-pointer"><FileUp size={16}/>Cargar exportación (XLSX o CSV)<input type="file" accept=".xlsx,.xls,.csv,.json" className="sr-only" disabled={busy} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void importFile(file);}}/></label>
       {survey.source==='app'&&canManage&&kobo?.connected&&<button type="button" className="compact-button" disabled={busy} onClick={()=>{if(window.confirm('Se creará y publicará un formulario nuevo en la cuenta de KoboToolbox de la organización. ¿Continuar?'))void deploy();}}><Send size={16}/>Publicar en KoboToolbox</button>}
@@ -101,9 +122,10 @@ export function SurveyImportPanel({user,tenantId,canManage,onCreated}:{user:User
     const {survey:definition,warnings:found}=await koboForm(tenantId,form.uid);
     setWarnings(found);
     const stored=await create(definition,'kobo',form.uid);
+    const connected=await koboReception(stored.tenantId,stored.id,true).catch(()=>false);
     const sync=await syncKobo(stored,setProgress);
     onCreated(stored);
-    return `«${definition.title}» quedó en la plataforma. ${sync}`;
+    return `«${definition.title}» quedó en la plataforma. ${sync}`+(connected?'':' Revise la recepción automática en Conexiones.');
   });
   const importGoogle=(formId:string)=>run(async()=>{
     const api=await googleApi();
@@ -121,7 +143,7 @@ export function SurveyImportPanel({user,tenantId,canManage,onCreated}:{user:User
     {canManage&&<div className="grid gap-2 rounded-lg border border-slate-700 p-3">
       <p className="text-sm font-semibold">KoboToolbox</p>
       {!kobo&&<p className="compact-state">Comprobando la conexión…</p>}
-      {kobo&&!kobo.configured&&<p className="compact-state is-warning">La conexión con KoboToolbox aún no está configurada en el servidor. El administrador técnico debe definir las variables KOBO_API_TOKEN y KOBO_TENANT_IDS en el despliegue (ver docs/ENCUESTAS-Y-KOBO.md). Mientras tanto puede cargar la exportación en Excel de Kobo dentro de una encuesta.</p>}
+      {kobo&&!kobo.configured&&<p className="text-sm text-slate-400">Esta organización aún no tiene una cuenta de Kobo conectada. Puede consultar las encuestas guardadas y crear sondeos internos.</p>}
       {kobo?.configured&&!kobo.connected&&<p className="compact-alert">{kobo.error||'No fue posible conectar con KoboToolbox.'}</p>}
       {kobo?.connected&&<>
         <button type="button" className="compact-button justify-self-start" disabled={busy} onClick={()=>run(async()=>{const list=await koboForms(tenantId);setForms(list);return list.length?`${list.length} formularios encontrados.`:'La cuenta de Kobo no tiene formularios.';})}><CloudDownload size={16}/>Ver formularios de Kobo</button>

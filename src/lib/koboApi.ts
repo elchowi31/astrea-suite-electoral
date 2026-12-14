@@ -19,6 +19,8 @@ export async function koboStatus(tenantId:string):Promise<KoboStatus>{
   catch(error){const configured=(error as {configured?:boolean}).configured;return {configured:configured!==false&&configured!==undefined,connected:false,error:(error as Error).message};}
 }
 export const koboForms=(tenantId:string)=>post<{forms:KoboForm[]}>('/api/kobo/forms',{tenantId}).then(data=>data.forms);
+export const koboReception=(tenantId:string,surveyId:string,enable=false)=>
+  post<{active:boolean}>('/api/kobo/automatico',{tenantId,surveyId,enable}).then(data=>data.active===true);
 export async function followUp(tenantId:string,surveyId:string,input:FollowUpRequest){
   const {cards}=await post<FollowUpResult>('/api/kobo/seguimiento',{...input,tenantId,surveyId});
   const ids='ids' in input?input.ids:[input.id];

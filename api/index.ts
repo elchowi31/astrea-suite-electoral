@@ -5,6 +5,7 @@ import {generateWorkspaceJson} from '../src/server/workspaceAi.js';
 import {parseSuggestedForm} from '../src/lib/formDesign.js';
 import {KoboError,deployKoboForm,getKoboForm,getKoboSubmissions,koboConfig,koboStatus,listKoboForms,validAssetUid} from '../src/server/kobo.js';
 import {surveyFollowUp} from '../src/server/surveyFollowUp.js';
+import {connectKobo,receiveKobo,receptionContext,verifyKoboNotification} from '../src/server/koboReception.js';
 import type {SurveyDefinition} from '../src/lib/surveys.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Buffer } from 'node:buffer';
@@ -135,11 +136,11 @@ export async function authorize(req: ApiRequest, res: ServerResponse) {
 }
 
 // Orígenes de la app instalada (Capacitor). La API se autoriza con token Bearer, no con cookies.
-export const KOBO_ROUTES = ['/api/kobo/status', '/api/kobo/forms', '/api/kobo/form', '/api/kobo/submissions', '/api/kobo/deploy', '/api/kobo/seguimiento'];
+export const KOBO_ROUTES = ['/api/kobo/status', '/api/kobo/forms', '/api/kobo/form', '/api/kobo/submissions', '/api/kobo/deploy', '/api/kobo/seguimiento','/api/kobo/automatico'];
 const KOBO_ROLES = ['AdminTenant', 'Gobernador', 'Diputado', 'Alcalde', 'Concejal', 'JefePolitico'];
 
 /** Kobo usa un token compartido: solo perfiles directivos de organizaciones autorizadas en KOBO_TENANT_IDS. */
-async function handleKobo(pathname: string, user: TokenPayload, token: string, body: Record<string, unknown>, res: ServerResponse) {
+async function handleKobo(pathname: string, user: TokenPayload, token: string, body: Record<string, unknown>, res: ServerResponse,oidc:string) {
   const profile = await readAuthorizedDocument(`usuarios/${encodeURIComponent(user.sub)}`, token);
   const admin = isPlatformAdminClaims(user as unknown as Record<string, unknown>);
   const tenantId = typeof body.tenantId === 'string' ? body.tenantId : '';
@@ -150,10 +151,18 @@ async function handleKobo(pathname: string, user: TokenPayload, token: string, b
   if(!admin&&profile?.role!=='AdminTenant'&&pathname!=='/api/kobo/seguimiento')
     return json(res,403,{success:false,error:'El catálogo compartido de Kobo requiere administración de la organización.'});
   const config = koboConfig();
+  if(pathname==='/api/kobo/status'&&!config?.tenants.has(tenantId))
+    return json(res,200,{success:true,configured:false,connected:false});
+  if(pathname==='/api/kobo/automatico'&&!config)return json(res,503,{success:false,error:'No hay una cuenta de Kobo conectada.'});
   if(pathname==='/api/kobo/seguimiento'&&!config)return json(res,503,{success:false,error:'La conexión de Kobo no está disponible.'});
   if (!config) return json(res, 200, { success: true, configured: false, connected: false });
-  if (!config.tenants.has(tenantId)) return json(res, 403, { success: false, configured: true, error: 'Esta organización no está autorizada para la conexión con Kobo (KOBO_TENANT_IDS).' });
+  if (!config.tenants.has(tenantId)) return json(res, 403, { success: false, configured: false, error: 'Esta organización no tiene una cuenta de Kobo conectada.' });
   try {
+    if(pathname==='/api/kobo/automatico'){
+      const ctx=await receptionContext(FIREBASE_PROJECT_ID,FIRESTORE_DATABASE_ID,config,oidc);
+      const result=await connectKobo(ctx,tenantId,String(body.surveyId||''),body.enable===true);
+      return json(res,200,{success:true,...result});
+    }
     if (pathname === '/api/kobo/seguimiento') {
       const result=await surveyFollowUp({projectId:FIREBASE_PROJECT_ID,databaseId:FIRESTORE_DATABASE_ID,
         userId:user.sub,token,admin,tenantId,config,profile},body);
@@ -170,6 +179,8 @@ async function handleKobo(pathname: string, user: TokenPayload, token: string, b
       return json(res, 200, { success: true, ...await deployKoboForm(config, survey) });
     }
   } catch (error) {
+    if(pathname==='/api/kobo/automatico'&&!(error instanceof KoboError))
+      return json(res,503,{success:false,error:'No se pudo verificar la conexión de recepción con Firestore.'});
     if (error instanceof KoboError) return json(res, error.status, { success: false, error: error.message });
     if (pathname === '/api/kobo/seguimiento') return json(res,503,{success:false,error:'No fue posible verificar el seguimiento. Actualice los datos antes de reintentar.'});
     throw error;
@@ -195,6 +206,23 @@ export default async function handler(req: ApiRequest, res: ServerResponse) {
     return json(res, 200, { status: 'ok', service: 'Astrea Suite Electoral API', release: process.env.VERCEL_GIT_COMMIT_SHA || 'local', timestamp: new Date().toISOString(), checks: { http: 'ok', firestore: 'not_checked', google: 'not_checked', ai: 'not_checked' }, rateLimitScope: {general:'process',ai:'shared-user-firestore'}, note: 'Este endpoint acredita la ejecución HTTP; no comprueba dependencias remotas.' });
   }
   if (!pathname.startsWith('/api/')) return json(res, 404, { success: false, error: 'Ruta no encontrada.' });
+  const oidc=String(req.headers['x-vercel-oidc-token']||'');
+  if(pathname==='/api/kobo/recibir'){
+    if(req.method!=='POST')return json(res,405,{success:false});
+    const config=koboConfig();
+    const id=config&&verifyKoboNotification(config,req.headers['x-astrea-kobo']);
+    if(!config||!id)return json(res,401,{success:false});
+    if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return json(res,415,{success:false});
+    try{
+      const payload=await parseBody(req);
+      const ctx=await receptionContext(FIREBASE_PROJECT_ID,FIRESTORE_DATABASE_ID,config,oidc);
+      await receiveKobo(ctx,id,payload);
+      return json(res,200,{success:true});
+    }catch(error){
+      const status=error instanceof KoboError&&[403,422].includes(error.status)?error.status:503;
+      return json(res,status,{success:false});
+    }
+  }
   const routes = ['/api/ai/analyze-document', '/api/ai/generate-speech', '/api/ai/electoral-strategy', '/api/ai/form-design', '/api/ai/operational-summary', '/api/agent/turn', '/api/maps/import-link', ...KOBO_ROUTES];
   if (!routes.includes(pathname)) return json(res, 404, { success: false, error: 'Ruta no encontrada.' });
   const user = await authorize(req, res);
@@ -221,7 +249,7 @@ export default async function handler(req: ApiRequest, res: ServerResponse) {
       try{return json(res,200,{success:true,kml:await fetchGoogleMapKml(String(body.link||''))});}
       catch(error){return json(res,422,{success:false,error:(error as Error).message});}
     }
-    if(KOBO_ROUTES.includes(pathname))return handleKobo(pathname,user,token,body,res);
+    if(KOBO_ROUTES.includes(pathname))return handleKobo(pathname,user,token,body,res,oidc);
     if(pathname==='/api/agent/turn'){
       const profile=await readAuthorizedDocument(`usuarios/${encodeURIComponent(user.sub)}`,token);
       const admin=isPlatformAdminClaims(user as unknown as Record<string,unknown>);
