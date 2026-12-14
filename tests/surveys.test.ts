@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {koboContentToSurvey,surveyToKoboContent,toSurveyResponse,summarizeSurvey,dedupeResponses,failedChecks,validateSurveyDefinition,validateAnswers,isQuestionVisible,googleFormToSurvey,googleResponseRecord,recordFromExportRow,sha256Hex,type SurveyResponse} from '../src/lib/surveys';
+import {applySavedPrivacy,optionsFromLabels,koboContentToSurvey,surveyToKoboContent,toSurveyResponse,summarizeSurvey,dedupeResponses,failedChecks,validateSurveyDefinition,validateAnswers,isQuestionVisible,googleFormToSurvey,googleResponseRecord,recordFromExportRow,sha256Hex,type SurveyResponse} from '../src/lib/surveys';
 import {PAVING_SATISFACTION_TEMPLATE,SURVEY_TEMPLATES} from '../src/lib/surveyTemplates';
 import {KOBO_PAVING_CONTENT,koboSubmission} from './fixtures/koboPavingForm';
 
@@ -127,4 +127,22 @@ test('invalid survey definitions are explained in plain Spanish',()=>{
   assert.ok(errors.some(e=>e.includes('nombre interno')));
   assert.ok(errors.some(e=>e.includes('entre 2 y 100 opciones')));
   assert.ok(errors.some(e=>e.includes('clave de hogar')));
+});
+
+test('Google checkbox answers with a single option keep the whole option',async()=>{
+  const {survey}=googleFormToSurvey({formId:'f1',info:{title:'Servicios'},items:[{title:'Servicios',questionItem:{question:{questionId:'aa11',choiceQuestion:{type:'CHECKBOX',options:[{value:'Agua potable'},{value:'Vías'}]}}}},{title:'Barrio',questionItem:{question:{questionId:'bb22',choiceQuestion:{type:'RADIO',options:[{value:'Centro'},{value:'Norte'}]}}}}]});
+  const record=googleResponseRecord({responseId:'r9',answers:{aa11:{textAnswers:{answers:[{value:'Agua potable'}]}},bb22:{textAnswers:{answers:[{value:'Centro'}]}}}});
+  const response=await toSurveyResponse(record,survey,{source:'google-forms',hash:sha256Hex});
+  assert.deepEqual(response?.answers,{g_aa11:['Agua potable'],g_bb22:'Centro'});
+});
+
+test('questions marked personal in the platform are dropped from imported answers',()=>{
+  const survey={title:'T',description:'',sections:[],source:'kobo' as const,questions:[{name:'barrio',label:'Barrio',type:'text' as const,required:false},{name:'apodo',label:'Cómo le dicen',type:'text' as const,required:false,personal:true}]};
+  const result=applySavedPrivacy(survey,{id:'1',submittedAt:'2026-12-01T00:00:00Z',source:'kobo',answers:{barrio:'Centro',apodo:'Dato privado'}});
+  assert.deepEqual(result.answers,{barrio:'Centro'});
+});
+
+test('editing option labels keeps existing option codes',()=>{
+  const previous=[{value:'Sí',label:'Sí'},{value:'No',label:'No'},{value:'nsnr',label:'No sabe'}];
+  assert.deepEqual(optionsFromLabels(['Sí','No','No sabe / no responde','Tal vez'],previous),[{value:'Sí',label:'Sí'},{value:'No',label:'No'},{value:'nsnr',label:'No sabe / no responde'},{value:'tal_vez',label:'Tal vez'}]);
 });

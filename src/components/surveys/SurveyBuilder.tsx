@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {ArrowDown,ArrowUp,Plus,Trash2} from 'lucide-react';
-import {SURVEY_QUESTION_TYPES,SURVEY_TYPE_LABELS,slugName,validateSurveyDefinition,ratingOptions,type SurveyDefinition,type SurveyQuestion,type SurveyQuestionType} from '../../lib/surveys';
+import {SURVEY_QUESTION_TYPES,SURVEY_TYPE_LABELS,optionsFromLabels,validateSurveyDefinition,ratingOptions,type SurveyDefinition,type SurveyQuestion,type SurveyQuestionType} from '../../lib/surveys';
 
 const CHOICE_TYPES:SurveyQuestionType[]=['single','multiple','dropdown'];
 const EDITABLE_TYPES=SURVEY_QUESTION_TYPES.filter(type=>type!=='calculated');
@@ -25,11 +25,7 @@ export function SurveyBuilder({initial,onSave,onCancel,busy}:{initial:SurveyDefi
     const q=survey.questions[index];
     updateQuestion(index,{type,options:CHOICE_TYPES.includes(type)?(q.options?.length?q.options:[{value:'opcion_1',label:'Opción 1'},{value:'opcion_2',label:'Opción 2'}]):type==='rating'?ratingOptions():undefined});
   };
-  const setOptions=(index:number,text:string)=>{
-    const labels=text.split('\n').map(line=>line.trim()).filter(Boolean).slice(0,100);
-    const taken=new Set<string>();
-    updateQuestion(index,{options:labels.map(label=>{const value=uniqueName(slugName(label,'opcion'),taken);taken.add(value);return {value,label};})});
-  };
+  const setOptions=(index:number,text:string)=>updateQuestion(index,{options:optionsFromLabels(text.split('\n'),survey.questions[index].options)});
   const save=()=>{
     const clean:SurveyDefinition={...survey,title:survey.title.trim(),questions:survey.questions.map(q=>({...q,label:q.label.trim()}))};
     const problems=validateSurveyDefinition(clean);

@@ -361,6 +361,36 @@ function numericId(value: string): number {
 }
 
 /** Conserva el envío más reciente de cada hogar (empate: el identificador mayor), como el tablero de Kobo. */
+/**
+ * Aplica la definición guardada en la plataforma a respuestas que vienen de fuera: elimina las preguntas
+ * marcadas como dato personal (aunque Kobo o Google no las reconozcan así) y los avisos.
+ */
+export function applySavedPrivacy(survey: SurveyDefinition, response: SurveyResponse): SurveyResponse {
+  const blocked = new Set(survey.questions.filter(q => q.personal || q.type === 'note').map(q => q.name));
+  if (!blocked.size) return response;
+  return { ...response, answers: Object.fromEntries(Object.entries(response.answers).filter(([name]) => !blocked.has(name))) as Record<string, SurveyAnswer> };
+}
+
+/** Conserva los códigos de opción existentes al editar etiquetas, para no romper respuestas ni condiciones. */
+export function optionsFromLabels(labels: string[], previous: SurveyOption[] = []): SurveyOption[] {
+  const clean = labels.map(label => label.trim()).filter(Boolean).slice(0, 100);
+  const byLabel = new Map(previous.map(o => [normalizeKeyText(o.label), o.value]));
+  const kept = new Set(clean.map(label => byLabel.get(normalizeKeyText(label))).filter((v): v is string => !!v));
+  const taken = new Set<string>(kept);
+  return clean.map((label, index) => {
+    let value = byLabel.get(normalizeKeyText(label));
+    // Una etiqueta corregida en la misma línea conserva el código que tenía esa línea.
+    if (!value && previous[index] && !kept.has(previous[index].value) && !taken.has(previous[index].value)) value = previous[index].value;
+    if (!value) {
+      const base = slugName(label, 'opcion');
+      value = base; let i = 2;
+      while (taken.has(value)) value = `${base.slice(0, 58)}_${i++}`;
+    }
+    taken.add(value);
+    return { value, label };
+  });
+}
+
 export function dedupeResponses(responses: SurveyResponse[]): { kept: SurveyResponse[]; duplicates: number } {
   const byHousehold = new Map<string, SurveyResponse>(), loose: SurveyResponse[] = [];
   for (const response of responses) {
@@ -519,7 +549,8 @@ export function googleResponseRecord(response: GoogleFormResponse): Record<strin
   const record: Record<string, unknown> = { _id: response.responseId, _submission_time: response.lastSubmittedTime || response.createTime };
   for (const [questionId, answer] of Object.entries(response.answers || {})) {
     const values = (answer.textAnswers?.answers || []).map(item => item.value || '').filter(Boolean);
-    record[`g_${questionId}`.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 64)] = values.length > 1 ? values : values[0] ?? null;
+    // Se conserva la lista aunque tenga un solo valor: una casilla «Agua potable» no debe partirse por espacios.
+    record[`g_${questionId}`.replace(/[^A-Za-z0-9_]/g, '_').slice(0, 64)] = values.length ? values : null;
   }
   return record;
 }

@@ -2,7 +2,7 @@
 import {collection,doc,onSnapshot,query,runTransaction,setDoc,where,writeBatch,deleteDoc} from 'firebase/firestore';
 import {auth,db} from './firebase';
 import {requireOnlineMutation} from './offlineMutations';
-import type {SurveyAnswer,SurveyDefinition,SurveyResponse,SurveySource} from './surveys';
+import {applySavedPrivacy,type SurveyAnswer,type SurveyDefinition,type SurveyResponse,type SurveySource} from './surveys';
 
 export type SurveyStatus='borrador'|'abierta'|'cerrada';
 export const SURVEY_STATUS_LABELS:Record<SurveyStatus,string>={borrador:'Borrador',abierta:'Abierta para responder',cerrada:'Cerrada'};
@@ -86,7 +86,9 @@ export async function saveImportedResponses(survey:StoredSurvey,responses:Survey
   let saved=0;
   for(let start=0;start<responses.length;start+=400){
     const batch=writeBatch(db);
-    for(const response of responses.slice(start,start+400)){
+    for(const incoming of responses.slice(start,start+400)){
+      // La clasificación de datos personales guardada en la plataforma manda sobre la del origen.
+      const response=applySavedPrivacy(survey.definition,incoming);
       const externalId=response.externalId||response.id;
       const record:StoredSurveyResponse=clean({id:responseDocId(survey.id,response.source,externalId),tenantId:survey.tenantId,surveyId:survey.id,source:response.source,externalId,submittedAt:response.submittedAt,answers:response.answers,...(response.householdKey?{householdKey:response.householdKey}:{}),createdAt:now});
       batch.set(doc(db,'respuestas_encuesta',record.id),record);
