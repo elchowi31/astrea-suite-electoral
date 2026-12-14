@@ -52,15 +52,6 @@ Sin estas variables el módulo funciona igual para encuestas creadas en la app, 
 - La población suma las personas declaradas por hogar. El desglose suma las cantidades de cada grupo de edad y sexo, sin volver a contar subtotales. Las diferencias generan avisos sin excluir respuestas.
 - Cada opción múltiple cuenta una vez por envío. Los porcentajes pueden sumar más del 100 %. «Sin base» indica que faltan datos válidos. Los resultados describen la muestra y no se extrapolan al municipio.
 
-## Ver los envíos en el mapa
-
-1. Abra **Ubicaciones** y pulse **Encuestas** en la barra superior (perfiles operativos y directivos).
-2. Elija la encuesta. Cada envío con respuesta de «Ubicación GPS» aparece como un punto rosado. Si el formulario tiene varias preguntas de ubicación, elija cuál usar.
-3. Filtre por fechas, origen (Kobo, app, Google Forms, archivo) o por las respuestas de una o varias preguntas. Los filtros son los mismos del tablero gerencial: se retiran las pruebas y se conserva el envío más reciente de cada hogar.
-4. Toque un punto o un envío de la lista para abrir su ficha con los datos enviados. Si varios envíos comparten el punto, la ficha permite pasar de uno a otro. **Encuadrar envíos** ajusta el mapa a los resultados.
-
-La ficha no muestra datos personales (no se guardan) ni identificadores del encuestador. La ubicación es la guardada en la plataforma, redondeada a unos 100 metros. Los envíos sin ubicación se cuentan aparte.
-
 ## Archivos
 
 - `src/lib/surveys.ts`: modelo, conversión Kobo/Google Forms, privacidad, validación y resúmenes.
@@ -69,5 +60,4 @@ La ficha no muestra datos personales (no se guardan) ni identificadores del encu
 - `src/components/surveys/`: pantallas del módulo.
 - `firestore.rules`: permisos de `encuestas` y `respuestas_encuesta`.
 - `src/lib/surveyAnalytics.ts` y `src/lib/surveyExport.ts` contienen los cálculos y la exportación.
-- `src/lib/surveyMap.ts` y `src/components/surveys/SurveyMapLayer.tsx`: capa de encuestas del mapa de Ubicaciones (prueba en `tests/surveyMap.test.ts`).
 - Las pruebas están en `tests/surveyAnalytics.test.ts`, `tests/surveys.test.ts`, `tests/kobo.test.ts` y `tests/firestore.rules.test.ts`.
