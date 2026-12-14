@@ -11,7 +11,7 @@ export const SATISFACTION = [
   {label:'Satisfechos · 4–5',values:['4','5']},
 ];
 export type FollowUpRequest =
-  | {action:'list'; ids:string[]}
+  | {action:'list'|'register'; ids:string[]}
   | {action:'detail'; id:string}
   | {action:'grant'; id:string; revision:number; evidence:string; confirmed:boolean; phone:boolean; visit:boolean}
   | {action:'revoke'; id:string; revision:number};
@@ -19,7 +19,7 @@ export type VisitPoint = Coordinate & {accuracy?:number};
 export type FollowUpCard = {
   id:string; revision:number; state:'pending'|'active'|'revoked'; name?:string;
   phoneAllowed?:boolean; visitAllowed?:boolean; phone?:string; location?:VisitPoint;
-  problem?:string;
+  problem?:string; automatic?:boolean;
 };
 export type FollowUpResult = {cards:FollowUpCard[]};
 

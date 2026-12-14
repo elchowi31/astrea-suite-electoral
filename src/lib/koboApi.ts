@@ -21,7 +21,7 @@ export async function koboStatus(tenantId:string):Promise<KoboStatus>{
 export const koboForms=(tenantId:string)=>post<{forms:KoboForm[]}>('/api/kobo/forms',{tenantId}).then(data=>data.forms);
 export async function followUp(tenantId:string,surveyId:string,input:FollowUpRequest){
   const {cards}=await post<FollowUpResult>('/api/kobo/seguimiento',{...input,tenantId,surveyId});
-  const ids=input.action==='list'?input.ids:[input.id];
+  const ids='ids' in input?input.ids:[input.id];
   if(!Array.isArray(cards)||cards.length!==ids.length||cards.some((card,i)=>card.id!==ids[i])){
     throw new Error('No se pudo verificar la lista de envíos. Actualice los datos.');
   }
@@ -33,11 +33,13 @@ export const deployToKobo=(tenantId:string,survey:SurveyDefinition)=>post<{uid:s
 /** Descarga todos los envíos por páginas (100 por solicitud). */
 export async function koboSubmissions(tenantId:string,uid:string,onPage?:(loaded:number,total:number)=>void){
   const responses:SurveyResponse[]=[];
+  const signedIds=new Set<string>();
   let start:number|null=0,total=0,pages=0;
   while(start!==null&&pages<200){
-    const page:{count:number;nextStart:number|null;responses:SurveyResponse[]}=await post('/api/kobo/submissions',{tenantId,uid,start});
+    const page:{count:number;nextStart:number|null;responses:SurveyResponse[];signedIds?:string[]}=await post('/api/kobo/submissions',{tenantId,uid,start});
+    for(const id of page.signedIds||[])signedIds.add(id);
     responses.push(...page.responses);total=page.count;start=page.nextStart;pages++;
     onPage?.(responses.length,total);
   }
-  return {responses,total,complete:start===null};
+  return {responses,total,complete:start===null,signedIds:[...signedIds]};
 }

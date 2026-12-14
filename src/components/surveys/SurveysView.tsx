@@ -1,7 +1,8 @@
 // Módulo de encuestas y sondeos internos. Idea y dirección: Wilson José Arias.
 import React,{useEffect,useMemo,useState} from 'react';
 import {ChartColumn,ClipboardList,Plus,Trash2} from 'lucide-react';
-import type {UserProfile} from '../../types';
+import type {Candidate,UserProfile} from '../../types';
+import {candidateRole,operatesSurveys,supervisesSurveys} from '../../lib/surveyAccess';
 import {usePageBack} from '../PageNavigation';
 import {deleteSurvey,newSurveyId,saveSurvey,subscribeSurveyResponses,subscribeSurveys,SURVEY_STATUS_LABELS,type StoredSurvey,type SurveyStatus} from '../../lib/surveyStore';
 import {SURVEY_TEMPLATES} from '../../lib/surveyTemplates';
@@ -11,17 +12,17 @@ import {SurveyForm} from './SurveyForm';
 import {SurveyDashboard} from './SurveyDashboard';
 import {SurveyImportPanel,SurveySyncPanel} from './SurveyConnections';
 
-const MANAGER_ROLES=['AdminGlobal','AdminTenant','Gobernador','Diputado','Alcalde','Concejal','JefePolitico'];
-const OPERATOR_ROLES=[...MANAGER_ROLES,'Supervisor','Operador','LiderVeredal'];
 const SOURCE_LABELS:Record<StoredSurvey['source'],string>={app:'Creada en la app',kobo:'KoboToolbox','google-forms':'Google Forms',file:'Archivo'};
 type Screen={kind:'list'}|{kind:'new';definition:SurveyDefinition}|{kind:'detail';id:string;tab:'results'|'answer'|'edit'};
 
-export function SurveysView({user,tenantId,tenantName}:{user:UserProfile;tenantId:string;tenantName:string}){
-  const canOperate=OPERATOR_ROLES.includes(user.role),canManage=MANAGER_ROLES.includes(user.role);
+export function SurveysView({user,tenantId,tenantName,candidates}:{user:UserProfile;tenantId:string;tenantName:string;candidates:Candidate[]}){
+  const canOperate=operatesSurveys(user.role),supervisor=supervisesSurveys(user.role);
+  const canManage=supervisor||candidateRole(user.role);
+  const choices=candidates.filter(c=>c.tenantId===tenantId);
   const [surveys,setSurveys]=useState<StoredSurvey[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState('');
   const [screen,setScreen]=useState<Screen>({kind:'list'}),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
   const [snapshot,setSnapshot]=useState<{id:string;data?:SurveyResponse[];error?:string}|null>(null);
-  useEffect(()=>subscribeSurveys(tenantId,rows=>{setSurveys(rows);setLoading(false);},text=>{setError(text);setLoading(false);}),[tenantId]);
+  useEffect(()=>subscribeSurveys(tenantId,user,rows=>{setSurveys(rows);setLoading(false);},text=>{setSurveys([]);setError(text);setLoading(false);}),[tenantId,user.uid,user.assignedCandidateId,user.role]);
   const current=screen.kind==='detail'?surveys.find(s=>s.id===screen.id)||null:null;
   const surveyId=canOperate?current?.id:undefined;
   const responses=surveyId && snapshot?.id===surveyId?snapshot.data:undefined;
@@ -56,7 +57,8 @@ export function SurveysView({user,tenantId,tenantName}:{user:UserProfile;tenantI
 
   if(screen.kind==='detail'){
     if(!current)return <div className="module-view"><p className="compact-state">{loading?'Cargando…':'La encuesta ya no está disponible.'}</p></div>;
-    const tabs:{id:'results'|'answer'|'edit';label:string;show:boolean}[]=[{id:'results',label:'Tablero gerencial',show:canOperate},{id:'answer',label:'Responder',show:current.status==='abierta'},{id:'edit',label:'Editar',show:canOperate}];
+    const editable=canOperate&&(supervisor||current.source!=='kobo'&&current.ownerId===user.uid);
+    const tabs:{id:'results'|'answer'|'edit';label:string;show:boolean}[]=[{id:'results',label:'Tablero gerencial',show:canOperate},{id:'answer',label:'Responder',show:current.status==='abierta'},{id:'edit',label:'Editar',show:editable}];
     const tab=tabs.find(t=>t.id===screen.tab&&t.show)?.id||tabs.find(t=>t.show)?.id||'answer';
     return <div className="module-view survey-view" key={current.id}>
       <div className="module-heading">
@@ -64,10 +66,27 @@ export function SurveysView({user,tenantId,tenantName}:{user:UserProfile;tenantI
           <p>{SOURCE_LABELS[current.source]} · {SURVEY_STATUS_LABELS[current.status]} · {current.definition.questions.length} campos
             {current.lastSync&&` · Última carga ${new Date(current.lastSync.at).toLocaleDateString('es-CO',{timeZone:'America/Bogota',dateStyle:'medium'})}`}</p>
         </div>
-        {canOperate&&<details className="survey-state"><summary>Cambiar estado</summary>
+        {editable&&<details className="survey-state"><summary>Cambiar estado</summary>
           <div className="module-actions" role="group" aria-label="Estado de la encuesta">{(['borrador','abierta','cerrada'] as SurveyStatus[]).map(status=><button key={status} type="button" className={`compact-button${current.status===status?' is-primary':''}`} aria-pressed={current.status===status} disabled={busy} onClick={()=>current.status!==status&&void update(current,{status},status==='abierta'?'La encuesta quedó abierta para responder desde la app.':`Estado cambiado a «${SURVEY_STATUS_LABELS[status]}».`)}>{SURVEY_STATUS_LABELS[status]}</button>)}</div>
         </details>}
       </div>
+      {supervisor&&choices.length>0&&<details className="survey-state">
+        <summary>Asignar candidato · {choices.find(c=>c.id===current.candidateId)?.fullName||'Sin asignación adicional'}</summary>
+        <form key={current.revision} className="module-actions" onSubmit={e=>{
+          e.preventDefault();
+          const candidateId=String(new FormData(e.currentTarget).get('candidateId')||'');
+          if(candidateId!==(current.candidateId||''))void update(current,{candidateId},'Asignación de la encuesta actualizada.');
+        }}>
+          <label>Candidato de esta organización
+            <select className="compact-input" name="candidateId" defaultValue={current.candidateId||''}>
+              <option value="">Solo titular y administración</option>
+              {choices.map(c=><option key={c.id} value={c.id}>{c.fullName} · {c.chamber}</option>)}
+            </select>
+          </label>
+          <button type="submit" className="compact-button" disabled={busy}>Guardar asignación</button>
+          <p>El candidato asignado podrá ver las respuestas y las fichas habilitadas de esta encuesta.</p>
+        </form>
+      </details>}
       <div className="module-actions" role="group" aria-label="Secciones de la encuesta">{tabs.filter(t=>t.show).map(t=><button key={t.id} type="button" aria-pressed={tab===t.id} className={`compact-button${tab===t.id?' is-primary':''}`} onClick={()=>setScreen({kind:'detail',id:current.id,tab:t.id})}>{t.id==='results'&&<ChartColumn size={16} aria-hidden/>}{t.label}</button>)}</div>
       {notice&&<p className="compact-state is-success" role="status">{notice}</p>}
       {error&&<p className="compact-alert" role="alert">{error}</p>}
@@ -75,9 +94,9 @@ export function SurveysView({user,tenantId,tenantName}:{user:UserProfile;tenantI
         {responsesError?<p role="alert" className="compact-alert">{responsesError}</p>:
           !responses?<p role="status" className="compact-state">Cargando respuestas…</p>:
           <React.Fragment key={user.uid+'-'+current.id}><SurveyDashboard survey={current} responses={responses} busy={busy}
-            canFollowUp={user.role==='AdminGlobal'&&tenantId===current.tenantId}
+            canFollowUp={canManage&&tenantId===current.tenantId} canEdit={editable} supervisor={supervisor}
             onToggleExcluded={response=>toggleExcluded(current,response)}/></React.Fragment>}
-        <SurveySyncPanel survey={current} canManage={canManage}/>
+        {editable&&<SurveySyncPanel survey={current} canManage={supervisor}/>}
       </>}
       {tab==='answer'&&<React.Fragment key={current.id}><SurveyForm survey={current} onDone={setNotice}/></React.Fragment>}
       {tab==='edit'&&<><React.Fragment key={`${current.id}-${current.revision}`}><SurveyBuilder initial={current.definition} busy={busy} onCancel={()=>setScreen({kind:'detail',id:current.id,tab:'results'})} onSave={definition=>void update(current,{definition,title:definition.title},'Cambios guardados.')}/></React.Fragment>
@@ -93,6 +112,6 @@ export function SurveysView({user,tenantId,tenantName}:{user:UserProfile;tenantI
     {loading?<p className="compact-state">Cargando encuestas…</p>:visible.length===0?<p className="compact-state">{canOperate?'Aún no hay encuestas. Cree una o tráigala de Kobo o Google Forms.':'No hay sondeos abiertos en este momento.'}</p>:
       <ul className="grid gap-2">{visible.map(s=><li key={s.id}><button type="button" className="flex w-full items-start gap-3 rounded-lg border border-slate-700 bg-slate-900/60 p-3 text-left hover:border-cyan-500" onClick={()=>{setNotice('');setScreen({kind:'detail',id:s.id,tab:canOperate?'results':'answer'});}}>
         <ClipboardList size={20} className="mt-0.5 shrink-0 text-cyan-300" aria-hidden/><span className="min-w-0"><strong className="block">{s.title}</strong><span className="text-xs text-slate-400">{SOURCE_LABELS[s.source]} · {SURVEY_STATUS_LABELS[s.status]}{s.lastSync?` · última carga ${new Date(s.lastSync.at).toLocaleDateString('es-CO',{timeZone:'America/Bogota'})}`:''}</span>{canOperate&&<span className="block text-sm text-cyan-300">Ver tablero gerencial</span>}</span></button></li>)}</ul>}
-    {canOperate&&<SurveyImportPanel user={user} tenantId={tenantId} canManage={canManage} onCreated={survey=>setScreen({kind:'detail',id:survey.id,tab:'results'})}/>}
+    {canOperate&&<SurveyImportPanel user={user} tenantId={tenantId} canManage={supervisor} onCreated={survey=>setScreen({kind:'detail',id:survey.id,tab:'results'})}/>}
   </div>;
 }

@@ -8,7 +8,7 @@ import {FOLLOW_UP_PAGE_SIZE,responseFacts,type FollowUpCard,type FollowUpRequest
 
 const SurveyMap=lazy(()=>import('../SatelliteRadarCanvas').then(m=>({default:m.SatelliteRadarCanvas})));
 type Entry=SurveyResponse & {externalId:string};
-type Props={survey:StoredSurvey;base:Prepared;result:SurveyAnalysis;filters:Segments};
+type Props={survey:StoredSurvey;base:Prepared;result:SurveyAnalysis;filters:Segments;supervisor:boolean};
 type Mutation=Extract<FollowUpRequest,{action:'grant'|'revoke'}>;
 const isEntry=(r:SurveyResponse):r is Entry=>r.source==='kobo'&&!!r.externalId&&/^\d{1,18}$/.test(r.externalId);
 const failure=(e:unknown)=>e instanceof Error?e.message:'No se pudo comprobar el seguimiento.';
@@ -62,11 +62,15 @@ function Authorization({card,onSave}:{card:FollowUpCard;onSave:(input:Mutation)=
   </form>;
 }
 
-function Detail({card,row,base,onSave}:{card:FollowUpCard;row:Entry;base:Prepared;onSave:(input:Mutation)=>void}){
+function Detail({card,row,base,onSave,supervisor}:{card:FollowUpCard;row:Entry;base:Prepared;onSave:(input:Mutation)=>void;supervisor:boolean}){
   const [confirm,setConfirm]=useState(false);
-  if(card.state!=='active')return <Authorization card={card} onSave={onSave}/>;
+  if(card.state!=='active'){
+    if(card.problem)return <p className="compact-alert" role="alert">{card.problem}</p>;
+    return supervisor?<Authorization card={card} onSave={onSave}/>:<p>No hay una constancia vigente para la ficha de este envío.</p>;
+  }
   const facts=responseFacts(base,row);
   return <div className="follow-detail">
+    {card.automatic&&<p>Constancia automática · Envío firmado en Kobo. El responsable de la encuesta confirmó el alcance del seguimiento.</p>}
     {card.problem?<p className="compact-alert" role="alert">{card.problem}</p>:<>
       <div className="survey-line">
         <strong>{card.name||'Nombre ausente en Kobo'}</strong>
@@ -78,15 +82,15 @@ function Detail({card,row,base,onSave}:{card:FollowUpCard;row:Entry;base:Prepare
       <dl className="follow-facts">{facts.map(f=><div key={f.name}><dt>{f.label}</dt><dd>{f.answer}</dd></div>)}</dl>
       {!facts.length&&<p>Sin respuestas disponibles para mostrar.</p>}
     </>}
-    {confirm?<div className="survey-line">
+    {supervisor&&(confirm?<div className="survey-line">
       <strong>¿Retirar todos los permisos de este envío?</strong>
       <button type="button" className="compact-button" onClick={()=>setConfirm(false)}>Cancelar</button>
       <button type="button" className="compact-button" onClick={()=>onSave({action:'revoke',id:card.id,revision:card.revision})}>Confirmar retiro</button>
-    </div>:<button type="button" className="manager-link" onClick={()=>setConfirm(true)}>Retirar autorización</button>}
+    </div>:<button type="button" className="manager-link" onClick={()=>setConfirm(true)}>Retirar autorización</button>)}
   </div>;
 }
 
-function FollowPage({survey,base,result,rows}:{survey:StoredSurvey;base:Prepared;result:SurveyAnalysis;rows:Entry[]}){
+function FollowPage({survey,base,result,rows,supervisor}:Props & {rows:Entry[]}){
   const [cards,setCards]=useState<FollowUpCard[]>([]);
   const [detail,setDetail]=useState<FollowUpCard>();
   const [error,setError]=useState('');
@@ -118,8 +122,8 @@ function FollowPage({survey,base,result,rows}:{survey:StoredSurvey;base:Prepared
         if(input.action==='revoke')return;
       }
       const [next]=await followUp(tenantId,surveyId,{action:'detail',id});
-      const {name,state,revision}=next;
-      setCards(prev=>prev.map(c=>c.id===id?{id,name,state,revision}:c));
+      const {name,state,revision,automatic,problem}=next;
+      setCards(prev=>prev.map(c=>c.id===id?{id,name,state,revision,automatic,problem}:c));
       setDetail(next);
     }catch(e){
       setCards([]);
@@ -136,7 +140,7 @@ function FollowPage({survey,base,result,rows}:{survey:StoredSurvey;base:Prepared
       const row=rows[i];
       const grade=result.overall&&row.answers[result.overall.name];
       const open=detail?.id===card.id;
-      const status=card.state==='active'?'Con autorización':card.state==='revoked'?'Autorización retirada':'Sin constancia';
+      const status=card.problem?'Consulta pendiente':card.automatic?'Firma en Kobo':card.state==='active'?'Con autorización':card.state==='revoked'?'Autorización retirada':'Sin constancia';
       return <li key={card.id}>
         <button type="button" className="follow-row" disabled={busy} aria-expanded={open} onClick={()=>void select(card.id)}>
           <span><b>{card.name||'Envío Kobo '+card.id}</b>
@@ -145,7 +149,7 @@ function FollowPage({survey,base,result,rows}:{survey:StoredSurvey;base:Prepared
           {validRating(grade)&&<span className="follow-score">{String(grade)} / 5</span>}
           {open?<ChevronDown size={19}/>:<ChevronRight size={19}/>}
         </button>
-        {open&&<Detail base={base} row={row} card={detail} onSave={input=>void select(card.id,input)}/>}
+        {open&&<Detail supervisor={supervisor} base={base} row={row} card={detail} onSave={input=>void select(card.id,input)}/>}
       </li>;
     })}</ul>
   </>;
@@ -156,7 +160,7 @@ function Results({rows,...props}:Props & {rows:Entry[]}){
   const start=page*FOLLOW_UP_PAGE_SIZE;
   const visible=rows.slice(start,start+FOLLOW_UP_PAGE_SIZE);
   return <>
-    <p>Seleccione un envío para ver la ficha o registrar su autorización. Los datos de contacto se consultan en Kobo y se omiten del Excel.</p>
+    <p>Seleccione una persona para ver sus respuestas y su ubicación disponible. Los datos de contacto se consultan en Kobo y se omiten del Excel.</p>
     <React.Fragment key={page}><FollowPage {...props} rows={visible}/></React.Fragment>
     {rows.length>FOLLOW_UP_PAGE_SIZE&&<div className="survey-line">
       <button className="compact-button" type="button" disabled={!page} onClick={()=>setPage(page-1)}>Anterior</button>

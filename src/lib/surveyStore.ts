@@ -1,5 +1,7 @@
 // Persistencia de encuestas y respuestas en Firestore (colecciones `encuestas` y `respuestas_encuesta`).
-import {collection,doc,onSnapshot,query,runTransaction,setDoc,where,writeBatch,deleteDoc} from 'firebase/firestore';
+import {collection,doc,onSnapshot,query,runTransaction,setDoc,where,writeBatch,deleteDoc,or,and} from 'firebase/firestore';
+import type {UserProfile} from '../types';
+import {candidateRole,canReadSurveyResults,operatesSurveys,supervisesSurveys} from './surveyAccess';
 import {auth,db} from './firebase';
 import {requireOnlineMutation} from './offlineMutations';
 import {applySavedPrivacy,type SurveyAnswer,type SurveyDefinition,type SurveyResponse,type SurveySource} from './surveys';
@@ -8,7 +10,7 @@ export type SurveyStatus='borrador'|'abierta'|'cerrada';
 export const SURVEY_STATUS_LABELS:Record<SurveyStatus,string>={borrador:'Borrador',abierta:'Abierta para responder',cerrada:'Cerrada'};
 export type SurveySync={at:string;received:number;imported:number;origin:string};
 export type StoredSurvey={
-  id:string;tenantId:string;ownerId:string;title:string;status:SurveyStatus;source:SurveySource;externalId?:string;
+  id:string;tenantId:string;ownerId:string;candidateId?:string;title:string;status:SurveyStatus;source:SurveySource;externalId?:string;
   definition:SurveyDefinition;excludedIds:string[];revision:number;createdAt:string;updatedAt:string;lastSync?:SurveySync;
 };
 export type StoredSurveyResponse={
@@ -27,9 +29,14 @@ export function responseDocId(surveyId:string,source:SurveySource,externalId:str
   return `${surveyId}--${source}-${safeId(externalId)}`;
 }
 
-export function subscribeSurveys(tenantId:string,onData:(surveys:StoredSurvey[])=>void,onError:(message:string)=>void){
-  return onSnapshot(query(collection(db,'encuestas'),where('tenantId','==',tenantId)),
-    snapshot=>onData(snapshot.docs.map(item=>item.data() as StoredSurvey).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))),
+export function subscribeSurveys(tenantId:string,user:UserProfile,onData:(surveys:StoredSurvey[])=>void,onError:(message:string)=>void){
+  const tenant=where('tenantId','==',tenantId),owner=where('ownerId','==',user.uid);
+  const scope=supervisesSurveys(user.role)?and(tenant):and(tenant,!operatesSurveys(user.role)?where('status','==','abierta'):
+    candidateRole(user.role)&&user.assignedCandidateId?or(owner,where('candidateId','==',user.assignedCandidateId)):owner);
+  return onSnapshot(query(collection(db,'encuestas'),scope),
+    snapshot=>onData(snapshot.docs.map(item=>item.data() as StoredSurvey)
+      .filter(s=>s.tenantId===tenantId&&(operatesSurveys(user.role)?canReadSurveyResults(user,s):s.status==='abierta'))
+      .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))),
     error=>onError(`No se pudieron consultar las encuestas: ${error.message}`));
 }
 

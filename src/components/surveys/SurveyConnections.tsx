@@ -1,7 +1,8 @@
 import React,{useEffect,useState} from 'react';
 import {CloudDownload,FileUp,RefreshCw,Send} from 'lucide-react';
 import type {UserProfile} from '../../types';
-import {koboForm,koboForms,koboStatus,koboSubmissions,deployToKobo,type KoboForm,type KoboStatus} from '../../lib/koboApi';
+import {koboForm,koboForms,koboStatus,koboSubmissions,deployToKobo,followUp,type KoboForm,type KoboStatus} from '../../lib/koboApi';
+import {FOLLOW_UP_PAGE_SIZE} from '../../lib/surveyFollowUp';
 import {currentWorkspaceApi,getWorkspaceAccessToken,signInWithGoogleWorkspace} from '../../lib/googleWorkspace';
 import {subscribeFormDesigns,type SavedFormDesign} from '../../lib/workspaceDrafts';
 import {googleFormToSurvey,googleResponseRecord,recordFromExportRow,sha256Hex,toSurveyResponse,type SurveyDefinition,type SurveyResponse} from '../../lib/surveys';
@@ -36,9 +37,18 @@ async function syncGoogle(survey:StoredSurvey,onProgress:(text:string)=>void){
 
 async function syncKobo(survey:StoredSurvey,onProgress:(text:string)=>void){
   const uid=survey.externalId;if(!uid)throw new Error('La encuesta no tiene un formulario de Kobo asociado.');
-  const {responses,total,complete}=await koboSubmissions(survey.tenantId,uid,(loaded,count)=>onProgress(`Descargando ${loaded} de ${count} envíos de Kobo…`));
+  const {responses,total,complete,signedIds}=await koboSubmissions(survey.tenantId,uid,(loaded,count)=>onProgress(`Descargando ${loaded} de ${count} envíos de Kobo…`));
   const saved=await saveImportedResponses(survey,responses,count=>onProgress(`Guardando ${count} de ${responses.length}…`));
   await saveSurvey({...survey,lastSync:{at:new Date().toISOString(),received:total,imported:responses.length,origin:'KoboToolbox'}});
+  if(['nombre_encuestado','ubicacion_gps'].every(name=>survey.definition.questions.some(q=>q.name===name))){
+    try{
+      for(let i=0;i<signedIds.length;i+=FOLLOW_UP_PAGE_SIZE){
+        onProgress('Comprobando las firmas de Kobo…');
+        const cards=await followUp(survey.tenantId,survey.id,{action:'register',ids:signedIds.slice(i,i+FOLLOW_UP_PAGE_SIZE)});
+        if(cards.some(c=>c.problem))throw new Error();
+      }
+    }catch{return saved+' envíos guardados. Abra el seguimiento para reintentar la verificación de las firmas.';}
+  }
   return `${saved} envíos actualizados desde KoboToolbox${complete?'':' (la descarga se detuvo antes de terminar; vuelva a sincronizar)'}.`;
 }
 
