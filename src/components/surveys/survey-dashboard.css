@@ -1,0 +1,147 @@
+.survey-view {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.survey-view .compact-button { white-space: normal; }
+.survey-view :is(button, summary, input, select):focus-visible {
+  outline: 2px solid #67e8f9;
+  outline-offset: 2px;
+}
+.survey-view summary {
+  cursor: pointer;
+  min-height: 44px;
+  align-content: center;
+  color: #a5f3fc;
+  font-size: .875rem;
+  font-weight: 600;
+}
+.survey-view summary::marker { color: #22d3ee; }
+.survey-view summary svg { display: inline; margin-right: .45rem; vertical-align: middle; }
+.survey-org { display: block; color: #67e8f9; font-size: .875rem; margin-bottom: .15rem; }
+.survey-state summary { color: #cbd5e1; }
+.survey-dashboard {
+  grid-template-columns: minmax(0,1fr);
+  font-size: .875rem;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.survey-dashboard :is(label, fieldset, select, input, button, div, details, section) { min-width: 0; }
+.survey-dashboard :is(button, input, select, summary) { scroll-margin-block: 9rem; }
+.survey-dashboard :is(h2,h3) { font-size: .96rem; font-weight: 700; color: #f1f5f9; }
+.survey-dashboard h3 { margin-block: .8rem .35rem; }
+.survey-dashboard p, .survey-dashboard .survey-detail,
+.astrea-app .survey-dashboard .manager-panel-head p {
+  color: #adbed3;
+  font-size: .82rem;
+  line-height: 1.5;
+}
+.survey-dashboard .manager-link { font-size: .83rem; min-height: 44px; }
+.survey-dashboard button:disabled { opacity: .55; cursor: default; }
+.survey-dashboard .manager-panel { display: flex; flex-direction: column; }
+.survey-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: .85rem; }
+.survey-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .35rem .6rem;
+}
+.survey-line strong { color: #f1f5f9; }
+.survey-filters {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  padding: .55rem .8rem;
+  background: #0b1424;
+  border: 1px solid var(--manager-line);
+  border-radius: .5rem;
+}
+.survey-fields { display: grid; gap: .65rem; grid-template-columns: repeat(auto-fit,minmax(min(100%,10rem),1fr)); }
+.survey-dashboard label { font-size: .83rem; color: #cbd5e1; }
+.survey-dashboard .compact-input { margin-top: .25rem; max-width: 100%; text-overflow: ellipsis; }
+.survey-dashboard fieldset { margin-block: .85rem .35rem; }
+.survey-dashboard legend { color: #f1f5f9; margin-bottom: .5rem; font-weight: 600; }
+.survey-options, .survey-tags { display: flex; gap: .5rem; flex-wrap: wrap; padding-block: .3rem; }
+.survey-options { max-height: 14rem; overflow: auto; margin-bottom: .4rem; }
+.survey-tags button, .survey-options label {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  border: 1px solid #334155;
+  border-radius: .45rem;
+  padding: .4rem .65rem;
+  text-align: left;
+  min-height: 44px;
+  cursor: pointer;
+}
+.survey-options input { width: 1rem; height: 1rem; accent-color: #0891b2; flex-shrink: 0; }
+.survey-tags button, .survey-options label:has(:checked), .survey-dashboard .manager-kpi[aria-expanded=true] {
+  color: #a5f3fc;
+  border-color: #0e7490;
+  background: #083349;
+}
+.survey-dashboard svg { flex-shrink: 0; }
+.astrea-app .survey-dashboard .manager-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .6rem; }
+.astrea-app .survey-dashboard .manager-kpi {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: .2rem;
+  padding: .75rem;
+}
+.survey-dashboard .manager-kpi-title {
+  width: 100%;
+  font-size: .8rem;
+  color: #cfdbed;
+  font-weight: 600;
+  line-height: 1.3;
+  gap: .25rem;
+}
+.survey-dashboard .manager-kpi-value { margin-block: .2rem; }
+.survey-dashboard .survey-detail { font-size: .77rem; }
+.survey-method { color: #b9cbe1; font-size: .82rem; }
+.survey-formula { padding: .65rem 0; border-bottom: 1px solid var(--manager-line); }
+.survey-formula h3 { margin-top: 0; }
+.survey-formula strong { color: #67e8f9; font-size: .92rem; }
+.survey-formula p { margin-top: .3rem; }
+.survey-dashboard .survey-scope { border-left: 3px solid #fbbf24; padding-left: .65rem; color: #fde68a; }
+.survey-bars { display: grid; gap: .85rem; padding-block: .75rem; }
+.survey-bars .survey-line { margin-bottom: .35rem; }
+.survey-bars strong { font-size: .84rem; }
+.survey-bars .manager-bar-track { display:flex; overflow:hidden; background:#25334a; }
+.survey-dashboard .manager-legend { font-size: .8rem; color: #d4e2f5; flex-wrap: wrap; }
+.survey-highlight { display:flex; gap:.5rem; align-items:center; margin-block:.7rem; color:#cbd5e1; }
+.survey-highlight strong { color:#6ee7b7; font-size:1.5rem; }
+.survey-caption { padding-block: .65rem; }
+.survey-table { margin-top: auto; padding-top: .65rem; }
+.survey-table summary { border-top: 1px solid var(--manager-line); }
+.survey-table table { width: 100%; font-size: .8rem; text-align: right; }
+.survey-table th, .survey-table td { padding: .55rem .25rem; }
+.survey-table th:first-child { text-align: left; }
+.survey-table tr, .survey-records li { border-top: 1px solid var(--manager-line); }
+.survey-records li { padding-block: .65rem; }
+.survey-records ul { margin-top: .8rem; }
+@media (max-width: 639px) {
+  .survey-filters button:disabled { display: none; }
+  .survey-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .survey-table :is(table,tbody,tr,th) { display: block; }
+  .survey-table td { display: flex; justify-content: space-between; gap: .5rem; padding: .2rem .25rem; }
+  .survey-table td::before { content: attr(data-label); color: #adbed3; }
+  .survey-table tr { padding-block: .4rem; }
+  .survey-dashboard .compact-input { font-size: 1rem; }
+  .survey-dashboard .manager-kpi-title { min-height: 2.1rem; }
+}
+@media (min-width: 640px) {
+  .astrea-app .survey-dashboard .manager-kpis { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .survey-filters { grid-template-columns: minmax(0,1fr) auto; column-gap: .8rem; align-items: center; }
+  .survey-filters details { grid-area: 1 / 1; }
+  .survey-filters:has(details[open]) { display: block; }
+  .survey-tags { grid-column: 1/-1; }
+}
+@media (min-width: 1024px) {
+  .survey-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .survey-grid > :last-child:nth-child(odd) { grid-column: 1/-1; }
+  .astrea-app .survey-dashboard .manager-panel { padding: 1rem; }
+}
+@media (min-width: 1200px) {
+  .astrea-app .survey-dashboard .manager-kpis { grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); }
+}

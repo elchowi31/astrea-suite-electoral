@@ -360,7 +360,6 @@ function numericId(value: string): number {
   return Number.isFinite(number) ? number : 0;
 }
 
-/** Conserva el envío más reciente de cada hogar (empate: el identificador mayor), como el tablero de Kobo. */
 /**
  * Aplica la definición guardada en la plataforma a respuestas que vienen de fuera: elimina las preguntas
  * marcadas como dato personal (aunque Kobo o Google no las reconozcan así) y los avisos.
@@ -391,16 +390,20 @@ export function optionsFromLabels(labels: string[], previous: SurveyOption[] = [
   });
 }
 
+/** Compara instantes, incluso si se mezclan zonas horarias. Un envío sin fecha no desplaza a uno fechado. */
+export function compareSubmissions(a: SurveyResponse, b: SurveyResponse) {
+  const time = (r: SurveyResponse) => Date.parse(r.submittedAt) || 0;
+  return time(a) - time(b) || numericId(a.externalId || a.id) - numericId(b.externalId || b.id) || a.id.localeCompare(b.id);
+}
+
 export function dedupeResponses(responses: SurveyResponse[]): { kept: SurveyResponse[]; duplicates: number } {
   const byHousehold = new Map<string, SurveyResponse>(), loose: SurveyResponse[] = [];
   for (const response of responses) {
-    if (!response.householdKey) { loose.push(response); continue; }
+    if (!response.householdKey?.trim()) { loose.push(response); continue; }
     const current = byHousehold.get(response.householdKey);
-    const newer = !current || response.submittedAt > current.submittedAt
-      || (response.submittedAt === current.submittedAt && numericId(response.externalId || response.id) > numericId(current.externalId || current.id));
-    if (newer) byHousehold.set(response.householdKey, response);
+    if (!current || compareSubmissions(response, current) > 0) byHousehold.set(response.householdKey, response);
   }
-  const kept = [...loose, ...byHousehold.values()].sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
+  const kept = [...loose, ...byHousehold.values()].sort(compareSubmissions);
   return { kept, duplicates: responses.length - kept.length };
 }
 
@@ -457,23 +460,66 @@ export type SurveySummary = {
 
 const round = (value: number, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
 
+export function validRating(value: SurveyAnswer) {
+  return (typeof value === 'number' || typeof value === 'string') && /^[1-5]$/.test(String(value));
+}
+
+export function validSurveyDate(value: SurveyAnswer): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(value);
+  return Number.isFinite(+parsed) && parsed.toISOString().slice(0,10) === value;
+}
+
+/** La misma codificación para frecuencias, filtros y cruces. No publicar texto de «Otro» como opción. */
+export function choiceReader(q: SurveyQuestion) {
+  const options = questionOptions(q);
+  const codes = new Set(options.map(o => o.value));
+  const labels = new Map(options.map(o => [normalizeKeyText(o.label), o.value]));
+  return (value: SurveyAnswer): string[] => {
+    if (q.type === 'rating') return validRating(value) ? [String(value)] : [];
+    if (value == null || (Array.isArray(value) && q.type !== 'multiple')) return [];
+    const found = new Set<string>();
+    for (const item of Array.isArray(value) ? value : [String(value)]) {
+      const key = item.trim();
+      if (!key) continue;
+      const code = codes.has(key) ? key : labels.get(normalizeKeyText(key));
+      if (code) found.add(code);
+    }
+    return [...found];
+  };
+}
+
 export function summarizeQuestion(q: SurveyQuestion, responses: SurveyResponse[]): QuestionSummary | null {
   if (q.type === 'note' || q.personal) return null;
-  const values = responses.map(r => r.answers[q.name]).filter(v => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length));
-  const label = fullLabel(q), base = { name: q.name, label, answered: values.length };
+  const base = { name: q.name, label: fullLabel(q), answered: 0 };
   if (q.type === 'single' || q.type === 'dropdown' || q.type === 'multiple' || q.type === 'rating') {
     const options = questionOptions(q), tally = new Map(options.map(o => [o.value, 0]));
-    for (const value of values) for (const item of Array.isArray(value) ? value : [String(value)]) tally.set(item, (tally.get(item) || 0) + 1);
+    const read = choiceReader(q);
+    for (const response of responses) {
+      const items = read(response.answers[q.name]);
+      if (items.length) base.answered++;
+      for (const item of items) tally.set(item, (tally.get(item) || 0) + 1);
+    }
     const labels = new Map(options.map(o => [o.value, o.label]));
     const counts = [...tally].map(([value, count]) => ({ value, label: labels.get(value) || value, count }));
     if (q.type !== 'rating') return { kind: 'choice', ...base, counts, multiple: q.type === 'multiple' };
-    const numbers = values.map(Number).filter(Number.isFinite);
-    return { kind: 'rating', ...base, counts, average: numbers.length ? round(numbers.reduce((a, b) => a + b, 0) / numbers.length) : 0, satisfied: numbers.length ? round(numbers.filter(n => n >= 4).length / numbers.length, 4) : 0 };
+    const sum = counts.reduce((n,c) => c.count ? n + Number(c.value) * c.count : n, 0);
+    const high = (tally.get('4') || 0) + (tally.get('5') || 0);
+    return { kind: 'rating', ...base, counts, average: base.answered ? round(sum / base.answered) : 0, satisfied: base.answered ? round(high / base.answered, 4) : 0 };
   }
+  const values = responses.map(r => r.answers[q.name]).filter(v => {
+    if (q.type === 'date') return validSurveyDate(v);
+    if (q.type === 'integer' || q.type === 'decimal') {
+      return typeof v === 'number' && Number.isFinite(v) && (q.type !== 'integer' || Number.isInteger(v))
+        && (q.min === undefined || v >= q.min) && (q.max === undefined || v <= q.max);
+    }
+    return v != null && (typeof v !== 'string' || !!v.trim()) && !(Array.isArray(v) && !v.length);
+  });
+  base.answered = values.length;
   const numbers = values.filter((v): v is number => typeof v === 'number');
   if (q.type === 'integer' || q.type === 'decimal' || (q.type === 'calculated' && numbers.length && numbers.length === values.length)) {
     const sum = numbers.reduce((a, b) => a + b, 0);
-    return { kind: 'number', ...base, sum: round(sum), average: numbers.length ? round(sum / numbers.length) : 0, min: numbers.length ? Math.min(...numbers) : 0, max: numbers.length ? Math.max(...numbers) : 0 };
+    return { kind: 'number', ...base, sum: round(sum), average: numbers.length ? round(sum / numbers.length) : 0, min: numbers.length ? numbers.reduce((a,b)=>Math.min(a,b)) : 0, max: numbers.length ? numbers.reduce((a,b)=>Math.max(a,b)) : 0 };
   }
   if (q.type === 'geopoint') return { kind: 'location', ...base };
   if (q.type === 'date') {
@@ -484,14 +530,19 @@ export function summarizeQuestion(q: SurveyQuestion, responses: SurveyResponse[]
   return { kind: 'text', ...base };
 }
 
+export function surveySample(responses: SurveyResponse[], excludedIds: string[]) {
+  const ids = new Set(excludedIds);
+  const isTest = (r: SurveyResponse) => !!r.excluded || ids.has(r.id) || (!!r.externalId && ids.has(r.externalId));
+  const included = responses.filter(r => !isTest(r));
+  return { ...dedupeResponses(included), excluded: responses.length - included.length, isTest };
+}
+
 /** Totales y resultados por pregunta, sin respuestas excluidas (pruebas) ni hogares repetidos. */
 export function summarizeSurvey(survey: SurveyDefinition, responses: SurveyResponse[], excludedIds: string[] = []): SurveySummary {
-  const excludedSet = new Set(excludedIds);
-  const included = responses.filter(r => !r.excluded && !excludedSet.has(r.id) && !excludedSet.has(r.externalId || ''));
-  const { kept, duplicates } = dedupeResponses(included);
+  const { kept, duplicates, excluded } = surveySample(responses, excludedIds);
   const times = kept.map(r => r.submittedAt).sort();
   return {
-    received: responses.length, excluded: responses.length - included.length, duplicates, considered: kept.length,
+    received: responses.length, excluded, duplicates, considered: kept.length,
     inconsistent: kept.filter(r => failedChecks(survey, r).length).length,
     firstAt: times[0] || '', lastAt: times.at(-1) || '',
     questions: survey.questions.map(q => summarizeQuestion(q, kept)).filter(Boolean) as QuestionSummary[],

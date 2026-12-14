@@ -1,61 +1,161 @@
-import React,{useMemo,useState} from 'react';
-import {Bar,BarChart,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
-import {distinctValues,failedChecks,filterableQuestions,questionOptions,summarizeSurvey,type QuestionSummary,type SurveyResponse} from '../../lib/surveys';
+import React, {useMemo, useState} from 'react';
+import {ArrowRight, Calculator, ClipboardCheck, Download, Filter, RotateCcw, Star, ThumbsUp, TrendingUp, Users, X, type LucideIcon} from 'lucide-react';
+import {downloadSurvey} from '../../lib/surveyExport';
 import type {StoredSurvey} from '../../lib/surveyStore';
+import type {SurveyResponse} from '../../lib/surveys';
+import {
+  ALL_SEGMENTS, CHANNELS, analyzeSurvey, calculations, displayLabel, formatNumber, percent, positive,
+  prepareSurvey, ratio, score, type Prepared, type Segments, type SurveyAnalysis,
+} from '../../lib/surveyAnalytics';
+import {SurveyCharts} from './SurveyCharts';
+import './survey-dashboard.css';
 
-const percent=(value:number)=>`${Math.round(value*100)}%`;
-const shortDate=(value:string)=>value?new Date(value).toLocaleString('es-CO',{dateStyle:'medium',timeStyle:'short'}):'Sin datos';
-const optionLabel=(survey:StoredSurvey,name:string,value:string)=>{const q=survey.definition.questions.find(item=>item.name===name);return q?questionOptions(q).find(o=>o.value===value)?.label||value:value;};
+type DashboardProps = {
+  survey: StoredSurvey;
+  responses: SurveyResponse[];
+  busy: boolean;
+  onToggleExcluded: (row: SurveyResponse) => void;
+};
+type ResultProps = {base: Prepared; result: SurveyAnalysis};
 
-function ChoiceBars({summary}:{summary:Extract<QuestionSummary,{kind:'choice'|'rating'}>}){
-  const max=Math.max(1,...summary.counts.map(c=>c.count));
-  return <ul className="grid gap-1">{summary.counts.map(c=><li key={c.value} className="grid grid-cols-[minmax(0,1fr)_3rem] items-center gap-2 text-xs">
-    <span><span className="block truncate" title={c.label}>{c.label}</span><span className="block h-2 rounded bg-slate-800"><span className="block h-2 rounded bg-cyan-400" style={{width:`${(c.count/max)*100}%`}}/></span></span>
-    <span className="text-right tabular-nums">{c.count}{summary.answered?` · ${percent(c.count/summary.answered)}`:''}</span></li>)}</ul>;
+function Filters({base,result,filters,change}: ResultProps & {filters: Segments; change: (next: Segments) => void}) {
+  const [field,setField]=useState('');
+  const dimension=base.dimensions.find(d=>d.q.name===field) ?? base.dimensions[0];
+  const key=dimension?.q.name;
+  const chosen=filters.answers[key] || [];
+  const active=Object.entries(filters.answers).filter(([,items])=>items.length);
+  const clear=[
+    ...(filters.from?[{from:''}]:[]), ...(filters.to?[{to:''}]:[]), ...(filters.source?[{source:'' as const}]:[]),
+    ...active.map(([name])=>({answers:{...filters.answers,[name]:[]}})),
+  ];
+  return <div className="survey-filters">
+    <div className="survey-line">
+      <strong role="status">{result.count} de {base.kept.length} {base.kept.length===1?'respuesta única':'respuestas únicas'}</strong>
+      <button className="manager-link" type="button" disabled={!clear.length} onClick={()=>change(ALL_SEGMENTS)}><RotateCcw size={15}/>Limpiar filtros</button>
+    </div>
+    <details>
+      <summary><Filter size={16}/>Segmentar por fecha, origen o respuesta</summary>
+      <div className="survey-fields">
+        <label>Desde<input className="compact-input" type="date" value={filters.from} onChange={e=>change({...filters,from:e.target.value})}/></label>
+        <label>Hasta<input className="compact-input" type="date" value={filters.to} onChange={e=>change({...filters,to:e.target.value})}/></label>
+        <label>Origen<select className="compact-input" value={filters.source} onChange={e=>change({...filters,source:e.target.value as Segments['source']})}>
+          <option value="">Todos los orígenes</option>{base.channels.map(c=><option key={c} value={c}>{CHANNELS[c]}</option>)}
+        </select></label>
+        {dimension&&<label>Segmentar por<select className="compact-input" value={key} onChange={e=>setField(e.target.value)}>
+          {base.dimensions.map(({q})=><option key={q.name} value={q.name}>{displayLabel(q)}</option>)}
+        </select></label>}
+      </div>
+      {dimension&&<fieldset>
+        <legend>{displayLabel(dimension.q)}</legend>
+        <div className="survey-options">{dimension.options.map(o=><label key={o.value}>
+          <input type="checkbox" checked={chosen.includes(o.value)} onChange={e=>change({...filters,answers:{...filters.answers,
+            [key]:e.target.checked?[...chosen,o.value]:chosen.filter(v=>v!==o.value)}})}/>{o.label}
+        </label>)}</div>
+        <p>Elija una o varias opciones. Cambie de pregunta para combinar filtros. Basta una coincidencia por pregunta.</p>
+      </fieldset>}
+    </details>
+    {!!clear.length&&<div className="survey-tags">{result.descriptions.map((label,i)=>
+      <button type="button" key={i} aria-label={'Quitar filtro '+label} onClick={()=>change({...filters,...clear[i]})}>{label}<X size={15}/></button>)}</div>}
+    {filters.from && filters.to && filters.to<filters.from && <p className="compact-alert" role="alert">La fecha final debe ser igual o posterior al inicio.</p>}
+  </div>;
 }
 
-/** Tablero de resultados: totales, satisfacción, conteos por opción, sumas y filtros. */
-export function SurveyDashboard({survey,responses,canManage,onToggleExcluded}:{survey:StoredSurvey;responses:SurveyResponse[];canManage:boolean;onToggleExcluded:(response:SurveyResponse)=>void}){
-  const filters=filterableQuestions(survey.definition);
-  const [filterName,setFilterName]=useState(filters.find(q=>/localidad|barrio|vereda|sector|zona/i.test(q.name))?.name||'');
-  const [filterValue,setFilterValue]=useState('');
-  const filtered=useMemo(()=>filterName&&filterValue?responses.filter(r=>{const v=r.answers[filterName];return Array.isArray(v)?v.includes(filterValue):String(v??'')===filterValue;}):responses,[responses,filterName,filterValue]);
-  const summary=useMemo(()=>summarizeSurvey(survey.definition,filtered,survey.excludedIds),[survey,filtered]);
-  const ratings=summary.questions.filter((q):q is Extract<QuestionSummary,{kind:'rating'}>=>q.kind==='rating'&&q.answered>0);
-  const numbers=summary.questions.filter((q):q is Extract<QuestionSummary,{kind:'number'}>=>q.kind==='number'&&q.answered>0);
-  const choices=summary.questions.filter((q):q is Extract<QuestionSummary,{kind:'choice'|'rating'}>=>(q.kind==='choice'||q.kind==='rating')&&q.answered>0);
-  const excluded=new Set(survey.excludedIds);
-  const sorted=[...responses].sort((a,b)=>b.submittedAt.localeCompare(a.submittedAt));
-  if(!responses.length)return <p className="compact-state">Aún no hay respuestas. Ábrala para responder en la app o sincronice desde Kobo o Google Forms.</p>;
-  return <div className="module-view">
-    {filters.length>0&&<div className="compact-form-grid sm:grid-cols-2">
-      <label>Filtrar por<select className="compact-input" value={filterName} onChange={e=>{setFilterName(e.target.value);setFilterValue('');}}><option value="">Sin filtro</option>{filters.map(q=><option key={q.name} value={q.name}>{q.label}</option>)}</select></label>
-      {filterName&&<label>Valor<select className="compact-input" value={filterValue} onChange={e=>setFilterValue(e.target.value)}><option value="">Todos</option>{distinctValues(survey.definition,responses,filterName).map(v=><option key={v} value={v}>{optionLabel(survey,filterName,v)}</option>)}</select></label>}
-    </div>}
-    <dl className="overview-stats">
-      <div><dt>Recibidas</dt><dd>{summary.received}</dd></div>
-      <div><dt>Marcadas como prueba</dt><dd>{summary.excluded}</dd></div>
-      <div><dt>Hogares repetidos</dt><dd>{summary.duplicates}</dd></div>
-      <div><dt>Consideradas</dt><dd>{summary.considered}</dd></div>
-      {summary.inconsistent>0&&<div><dt>Con inconsistencias</dt><dd>{summary.inconsistent}</dd></div>}
-    </dl>
-    <p className="text-xs text-slate-400">Primera respuesta considerada: {shortDate(summary.firstAt)} · Última: {shortDate(summary.lastAt)}. Si un hogar respondió varias veces se cuenta la respuesta más reciente.</p>
-    {ratings.length>0&&<section aria-labelledby="encuesta-satisfaccion" className="grid gap-2">
-      <h3 id="encuesta-satisfaccion" className="text-sm font-bold">Satisfacción promedio (1 a 5)</h3>
-      <div className="h-64 w-full"><ResponsiveContainer><BarChart data={ratings.map(r=>({name:r.label.length>28?`${r.label.slice(0,27)}…`:r.label,promedio:r.average}))} layout="vertical" margin={{left:8,right:16}}>
-        <XAxis type="number" domain={[0,5]} tick={{fontSize:11}}/><YAxis type="category" dataKey="name" width={130} tick={{fontSize:10}}/><Tooltip/><Bar dataKey="promedio" fill="#22d3ee" radius={[0,4,4,0]}/></BarChart></ResponsiveContainer></div>
-      <table className="compact-report-table"><thead><tr><th>Aspecto</th><th>Promedio</th><th>Satisfechos (4–5)</th><th>Respuestas</th></tr></thead><tbody>{ratings.map(r=><tr key={r.name}><td>{r.label}</td><td>{r.average.toFixed(2)}</td><td>{percent(r.satisfied)}</td><td>{r.answered}</td></tr>)}</tbody></table>
-    </section>}
-    {numbers.length>0&&<section aria-labelledby="encuesta-cifras" className="grid gap-2"><h3 id="encuesta-cifras" className="text-sm font-bold">Cifras</h3>
-      <table className="compact-report-table"><thead><tr><th>Pregunta</th><th>Total</th><th>Promedio</th><th>Respuestas</th></tr></thead><tbody>{numbers.map(n=><tr key={n.name}><td>{n.label}</td><td>{n.sum}</td><td>{n.average}</td><td>{n.answered}</td></tr>)}</tbody></table></section>}
-    {choices.length>0&&<section aria-labelledby="encuesta-opciones" className="grid gap-3"><h3 id="encuesta-opciones" className="text-sm font-bold">Respuestas por pregunta</h3>
-      {choices.map(c=><details key={c.name} className="compact-disclosure"><summary>{c.label} <span className="text-xs text-slate-400">({c.answered})</span></summary><div className="py-2"><ChoiceBars summary={c}/></div></details>)}</section>}
-    <section aria-labelledby="encuesta-lista" className="grid gap-2"><h3 id="encuesta-lista" className="text-sm font-bold">Respuestas recibidas</h3>
-      <p className="text-xs text-slate-400">Marque como prueba las respuestas que no deben contarse. No se borran.</p>
-      <ul className="grid gap-1">{sorted.slice(0,200).map(r=>{const isExcluded=excluded.has(r.id)||excluded.has(r.externalId||'');const issues=failedChecks(survey.definition,r);return <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs">
-        <span>{shortDate(r.submittedAt)} · {r.source==='kobo'?'Kobo':r.source==='google-forms'?'Google Forms':r.source==='file'?'Archivo':'App'}{filterName&&r.answers[filterName]?` · ${optionLabel(survey,filterName,String(r.answers[filterName]))}`:''}{issues.length>0&&<span className="text-amber-300"> · {issues[0]}</span>}{isExcluded&&<span className="text-slate-400"> · prueba</span>}</span>
-        {canManage&&<button type="button" className="compact-button" onClick={()=>onToggleExcluded(r)}>{isExcluded?'Volver a contar':'Marcar como prueba'}</button>}</li>;})}</ul>
-      {sorted.length>200&&<p className="text-xs text-slate-400">Se muestran las 200 más recientes de {sorted.length}.</p>}
+type Card = {title: string; value: string; detail: string; icon: LucideIcon; color: string; formula: string};
+function Indicators({base,result}:ResultProps) {
+  const [show,setShow]=useState('');
+  const [exporting,setExporting]=useState(false);
+  const [exportError,setExportError]=useState(false);
+  async function save(){
+    setExportError(false);
+    setExporting(true);
+    try { await downloadSurvey(base,result); }
+    catch { setExportError(true); }
+    finally { setExporting(false); }
+  }
+  const {overall:r,population:pop}=result;
+  const cards:Card[]=[
+    {title:'Consideradas',value:formatNumber(result.count),detail:'Total recibido · '+base.received,icon:ClipboardCheck,color:'#67e8f9',formula:'Respuestas del segmento'},
+  ];
+  if(r){
+    cards.push({title:'Promedio',value:r.answered?formatNumber(r.average)+' / 5':'Sin base',detail:displayLabel(r),icon:Star,color:'#fbbf24',formula:'Promedio · '+r.label},
+      {title:'Notas 4 y 5',value:percent(ratio(positive(r),r.answered)),detail:positive(r)+' de '+r.answered+(r.answered===1?' calificación':' calificaciones'),icon:ThumbsUp,color:'#34d399',formula:'Calificaciones de 4 o 5'});
+  }
+  for(const item of result.indicators)cards.push({title:item.label,value:percent(ratio(item.count,item.choice.answered)),detail:item.count+' de '+item.choice.answered+(item.choice.answered===1?' respuesta':' respuestas'),
+    icon:item.name==='q09_impacto'?TrendingUp:ArrowRight,color:item.name==='q09_impacto'?'#60a5fa':'#c4b5fd',formula:item.label});
+  if(pop.available)cards.push({title:'Población declarada',value:formatNumber(pop.declared),detail:'Personas en '+pop.households+(pop.households===1?' hogar':' hogares'),icon:Users,color:'#fda4af',formula:'Población declarada'});
+  const lines=calculations(base,result);
+  const toggle=(key:string)=>setShow(show===key?'':key);
+  return <>
+    <section className="manager-kpis" aria-label="Indicadores de la encuesta">
+      {cards.map(({title,value,detail,icon:Icon,color,formula})=>
+        <button type="button" className="manager-kpi" key={title} aria-expanded={show===formula} aria-controls="survey-math" onClick={()=>toggle(formula)}>
+          <span className="manager-kpi-title"><span>{title}</span><Icon size={17} color={color}/></span>
+          <strong className="manager-kpi-value">{value}</strong><span className="survey-detail">{detail}</span>
+        </button>)}
     </section>
+    <div className="survey-method">
+      <div className="survey-line">
+        <span>Recibidas {base.received} · De prueba {base.excluded} · Repetidas {base.duplicates} · Fuera del filtro {result.outside}</span>
+        <div className="module-actions">
+        <button type="button" className="manager-link" aria-controls="survey-math" aria-expanded={show==='all'} onClick={()=>toggle('all')}>
+          <Calculator size={16}/>{show==='all'?'Ocultar cálculos':'Ver todos los cálculos'}
+        </button>
+        <button type="button" className="manager-link" disabled={!result.count||exporting} onClick={save}>
+          <Download size={16}/>{exporting?'Preparando…':'Excel agregado'}
+        </button>
+        </div>
+      </div>
+      {exportError&&<p role="alert" className="compact-alert">No se pudo generar el archivo. Vuelva a intentarlo.</p>}
+      <div id="survey-math" hidden={!show}>
+        {lines.filter(l=>show==='all'||l.title===show||(show==='Respuestas del segmento'&&l.title==='Base única')).map(line=>
+          <div className="survey-formula" key={line.title}><h3>{line.title}</h3><strong>{line.math}</strong><p>{line.note}</p></div>)}
+        {show==='all'&&r&&<div className="survey-formula"><h3>Cálculo por aspecto</h3>
+          {result.ratings.map(q=><p key={q.name}><b>{displayLabel(q)}</b> · {q.answered?
+            score(q)+' ÷ '+q.answered+' = '+formatNumber(q.average)+' de 5 · '+positive(q)+' ÷ '+q.answered+' × 100 = '+percent(ratio(positive(q),q.answered))+' con nota 4 o 5':'Sin base'}</p>)}
+        </div>}
+      </div>
+      {result.inconsistent>0&&<p className="compact-alert">Respuestas con avisos de consistencia · {result.inconsistent}. Se incluyen en los resultados y se señalan en «Respuestas recibidas».</p>}
+    </div>
+  </>;
+}
+
+function Records({base,result,busy,onToggleExcluded}:ResultProps & Pick<DashboardProps,'busy'|'onToggleExcluded'>) {
+  const [limit,setLimit]=useState(25);
+  const selected=new Set(result.selected.map(r=>r.id));
+  return <details className="manager-panel survey-records">
+    <summary>Respuestas recibidas ({base.received})</summary>
+    <p>Lista completa por fecha de envío en Bogotá. Marcar una prueba la excluye del análisis sin borrar el registro.</p>
+    <ul>{base.records.slice(0,limit).map((row,index)=>{
+      const test=base.isTest(row);
+      const state=test?'Prueba':!base.keptIds.has(row.id)?'Repetida':selected.has(row.id)?'Considerada':'Fuera del filtro';
+      const date=new Date(row.submittedAt);
+      return <li className="survey-line" key={row.id}>
+        <div><strong>Envío {base.received-index} · {CHANNELS[row.source]} · {state}</strong>
+          <p>{+date?date.toLocaleString('es-CO',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Bogota'}):'Sin fecha de envío'}
+            {base.flagged.has(row.id)&&<span className="text-amber-300"> · Revisar consistencia</span>}</p>
+        </div>
+        <button className="compact-button" type="button" disabled={busy||row.excluded} onClick={()=>onToggleExcluded(row)}>
+          {test?'Volver a contar':'Marcar como prueba'}<span className="sr-only"> envío {base.received-index}</span>
+        </button>
+      </li>;
+    })}</ul>
+    {limit<base.received&&<button className="manager-link" type="button" onClick={()=>setLimit(limit+25)}>Ver más envíos</button>}
+  </details>;
+}
+
+export function SurveyDashboard({survey,responses,busy,onToggleExcluded}:DashboardProps){
+  const [filters,setFilters]=useState<Segments>(ALL_SEGMENTS);
+  const base=useMemo(()=>prepareSurvey(survey.definition,responses,survey.excludedIds),[survey.definition,responses,survey.excludedIds]);
+  const result=useMemo(()=>analyzeSurvey(base,filters),[base,filters]);
+  if(!base.received)return <p className="manager-notice">Aún no hay respuestas para esta encuesta.</p>;
+  return <div className="manager-dashboard survey-dashboard">
+    <Filters base={base} result={result} filters={filters} change={setFilters}/>
+    <Indicators base={base} result={result}/>
+    {!result.count?<p role="status" className="manager-notice">{base.kept.length?
+      'Ninguna respuesta coincide con el segmento. Cambie o limpie los filtros.':
+      'Todos los envíos están marcados como prueba. Puede volver a incluirlos en «Respuestas recibidas».'}</p>:
+      <><p className="survey-scope">Los resultados describen solo las respuestas consideradas. No permiten generalizar a la población municipal.</p>
+        <SurveyCharts base={base} result={result}/></>}
+    <Records base={base} result={result} busy={busy} onToggleExcluded={onToggleExcluded}/>
   </div>;
 }
