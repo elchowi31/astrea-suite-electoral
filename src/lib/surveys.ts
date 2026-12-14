@@ -254,7 +254,12 @@ export function surveyToKoboContent(survey: SurveyDefinition): Required<Omit<Kob
       case 'geopoint': {
         // Con control de campo la ubicación es obligatoria y KoboCollect la acepta sola al alcanzar la precisión pedida.
         const control = survey.fieldControl?.enabled ? survey.fieldControl : undefined;
-        return { ...base, type: 'geopoint', ...(control ? { required: true, parameters: `capture-accuracy=${Math.min(control.maxAccuracyMeters, 20)} warning-accuracy=${control.maxAccuracyMeters}` } : {}) };
+        // La restricción rechaza un punto sin precisión, que es lo que deja el formulario web cuando se marca a mano en el mapa.
+        return { ...base, type: 'geopoint', ...(control ? {
+          required: true, parameters: `capture-accuracy=${Math.min(control.maxAccuracyMeters, 20)} warning-accuracy=${control.maxAccuracyMeters}`,
+          constraint: 'number(selected-at(., 3)) > 0',
+          constraint_message: ['Tome la ubicación con el GPS del teléfono en el sitio. No se acepta un punto marcado a mano en el mapa.'],
+        } : {}) };
       }
       case 'note': return { ...base, type: 'note' };
       case 'rating': addList('escala_1_5', questionOptions(q)); return { ...base, type: 'select_one', select_from_list_name: 'escala_1_5' };

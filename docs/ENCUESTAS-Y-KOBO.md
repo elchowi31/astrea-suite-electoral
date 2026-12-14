@@ -42,11 +42,12 @@ Sirve para comprobar que cada encuesta se hizo en el sitio del estudio y no, por
 **Qué se exige al responder**
 
 - En la app, con «no permitir enviar sin GPS» activo, el formulario no se puede enviar sin una ubicación reciente (menos de 2 minutos). Si la precisión es peor que el máximo configurado, pide confirmación y la encuesta queda marcada. Las reglas de Firestore también rechazan una respuesta sin su punto.
-- Al publicar desde la app un formulario en Kobo con el control activo, la pregunta de ubicación queda obligatoria y KoboCollect la acepta sola al llegar a 20 m de precisión (avisa por encima del máximo). Se agregan la hora de inicio y fin, el punto de apertura y el equipo.
+- Al publicar desde la app un formulario en Kobo con el control activo, la pregunta de ubicación queda obligatoria y KoboCollect la acepta sola al llegar a 20 m de precisión (avisa por encima del máximo). También rechaza un punto marcado a mano en el mapa del formulario web, porque llega sin precisión. Se agregan la hora de inicio y fin, el punto de apertura y el equipo.
 
 **Alertas del tablero (por encuestador)**
 
 - *Sin GPS*: el envío no trae ubicación.
+- *Punto marcado a mano*: el punto no trae precisión de GPS (Kobo la guarda en 0). Pasa cuando en el formulario web se toca el mapa o se escribe la coordenada; no prueba que el encuestador estuviera allí, aunque el punto caiga dentro de la zona.
 - *GPS impreciso*: la precisión supera el máximo (50 m por defecto).
 - *Fuera de la zona del estudio*: el punto queda fuera del círculo de su zona. Si se elige la pregunta de localidad, se compara con la zona del mismo nombre; si no, con la más cercana.
 - *Varias en el mismo punto*: 3 o más encuestas del mismo encuestador a menos de 20 m entre sí.
@@ -59,7 +60,7 @@ Todos los umbrales y las zonas se ajustan en **Ajustar el control de campo**. El
 **Configuración en KoboToolbox**
 
 1. En el proyecto, *Settings → Sharing*: active **Require authentication to submit** y cree un usuario de Kobo para cada encuestador. Sin esto Kobo no dice quién envió cada formulario y el tablero no puede comparar por encuestador.
-2. Si el formulario no se publicó desde la app, agregue en el XLSForm una fila `start-geopoint` (por ejemplo `gps_inicio`) y una fila `deviceid`, y en la pregunta de ubicación ponga `required` = `yes` y `parameters` = `capture-accuracy=20 warning-accuracy=50`.
+2. Si el formulario no se publicó desde la app, agregue en el XLSForm una fila `start-geopoint` (por ejemplo `gps_inicio`) y una fila `deviceid`, y en la pregunta de ubicación ponga `required` = `yes`, `parameters` = `capture-accuracy=20 warning-accuracy=50` y `constraint` = `number(selected-at(., 3)) > 0` (rechaza el punto sin precisión). Prefiera que los encuestadores usen KoboCollect y no el enlace web, que permite marcar el punto en el mapa.
 3. Active el control en la encuesta y use **Actualizar historial de Kobo**: los envíos anteriores reciben su punto desde ese momento. Los que llegan por la recepción automática lo traen solos.
 
 **Límites**

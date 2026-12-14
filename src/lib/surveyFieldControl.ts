@@ -130,9 +130,10 @@ export function cleanCapture(capture: SurveyCapture | undefined): SurveyCapture 
 
 // ---------- Revisión ----------
 
-export type FieldFlag = 'sin_gps' | 'baja_precision' | 'fuera_de_zona' | 'mismo_punto' | 'muy_rapida' | 'seguidas' | 'traslado_imposible';
+export type FieldFlag = 'sin_gps' | 'punto_manual' | 'baja_precision' | 'fuera_de_zona' | 'mismo_punto' | 'muy_rapida' | 'seguidas' | 'traslado_imposible';
 export const FIELD_FLAG_LABELS: Record<FieldFlag, string> = {
   sin_gps: 'Sin ubicación GPS',
+  punto_manual: 'Punto marcado a mano (sin precisión de GPS)',
   baja_precision: 'GPS impreciso',
   fuera_de_zona: 'Fuera de la zona asignada',
   mismo_punto: 'Varias encuestas en el mismo punto',
@@ -190,7 +191,10 @@ export function auditFieldWork(rows: FieldRow[], control: FieldControl, survey: 
     const minutes = Number.isFinite(started) && Number.isFinite(ended) && ended >= started ? (ended - started) / 60000 : undefined;
     const result: AuditedRow = {...row, flags, collectorKey, ...(minutes !== undefined ? {minutes} : {})};
     if (!point) { flags.push('sin_gps'); return result; }
-    if (finite(c?.accuracy) && c!.accuracy! > control.maxAccuracyMeters) flags.push('baja_precision');
+    // Un GPS real siempre reporta su precisión. Sin ella (Kobo la guarda en 0) el punto se marcó a mano en el mapa
+    // o se escribió, y no prueba que el encuestador estuviera allí.
+    if (!finite(c?.accuracy)) flags.push('punto_manual');
+    else if (c!.accuracy! > control.maxAccuracyMeters) flags.push('baja_precision');
     if (control.zones.length) {
       const own = zoneFor(row, control, question);
       const candidates = own ? [own] : control.zones;

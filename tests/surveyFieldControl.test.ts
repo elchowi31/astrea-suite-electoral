@@ -52,6 +52,8 @@ test('forms deployed to Kobo with field control ask for a required, accurate GPS
   const controlled=surveyToKoboContent({...base,fieldControl:{...DEFAULT_FIELD_CONTROL,maxAccuracyMeters:30}}).survey;
   const gps=controlled.find(r=>r.name==='ubicacion')!;
   assert.equal(gps.required,true);assert.equal(gps.parameters,'capture-accuracy=20 warning-accuracy=30');
+  assert.equal(gps.constraint,'number(selected-at(., 3)) > 0');assert.ok(String(gps.constraint_message).includes('a mano'));
+  assert.equal(plain.find(r=>r.name==='ubicacion')!.constraint,undefined);
   assert.ok(controlled.some(r=>r.type==='start-geopoint'&&r.name==='gps_inicio'));
   assert.ok(controlled.some(r=>r.type==='deviceid'&&r.name==='dispositivo'));
 });
@@ -112,4 +114,14 @@ test('zone outlines stay on the circle',()=>{
   const outline=zoneOutline(ZONE,12);
   assert.equal(outline.length,13);
   for(const point of outline)assert.ok(Math.abs(distanceMeters(point,ZONE)-500)<2);
+});
+
+test('a point marked by hand (Kobo accuracy 0, no submitter) is flagged even inside the zone',()=>{
+  const point=parseGeopoint('10.0001 -74.0001 0 0');
+  assert.equal(point?.accuracy,undefined);
+  const audit=auditFieldWork([row('m',10.0001,-74.0001,0,10,{accuracy:undefined,collector:undefined}),row('g',10,-74,20,30)],control,survey,()=>'kobo');
+  const by=Object.fromEntries(audit.rows.map(r=>[r.id,r]));
+  assert.deepEqual(by.m.flags,['punto_manual']);
+  assert.deepEqual(by.g.flags,[]);
+  assert.equal(audit.anonymous,1);
 });
