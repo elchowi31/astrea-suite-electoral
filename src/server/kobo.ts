@@ -2,6 +2,7 @@
 // El token vive solo en variables de entorno del servidor; nunca llega al navegador.
 import {createHmac,createHash} from 'node:crypto';
 import {koboContentToSurvey,surveyToKoboContent,toSurveyResponse,validateSurveyDefinition,type KoboContent,type SurveyDefinition,type SurveyResponse} from '../lib/surveys.js';
+import {visitPoint} from '../lib/surveyFollowUp.js';
 
 export const KOBO_SERVERS=['https://kf.kobotoolbox.org','https://eu.kobotoolbox.org'] as const;
 export const KOBO_PAGE_LIMIT=100;
@@ -21,6 +22,10 @@ export function koboConfig(env:Record<string,string|undefined>=process.env):Kobo
 }
 
 export const validAssetUid=(uid:unknown):uid is string=>typeof uid==='string'&&/^[A-Za-z0-9]{8,64}$/.test(uid);
+
+function householdHash(config:KoboConfig,uid:string){
+  return (text:string)=>createHmac('sha256',config.salt).update(`${uid}:${text}`).digest('hex');
+}
 
 const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 
@@ -73,11 +78,36 @@ export async function getKoboSubmissions(config:KoboConfig,uid:string,start:numb
   const offset=Number.isInteger(start)&&start>=0&&start<=1_000_000?start:0;
   const data=await koboRequest(config,`/api/v2/assets/${uid}/data/?format=json&start=${offset}&limit=${KOBO_PAGE_LIMIT}`,{},options) as {count?:number;next?:string|null;results?:Record<string,unknown>[]};
   const results=Array.isArray(data.results)?data.results:[];
-  const hash=(text:string)=>createHmac('sha256',config.salt).update(`${uid}:${text}`).digest('hex');
+  const hash=householdHash(config,uid);
   const responses=(await Promise.all(results.map(raw=>toSurveyResponse(raw,survey,{source:'kobo',hash})))).filter(Boolean) as SurveyResponse[];
   const count=Number(data.count)||0;
   const nextStart=data.next&&offset+results.length<count&&results.length?offset+results.length:null;
   return {count,nextStart,responses,survey};
+}
+
+/** Solo se invoca después de verificar la constancia de este envío en el servidor. */
+export async function koboFollowUpFields(config:KoboConfig,uid:string,definition:SurveyDefinition,
+  row:SurveyResponse,access:{phone:boolean;visit:boolean},options:Options={}){
+  if(!validAssetUid(uid)||!row.externalId||!/^\d{1,18}$/.test(row.externalId))throw new KoboError('Referencia de Kobo no válida.',422);
+  const raw=await koboRequest(config,`/api/v2/assets/${uid}/data/${row.externalId}/?format=json`,{},options) as Record<string,unknown>;
+  const current=await toSurveyResponse(raw,definition,{source:'kobo',hash:householdHash(config,uid)});
+  if(!current || current.externalId!==row.externalId || current.submittedAt!==row.submittedAt ||
+    (row.householdKey||'')!==(current.householdKey||'')){
+    throw new KoboError('La ficha de Kobo cambió. Revise el envío antes de consultar el contacto.',409);
+  }
+  // No aceptar rutas de campos del cliente ni devolver el documento, la identificación o la firma.
+  const field=(name:string)=>{
+    const matches=Object.keys(raw).filter(k=>k===name||k.endsWith('/'+name));
+    return matches.length===1 ? raw[matches[0]] : undefined;
+  };
+  const name=field('nombre_encuestado');
+  const phone=access.phone?String(field('telefono_encuestado')??'').trim():'';
+  const location=access.visit?visitPoint(field('ubicacion_gps')):undefined;
+  return {
+    ...(typeof name==='string' && name.trim()?{name:name.trim().slice(0,140)}:{}),
+    ...(/^\+?[\d ()-]{6,25}$/.test(phone)?{phone}:{}),
+    ...(location?{location}:{}),
+  };
 }
 
 /** Crea el formulario en Kobo a partir de una encuesta de la app y lo deja publicado para recolectar. */

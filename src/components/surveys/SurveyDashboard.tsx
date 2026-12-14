@@ -8,12 +8,15 @@ import {
   prepareSurvey, ratio, score, type Prepared, type Segments, type SurveyAnalysis,
 } from '../../lib/surveyAnalytics';
 import {SurveyCharts} from './SurveyCharts';
+import {SurveyFollowUp} from './SurveyFollowUp';
+import {SATISFACTION} from '../../lib/surveyFollowUp';
 import './survey-dashboard.css';
 
 type DashboardProps = {
   survey: StoredSurvey;
   responses: SurveyResponse[];
   busy: boolean;
+  canFollowUp: boolean;
   onToggleExcluded: (row: SurveyResponse) => void;
 };
 type ResultProps = {base: Prepared; result: SurveyAnalysis};
@@ -24,6 +27,9 @@ function Filters({base,result,filters,change}: ResultProps & {filters: Segments;
   const key=dimension?.q.name;
   const chosen=filters.answers[key] || [];
   const active=Object.entries(filters.answers).filter(([,items])=>items.length);
+  const overall=result.overall;
+  const satisfaction=overall&&(overall.name==='q08_general'||/satisfacci[oó]n general/i.test(overall.label))?overall.name:'';
+  const grades=filters.answers[satisfaction]||[];
   const clear=[
     ...(filters.from?[{from:''}]:[]), ...(filters.to?[{to:''}]:[]), ...(filters.source?[{source:'' as const}]:[]),
     ...active.map(([name])=>({answers:{...filters.answers,[name]:[]}})),
@@ -33,6 +39,12 @@ function Filters({base,result,filters,change}: ResultProps & {filters: Segments;
       <strong role="status">{result.count} de {base.kept.length} {base.kept.length===1?'respuesta única':'respuestas únicas'}</strong>
       <button className="manager-link" type="button" disabled={!clear.length} onClick={()=>change(ALL_SEGMENTS)}><RotateCcw size={15}/>Limpiar filtros</button>
     </div>
+    {satisfaction&&<div className="survey-grades" role="group" aria-label="Filtrar por satisfacción general">
+      <strong>Satisfacción general</strong>
+      {SATISFACTION.map(({label,values})=><button type="button" key={label}
+        aria-pressed={grades.length===values.length&&values.every(v=>grades.includes(v))}
+        onClick={()=>change({...filters,answers:{...filters.answers,[satisfaction]:values}})}>{label}</button>)}
+    </div>}
     <details>
       <summary><Filter size={16}/>Segmentar por fecha, origen o respuesta</summary>
       <div className="survey-fields">
@@ -143,7 +155,7 @@ function Records({base,result,busy,onToggleExcluded}:ResultProps & Pick<Dashboar
   </details>;
 }
 
-export function SurveyDashboard({survey,responses,busy,onToggleExcluded}:DashboardProps){
+export function SurveyDashboard({survey,responses,busy,onToggleExcluded,canFollowUp}:DashboardProps){
   const [filters,setFilters]=useState<Segments>(ALL_SEGMENTS);
   const base=useMemo(()=>prepareSurvey(survey.definition,responses,survey.excludedIds),[survey.definition,responses,survey.excludedIds]);
   const result=useMemo(()=>analyzeSurvey(base,filters),[base,filters]);
@@ -151,6 +163,9 @@ export function SurveyDashboard({survey,responses,busy,onToggleExcluded}:Dashboa
   return <div className="manager-dashboard survey-dashboard">
     <Filters base={base} result={result} filters={filters} change={setFilters}/>
     <Indicators base={base} result={result}/>
+    {canFollowUp&&survey.source==='kobo'&&survey.externalId&&
+      ['nombre_encuestado','ubicacion_gps'].every(name=>survey.definition.questions.some(q=>q.name===name))&&
+      <SurveyFollowUp survey={survey} base={base} result={result} filters={filters}/>}
     {!result.count?<p role="status" className="manager-notice">{base.kept.length?
       'Ninguna respuesta coincide con el segmento. Cambie o limpie los filtros.':
       'Todos los envíos están marcados como prueba. Puede volver a incluirlos en «Respuestas recibidas».'}</p>:

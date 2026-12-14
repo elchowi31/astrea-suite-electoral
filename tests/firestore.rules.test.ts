@@ -24,6 +24,20 @@ after(async()=>{if (env) await env.cleanup();});
 const check=(name:string,fn:()=>Promise<void>)=>test(name,{skip:!enabled},fn);
 const dbFor=(uid:string)=>env.authenticatedContext(uid,{email:`${uid}@test.invalid`}).firestore();
 
+check('Solo administración global puede consultar o registrar el seguimiento y su historial',async()=>{
+  const global=env.authenticatedContext('global',{admin:true,email:'global@test.invalid'}).firestore();
+  const path='permisos_seguimiento_encuesta/team-a--enc-prueba--kobo-12';
+  for(const key of [path,path+'/historial/1']){
+    await assertSucceeds(setDoc(doc(global,key),{tenantId:'team-a',state:'active',revision:1}));
+    await assertSucceeds(getDoc(doc(global,key)));
+    for(const uid of ['admin','other','operator','reader']){
+      const db=dbFor(uid);
+      await assertFails(getDoc(doc(db,key)));
+      await assertFails(setDoc(doc(db,key),{tenantId:'team-a',state:'active',revision:2}));
+    }
+  }
+});
+
 check('Territorial goals persist separately from leader targets, require revisions and isolate personal demo goals',async()=>{
  const admin=dbFor('admin'),id='team-a--territorial--real--cesar--astrea',base={id,tenantId:'team-a',department:'Cesar',municipality:'Astrea',mode:'real',ownerId:'admin',targetVotes:500,revision:1,updatedAt:'2026-11-17',updatedBy:'admin'};
  await assertSucceeds(setDoc(doc(admin,'metas_territoriales',id),base));

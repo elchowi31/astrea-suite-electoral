@@ -4,6 +4,7 @@ import {validateOperationalSnapshot} from '../src/lib/operationalSnapshot.js';
 import {generateWorkspaceJson} from '../src/server/workspaceAi.js';
 import {parseSuggestedForm} from '../src/lib/formDesign.js';
 import {KoboError,deployKoboForm,getKoboForm,getKoboSubmissions,koboConfig,koboStatus,listKoboForms,validAssetUid} from '../src/server/kobo.js';
+import {surveyFollowUp} from '../src/server/surveyFollowUp.js';
 import type {SurveyDefinition} from '../src/lib/surveys.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Buffer } from 'node:buffer';
@@ -134,7 +135,7 @@ export async function authorize(req: ApiRequest, res: ServerResponse) {
 }
 
 // Orígenes de la app instalada (Capacitor). La API se autoriza con token Bearer, no con cookies.
-export const KOBO_ROUTES = ['/api/kobo/status', '/api/kobo/forms', '/api/kobo/form', '/api/kobo/submissions', '/api/kobo/deploy'];
+export const KOBO_ROUTES = ['/api/kobo/status', '/api/kobo/forms', '/api/kobo/form', '/api/kobo/submissions', '/api/kobo/deploy', '/api/kobo/seguimiento'];
 const KOBO_ROLES = ['AdminTenant', 'Gobernador', 'Diputado', 'Alcalde', 'Concejal', 'JefePolitico'];
 
 /** Kobo usa un token compartido: solo perfiles directivos de organizaciones autorizadas en KOBO_TENANT_IDS. */
@@ -147,9 +148,15 @@ async function handleKobo(pathname: string, user: TokenPayload, token: string, b
   const organization = await readAuthorizedDocument(`organizaciones/${tenantId}`, token);
   if (organization?.active !== true) return json(res, 403, { success: false, error: 'La organización no está activa.' });
   const config = koboConfig();
+  if(pathname==='/api/kobo/seguimiento'&&!config)return json(res,503,{success:false,error:'La conexión de Kobo no está disponible.'});
   if (!config) return json(res, 200, { success: true, configured: false, connected: false });
   if (!config.tenants.has(tenantId)) return json(res, 403, { success: false, configured: true, error: 'Esta organización no está autorizada para la conexión con Kobo (KOBO_TENANT_IDS).' });
   try {
+    if (pathname === '/api/kobo/seguimiento') {
+      const result=await surveyFollowUp({projectId:FIREBASE_PROJECT_ID,databaseId:FIRESTORE_DATABASE_ID,
+        userId:user.sub,token,admin,tenantId,config},body);
+      return json(res,200,{success:true,...result});
+    }
     if (pathname === '/api/kobo/status') return json(res, 200, { success: true, configured: true, ...await koboStatus(config) });
     if (pathname === '/api/kobo/forms') return json(res, 200, { success: true, forms: await listKoboForms(config) });
     if (!validAssetUid(body.uid) && pathname !== '/api/kobo/deploy') return json(res, 422, { success: false, error: 'Indique el identificador del formulario de Kobo.' });
@@ -162,6 +169,7 @@ async function handleKobo(pathname: string, user: TokenPayload, token: string, b
     }
   } catch (error) {
     if (error instanceof KoboError) return json(res, error.status, { success: false, error: error.message });
+    if (pathname === '/api/kobo/seguimiento') return json(res,503,{success:false,error:'No fue posible verificar el seguimiento. Actualice los datos antes de reintentar.'});
     throw error;
   }
   return json(res, 404, { success: false, error: 'Ruta no encontrada.' });
