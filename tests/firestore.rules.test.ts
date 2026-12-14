@@ -44,6 +44,33 @@ check('Form designs are private to the owner and tenant with optimistic revision
  for(const uid of ['operator','other','reader']){await assertFails(getDoc(doc(dbFor(uid),'formularios_diseno',id)));await assertFails(updateDoc(doc(dbFor(uid),'formularios_diseno',id),{revision:3,ownerId:uid}));}
  await assertFails(updateDoc(doc(admin,'formularios_diseno',id),{revision:2}));await assertFails(updateDoc(doc(admin,'formularios_diseno',id),{revision:3,accessToken:'forbidden'}));
 });
+check('Surveys are shared within the organization; results are operational and readers can only answer open surveys',async()=>{
+ const id='team-a--enc-rules',admin=dbFor('admin'),operator=dbFor('operator'),reader=dbFor('reader');
+ const survey={id,tenantId:'team-a',ownerId:'operator',title:'Sondeo interno',status:'abierta',source:'app',definition:{title:'Sondeo interno',description:'',source:'app',sections:[],questions:[{name:'q1',label:'¿Le sirvió?',type:'rating',required:true}]},excludedIds:[],revision:1,createdAt:'2026-12-13',updatedAt:'2026-12-13'};
+ await assertSucceeds(setDoc(doc(operator,'encuestas',id),survey));
+ await assertFails(setDoc(doc(reader,'encuestas','team-a--enc-reader'),{...survey,id:'team-a--enc-reader',ownerId:'reader'}));
+ await assertFails(setDoc(doc(operator,'encuestas','team-b--enc-x'),{...survey,id:'team-b--enc-x',tenantId:'team-b'}));
+ await assertSucceeds(getDoc(doc(reader,'encuestas',id)));await assertFails(getDoc(doc(dbFor('other'),'encuestas',id)));
+ await assertSucceeds(updateDoc(doc(admin,'encuestas',id),{status:'abierta',revision:2,updatedAt:'2026-12-14'}));
+ await assertFails(updateDoc(doc(admin,'encuestas',id),{revision:2}));
+ await assertFails(updateDoc(doc(admin,'encuestas',id),{revision:3,koboToken:'forbidden'}));
+ const answer=(uid:string,suffix:string,extra:Record<string,unknown>={})=>({id:`${id}--app-${suffix}`,tenantId:'team-a',surveyId:id,source:'app',externalId:suffix,submittedAt:'2026-12-14',answers:{q1:5},respondentId:uid,createdAt:'2026-12-14',...extra});
+ await assertSucceeds(setDoc(doc(reader,'respuestas_encuesta',`${id}--app-r1`),answer('reader','r1')));
+ await assertFails(setDoc(doc(reader,'respuestas_encuesta',`${id}--app-r2`),answer('operator','r2')));
+ await assertFails(getDoc(doc(reader,'respuestas_encuesta',`${id}--app-r1`)));
+ await assertSucceeds(getDoc(doc(operator,'respuestas_encuesta',`${id}--app-r1`)));
+ await assertFails(updateDoc(doc(admin,'respuestas_encuesta',`${id}--app-r1`),{answers:{q1:1}}));
+ const imported={id:`${id}--kobo-17`,tenantId:'team-a',surveyId:id,source:'kobo',externalId:'17',submittedAt:'2026-12-14',answers:{q1:4},householdKey:'abc',createdAt:'2026-12-14'};
+ await assertSucceeds(setDoc(doc(operator,'respuestas_encuesta',imported.id),imported));
+ await assertSucceeds(setDoc(doc(operator,'respuestas_encuesta',imported.id),{...imported,answers:{q1:3}}));
+ await assertFails(setDoc(doc(reader,'respuestas_encuesta',`${id}--kobo-18`),{...imported,id:`${id}--kobo-18`}));
+ await assertFails(setDoc(doc(operator,'respuestas_encuesta','team-a--enc-otra--kobo-1'),{...imported,id:'team-a--enc-otra--kobo-1'}));
+ await assertSucceeds(updateDoc(doc(admin,'encuestas',id),{status:'cerrada',revision:3,updatedAt:'2026-12-15'}));
+ await assertFails(setDoc(doc(reader,'respuestas_encuesta',`${id}--app-r3`),answer('reader','r3')));
+ await assertFails(deleteDoc(doc(operator,'encuestas',id)));
+ await assertSucceeds(deleteDoc(doc(admin,'respuestas_encuesta',imported.id)));
+ await assertSucceeds(deleteDoc(doc(admin,'encuestas',id)));
+});
 check('Calendar preferences bind an owner and selected Google account, and cannot store access tokens',async()=>{
  const id='team-a--calendar-check',admin=dbFor('admin'),row={id,tenantId:'team-a',ownerId:'admin',googleUid:'separate-google-account',calendarId:'secondary-calendar',updatedAt:'2026-11-17'};
  await assertSucceeds(setDoc(doc(admin,'workspace_conexiones',id),row));await assertSucceeds(updateDoc(doc(admin,'workspace_conexiones',id),{calendarId:'another-calendar'}));

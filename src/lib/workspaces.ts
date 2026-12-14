@@ -10,12 +10,12 @@ export const WORKSPACES:Workspace[]=[
  {id:'territory',label:'Territorio y campo',shortLabel:'Territorio',tabs:['map','routes','districts']},
  {id:'operations',label:'Operación y eventos',shortLabel:'Operación',tabs:['resources','passengers','transport','witnesses']},
  {id:'finance',label:'Finanzas y control',shortLabel:'Finanzas',tabs:['finances','costs_report']},
- {id:'analysis',label:'Análisis y escenarios',shortLabel:'Análisis',tabs:['simulator','zone_projections','ai']},
+ {id:'analysis',label:'Análisis y escenarios',shortLabel:'Análisis',tabs:['simulator','zone_projections','ai','surveys']},
  {id:'documents',label:'Documentos y programa',shortLabel:'Documentos',tabs:['drive','proposals','workspace']},
  {id:'settings',label:'Administración',shortLabel:'Ajustes',tabs:['device','data_quality','data_imports','candidates','users','tenants'],secondary:true},
  {id:'extensions',label:'Otros proyectos',shortLabel:'Otros proyectos',tabs:['rewards','reward_draws'],secondary:true},
 ];
-const minimum:Partial<Record<ActiveTab,number>>={witnesses:20,data_quality:85,campaign_structure:10,hierarchy_pyramid:10,leaders:10,map:10,transport:10,rewards:10,data_imports:10,resources:10,passengers:10,users:35,finances:10,costs_report:10,candidates:10,districts:40,proposals:10,workspace:50,drive:10,zone_projections:40,simulator:10,ai:50};
+const minimum:Partial<Record<ActiveTab,number>>={witnesses:20,data_quality:85,campaign_structure:10,hierarchy_pyramid:10,leaders:10,map:10,transport:10,rewards:10,data_imports:10,resources:10,passengers:10,users:35,finances:10,costs_report:10,candidates:10,districts:40,proposals:10,workspace:50,drive:10,zone_projections:40,simulator:10,ai:50,surveys:10};
 export function canOpenModule(tab:ActiveTab,user:UserProfile|null,role:UserRole=user?.role||'Consulta'){
  if(tab==='routes')return isTrackingAdministrator(user);
  if(tab==='tenants'||tab==='reward_draws')return getTerritorialScope(user,role).isGlobalAdmin;

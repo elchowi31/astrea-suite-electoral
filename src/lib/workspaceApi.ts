@@ -1,4 +1,5 @@
 import { validateFormDesign, formItem, type FormDesign } from './formDesign';
+import type { GoogleFormContent, GoogleFormResponse } from './surveys';
 export type WorkspaceCalendar = {
   id: string;
   summary: string;
@@ -194,6 +195,26 @@ export function workspaceApi(
         pages++;
       } while (pageToken && pages < 10);
       return { count, limited: !!pageToken };
+    },
+    /** Estructura completa del formulario, para verlo y analizarlo en el módulo de encuestas. */
+    async formContent(id: string): Promise<GoogleFormContent> {
+      return call(formUrl(id));
+    },
+    /** Respuestas del formulario (hasta 5.000) para el tablero de resultados. */
+    async formResponseRows(id: string) {
+      let pageToken = '',
+        pages = 0;
+      const rows: GoogleFormResponse[] = [];
+      do {
+        const data = await call(
+          formUrl(id) +
+            `/responses?pageSize=500${pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''}`,
+        );
+        rows.push(...(data.responses || []));
+        pageToken = data.nextPageToken || '';
+        pages++;
+      } while (pageToken && pages < 10);
+      return { responses: rows, limited: !!pageToken };
     },
     async calendars() {
       let pageToken = '';

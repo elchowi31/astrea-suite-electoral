@@ -8,6 +8,8 @@ Abra [la plataforma](https://astrea-suite-electoral.vercel.app). **Crear cuenta*
 
 Todos los integrantes activos pueden diligenciar y guardar formularios. La administración de cuentas, eliminación y consulta de electores respetan los permisos de cada rol. Un formulario se cierra después de que Firestore confirma el guardado; si hay un error, conserva los campos y permite reintentar.
 
+**Encuestas y sondeos** (Análisis) permite crear sondeos internos, responderlos en la app, traer formularios y envíos de KoboToolbox y Google Forms, y ver los resultados sin guardar datos personales. Consulte [Encuestas y Kobo](docs/ENCUESTAS-Y-KOBO.md).
+
 Consulte [Usuarios y Firestore](docs/USUARIOS-Y-FIRESTORE.md) y [Revisión y simulación](docs/REVISION-Y-SIMULACION.md).
 
 ## Datos de la simulación
