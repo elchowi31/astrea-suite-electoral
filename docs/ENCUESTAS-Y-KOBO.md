@@ -6,7 +6,7 @@ Módulo propuesto y dirigido por **Wilson José Arias**. Se encuentra en **Anál
 
 - **Crear encuestas en la app**: en blanco o desde la plantilla *Satisfacción con obra de pavimentación (por hogar)*. Tipos de pregunta: texto, párrafo, número, opción única, varias opciones, lista, fecha, escala de 1 a 5, ubicación aproximada y avisos. Admite secciones y condiciones simples («mostrar solo si…»).
 - **Estados**: *Borrador*, *Abierta para responder* y *Cerrada*. Cualquier persona de la organización puede responder una encuesta abierta desde el módulo.
-- **Tablero de resultados**: recibidas, marcadas como prueba, hogares repetidos, consideradas e inconsistencias; promedio y porcentaje de satisfechos (4 y 5) por aspecto; totales de las preguntas numéricas (por ejemplo, población por edad y sexo); conteos por opción y filtro por localidad.
+- **Tablero gerencial** con indicadores, segmentación, gráficos, tablas, cálculos y exportación agregada a Excel.
 - **KoboToolbox (API v2)**: listar los formularios de la cuenta, traer un formulario con sus envíos, volver a sincronizar y publicar en Kobo una encuesta creada en la app.
 - **Google Forms**: traer formularios creados desde el módulo de Formularios (o con su enlace de edición) junto con sus respuestas.
 - **Archivo**: cargar la exportación XLSX o CSV de Kobo o de Google Forms dentro de una encuesta.
@@ -37,13 +37,20 @@ Repetir una sincronización o una carga actualiza las respuestas; no las duplica
 
 Sin estas variables el módulo funciona igual para encuestas creadas en la app, Google Forms y archivos; la sección de Kobo indica que falta configurar la conexión.
 
-## Ejercicio con la encuesta de pavimentación
+## Consultar una encuesta existente
 
-1. Entre a **Encuestas y sondeos > Traer encuestas existentes > KoboToolbox > Ver formularios de Kobo**.
-2. Elija la encuesta de pavimentación y pulse **Traer a la plataforma**. Se importan la estructura y los envíos.
-3. En **Resultados**, marque como prueba los envíos de ensayo para que no se cuenten.
+1. Compruebe la organización activa. Entre a **Análisis y escenarios → Encuestas y sondeos**, elija la encuesta y abra **Tablero gerencial**. Una encuesta cerrada conserva sus resultados.
+2. Abra **Segmentar por fecha, origen o respuesta**. Puede elegir varias opciones de una pregunta y luego cambiar de pregunta para añadir otra condición. Una respuesta debe cumplir todos los filtros y coincidir al menos con una opción de cada pregunta seleccionada.
+3. Pulse una tarjeta para ver su fórmula o **Ver todos los cálculos** para revisar el proceso completo. Cada gráfico incluye una tabla. **Excel agregado** descarga las cifras del segmento sin exportar envíos individuales ni el texto de los filtros.
+4. Para actualizar una encuesta ya vinculada, un directivo autorizado puede usar **Sincronizar con Kobo** al final del tablero. **Traer a la plataforma** crea otra encuesta. No se necesita para consultar ni actualizar una existente.
 
-La conversión muestra avisos sobre lo que no se copia (firmas, fotos, alertas calculadas de Kobo). Las alertas calculadas no se muestran al responder en la app; el tablero revisa que la suma por edades coincida con el total declarado del hogar cuando el formulario tiene esas preguntas.
+### Interpretar los resultados
+
+- Se retiran las pruebas y se conserva el envío más reciente por clave de hogar antes de aplicar filtros. Los envíos sin clave se cuentan por separado. **Respuestas recibidas** permite revisar y deshacer exclusiones.
+- La serie usa la fecha de aplicación válida o, en su defecto, el día del envío en Bogotá. Los envíos sin fecha fiable quedan fuera de la serie y de los períodos filtrados.
+- En pavimentación, la referencia es la pregunta 8. Cada promedio usa las calificaciones enteras de 1 a 5 de esa pregunta. El porcentaje de notas altas cuenta 4 y 5 sobre esa misma base. El impacto positivo agrupa las dos opciones afirmativas de la pregunta 9 y la continuidad cuenta las respuestas afirmativas de la 14.
+- La población suma las personas declaradas por hogar. El desglose suma las cantidades de cada grupo de edad y sexo, sin volver a contar subtotales. Las diferencias generan avisos sin excluir respuestas.
+- Cada opción múltiple cuenta una vez por envío. Los porcentajes pueden sumar más del 100 %. «Sin base» indica que faltan datos válidos. Los resultados describen la muestra y no se extrapolan al municipio.
 
 ## Archivos
 
@@ -52,4 +59,5 @@ La conversión muestra avisos sobre lo que no se copia (firmas, fotos, alertas c
 - `src/lib/surveyStore.ts`, `src/lib/koboApi.ts`, `src/lib/surveyTemplates.ts`.
 - `src/components/surveys/`: pantallas del módulo.
 - `firestore.rules`: permisos de `encuestas` y `respuestas_encuesta`.
-- Pruebas: `tests/surveys.test.ts`, `tests/kobo.test.ts` y el caso de encuestas en `tests/firestore.rules.test.ts`.
+- `src/lib/surveyAnalytics.ts` y `src/lib/surveyExport.ts` contienen los cálculos y la exportación.
+- Las pruebas están en `tests/surveyAnalytics.test.ts`, `tests/surveys.test.ts`, `tests/kobo.test.ts` y `tests/firestore.rules.test.ts`.
