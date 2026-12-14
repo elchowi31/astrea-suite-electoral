@@ -18,8 +18,8 @@ const stale=()=>new KoboError('La constancia o la respuesta cambió. Actualice l
 const permissions='permisos_seguimiento_encuesta';
 const policy='seguimiento-encuesta-v1';
 
-/** Firestore aplica las reglas del perfil de la sesión, también en consultas por identificador. */
-function store(ctx:Context){
+/** Las acciones interactivas usan la sesión. El receptor usa una credencial temporal de servicio. */
+export function surveyStore(ctx:Pick<Context,'projectId'|'databaseId'|'token'|'fetchImpl'|'origin'>){
   const root='projects/'+ctx.projectId+'/databases/'+ctx.databaseId+'/documents';
   const base=(ctx.origin||'https://firestore.googleapis.com')+'/v1/'+root;
   const post=async(op:string,body:unknown)=>{
@@ -52,7 +52,7 @@ function store(ctx:Context){
       {update:{name:path+'/historial/'+data.revision,fields},currentDocument:{exists:false}},
     ]});
   }
-  return {read,write};
+  return {read,write,root,commit:(writes:unknown[])=>post('commit',{writes})};
 }
 
 export async function surveyFollowUp(ctx:Context,body:Record<string,unknown>):Promise<FollowUpResult>{
@@ -69,7 +69,7 @@ export async function surveyFollowUp(ctx:Context,body:Record<string,unknown>):Pr
   if(!Array.isArray(ids)||!ids.length||ids.length>FOLLOW_UP_PAGE_SIZE||new Set(ids).size!==ids.length||
     !ids.every(id=>typeof id==='string'&&/^\d{1,18}$/.test(id)))throw invalid();
 
-  const db=store(ctx);
+  const db=surveyStore(ctx);
   const path='encuestas/'+surveyId;
   const refs=ids.map((id:string)=>{
     const key=surveyId+'--kobo-'+id;
