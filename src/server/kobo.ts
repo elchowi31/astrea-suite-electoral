@@ -73,7 +73,7 @@ export async function getKoboForm(config:KoboConfig,uid:string,options:Options={
  * Lee una página de envíos y devuelve solo respuestas sin datos personales.
  * Los campos de vivienda (localidad, dirección, número de hogar) se convierten en una clave irreversible.
  */
-export async function getKoboSubmissions(config:KoboConfig,uid:string,start:number,options:Options={}):Promise<{count:number;nextStart:number|null;responses:SurveyResponse[];survey:SurveyDefinition}>{
+export async function getKoboSubmissions(config:KoboConfig,uid:string,start:number,options:Options={}):Promise<{count:number;nextStart:number|null;responses:SurveyResponse[];survey:SurveyDefinition;signedIds:string[]}>{
   const {survey}=await getKoboForm(config,uid,options);
   const offset=Number.isInteger(start)&&start>=0&&start<=1_000_000?start:0;
   const data=await koboRequest(config,`/api/v2/assets/${uid}/data/?format=json&start=${offset}&limit=${KOBO_PAGE_LIMIT}`,{},options) as {count?:number;next?:string|null;results?:Record<string,unknown>[]};
@@ -82,10 +82,27 @@ export async function getKoboSubmissions(config:KoboConfig,uid:string,start:numb
   const responses=(await Promise.all(results.map(raw=>toSurveyResponse(raw,survey,{source:'kobo',hash})))).filter(Boolean) as SurveyResponse[];
   const count=Number(data.count)||0;
   const nextStart=data.next&&offset+results.length<count&&results.length?offset+results.length:null;
-  return {count,nextStart,responses,survey};
+  const signedIds=results.filter(r=>signatureReceipt(r,config)).map(r=>String(r._id)).filter(id=>/^\d{1,18}$/.test(id));
+  return {count,nextStart,responses,survey,signedIds};
 }
 
-/** Solo se invoca después de verificar la constancia de este envío en el servidor. */
+/** Evidencia de envío. No descarga imágenes ni deduce el alcance del permiso a partir de la firma. */
+export function signatureReceipt(raw:Record<string,unknown>,config:KoboConfig){
+  const version=raw.__version__;
+  if(typeof version!=='string'||!/^[-\w]{4,100}$/.test(version))return;
+  const entries=Object.entries(raw);
+  // Las dos versiones configuradas no tienen una pregunta de consentimiento.
+  // Si aparece una nueva señal, se requiere revisar el formulario antes de continuar.
+  if(entries.some(([key])=>/(consent|autoriz|revoca|no_contactar)/i.test(key)))return;
+  if((raw._validation_status as {uid?:string})?.uid==='validation_status_not_approved')return;
+  const images=entries.filter(([key,value])=>/(^|\/)(firma|signature)[\w-]*$/i.test(key)
+    &&typeof value==='string'&&/^[^/\\]+\.(png|jpeg|jpg)$/i.test(value.trim()));
+  if(images.length!==1)return;
+  const digest=createHmac('sha256',config.salt).update(JSON.stringify([version,raw._id,...images[0]])).digest('hex');
+  return {version,digest};
+}
+
+/** Consulta individual verificada. La referencia de la firma se queda en el servidor. */
 export async function koboFollowUpFields(config:KoboConfig,uid:string,definition:SurveyDefinition,
   row:SurveyResponse,access:{phone:boolean;visit:boolean},options:Options={}){
   if(!validAssetUid(uid)||!row.externalId||!/^\d{1,18}$/.test(row.externalId))throw new KoboError('Referencia de Kobo no válida.',422);
@@ -104,6 +121,7 @@ export async function koboFollowUpFields(config:KoboConfig,uid:string,definition
   const phone=access.phone?String(field('telefono_encuestado')??'').trim():'';
   const location=access.visit?visitPoint(field('ubicacion_gps')):undefined;
   return {
+    receipt:signatureReceipt(raw,config),
     ...(typeof name==='string' && name.trim()?{name:name.trim().slice(0,140)}:{}),
     ...(/^\+?[\d ()-]{6,25}$/.test(phone)?{phone}:{}),
     ...(location?{location}:{}),

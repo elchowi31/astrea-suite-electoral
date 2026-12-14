@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { initializeTestEnvironment, assertFails, assertSucceeds, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, writeBatch, serverTimestamp, deleteDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, setDoc, updateDoc, where, writeBatch, serverTimestamp, deleteDoc, and, or } from 'firebase/firestore';
 import {automaticRoute} from '../src/lib/movementTracking';
 import {buildDemoBundle} from '../src/data/demoSeed';
 import type {UserProfile,UserRole} from '../src/types';
@@ -24,7 +24,7 @@ after(async()=>{if (env) await env.cleanup();});
 const check=(name:string,fn:()=>Promise<void>)=>test(name,{skip:!enabled},fn);
 const dbFor=(uid:string)=>env.authenticatedContext(uid,{email:`${uid}@test.invalid`}).firestore();
 
-check('Solo administración global puede consultar o registrar el seguimiento y su historial',async()=>{
+check('No se pueden consultar o registrar permisos sin una encuesta accesible',async()=>{
   const global=env.authenticatedContext('global',{admin:true,email:'global@test.invalid'}).firestore();
   const path='permisos_seguimiento_encuesta/team-a--enc-prueba--kobo-12';
   for(const key of [path,path+'/historial/1']){
@@ -58,7 +58,47 @@ check('Form designs are private to the owner and tenant with optimistic revision
  for(const uid of ['operator','other','reader']){await assertFails(getDoc(doc(dbFor(uid),'formularios_diseno',id)));await assertFails(updateDoc(doc(dbFor(uid),'formularios_diseno',id),{revision:3,ownerId:uid}));}
  await assertFails(updateDoc(doc(admin,'formularios_diseno',id),{revision:2}));await assertFails(updateDoc(doc(admin,'formularios_diseno',id),{revision:3,accessToken:'forbidden'}));
 });
-check('Surveys are shared within the organization; results are operational and readers can only answer open surveys',async()=>{
+check('Candidatos consultan solo encuestas propias o asignadas y AdminTenant supervisa su tenant',async()=>{
+  const id='team-a--enc-candidato',key=id+'--kobo-123';
+  const survey={id,tenantId:'team-a',ownerId:'admin',title:'Asignación',status:'cerrada',source:'kobo',candidateId:'c1',
+    definition:{questions:[{name:'q1'}]},excludedIds:[],revision:1,createdAt:'2026-12-13',updatedAt:'2026-12-13'};
+  const permit={tenantId:'team-a',surveyId:id,externalId:'123',recordedBy:'admin',state:'active',revision:1};
+  await env.withSecurityRulesDisabled(async ctx=>{
+    const db=ctx.firestore();
+    for(const c of ['c1','c2']){
+      await setDoc(doc(db,'candidatos',c),{id:c,tenantId:'team-a'});
+      await setDoc(doc(db,'usuarios',c),{uid:c,role:'Alcalde',assignedCandidateId:c,tenantId:'team-a',active:true,accessVersion:2});
+    }
+    await setDoc(doc(db,'encuestas',id),survey);
+    await setDoc(doc(db,'respuestas_encuesta',key),{tenantId:'team-a',surveyId:id,source:'kobo'});
+    await setDoc(doc(db,'encuestas',id,'seguimiento','configuracion'),{active:true});
+  });
+  const admin=dbFor('admin'),one=dbFor('c1'),two=dbFor('c2');
+  const collectionName='permisos_seguimiento_encuesta';
+  await assertSucceeds(setDoc(doc(admin,collectionName,key),permit));
+  for(const path of ['encuestas/'+id,'respuestas_encuesta/'+key,collectionName+'/'+key,'encuestas/'+id+'/seguimiento/configuracion']){
+    for(const db of [one,admin])await assertSucceeds(getDoc(doc(db,path)));
+    for(const db of [two,dbFor('operator'),dbFor('other'),dbFor('reader')])await assertFails(getDoc(doc(db,path)));
+  }
+  const list=(db:ReturnType<typeof dbFor>,uid:string)=>getDocs(query(collection(db,'encuestas'),and(where('tenantId','==','team-a'),
+    or(where('ownerId','==',uid),where('candidateId','==',uid)))));
+  await assertSucceeds(list(one,'c1'));
+  await assertSucceeds(list(two,'c2'));
+  await assertFails(list(two,'c1'));
+  const answers=(db:ReturnType<typeof dbFor>)=>getDocs(query(collection(db,'respuestas_encuesta'),where('tenantId','==','team-a'),where('surveyId','==',id)));
+  await assertSucceeds(answers(one));
+  await assertFails(answers(two));
+  await assertFails(getDocs(query(collection(one,'encuestas'),where('tenantId','==','team-a'))));
+  await assertSucceeds(getDocs(query(collection(admin,'encuestas'),where('tenantId','==','team-a'))));
+  await assertFails(updateDoc(doc(one,collectionName,key),{recordedBy:'c1',revision:2}));
+  await assertFails(updateDoc(doc(one,'encuestas',id),{candidateId:'c2',revision:2}));
+  await assertSucceeds(updateDoc(doc(admin,'encuestas',id),{candidateId:'c2',revision:2}));
+  await assertFails(getDoc(doc(one,collectionName,key)));
+  await assertSucceeds(getDoc(doc(two,collectionName,key)));
+  await assertFails(answers(one));
+  await assertSucceeds(answers(two));
+});
+check('Survey owners access results and readers can only answer open surveys',async()=>{
  const id='team-a--enc-rules',admin=dbFor('admin'),operator=dbFor('operator'),reader=dbFor('reader');
  const survey={id,tenantId:'team-a',ownerId:'operator',title:'Sondeo interno',status:'abierta',source:'app',definition:{title:'Sondeo interno',description:'',source:'app',sections:[],questions:[{name:'q1',label:'¿Le sirvió?',type:'rating',required:true}]},excludedIds:[],revision:1,createdAt:'2026-12-13',updatedAt:'2026-12-13'};
  await assertSucceeds(setDoc(doc(operator,'encuestas',id),survey));

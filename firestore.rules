@@ -788,8 +788,27 @@ service cloud.firestore {
           || (resource.data.tenantId == request.resource.data.tenantId && resource.data.ownerId == request.auth.uid && request.resource.data.revision == resource.data.revision+1));
     }
     // Encuestas y sondeos (app, KoboToolbox, Google Forms). Los datos personales no se guardan aquí.
+    function surveyAdmin(tenantId) {
+      return platformAdmin() || (sameTenant(tenantId) && me().role == 'AdminTenant');
+    }
+    function surveyResults(data) {
+      return surveyAdmin(data.tenantId) || (sameTenant(data.tenantId) && operator()
+        && (data.ownerId == request.auth.uid ||
+          (manager() && me().get('assignedCandidateId','') != '' && data.candidateId == me().assignedCandidateId)));
+    }
+    function surveyEdit(data) {
+      return surveyAdmin(data.tenantId) || (sameTenant(data.tenantId) && operator()
+        && data.ownerId == request.auth.uid && data.source != 'kobo');
+    }
+    function surveyAnswer(data) {
+      return data.status == 'abierta' && sameTenant(data.tenantId) && (!operator() || surveyResults(data));
+    }
+    function validSurveyCandidate(data) {
+      return data.get('candidateId','') == '' || (surveyAdmin(data.tenantId)
+        && get(/databases/$(database)/documents/candidatos/$(data.candidateId)).data.tenantId == data.tenantId);
+    }
     function validSurvey(data, id) {
-      return data.keys().hasOnly(['id','tenantId','ownerId','title','status','source','externalId','definition','excludedIds','revision','createdAt','updatedAt','lastSync'])
+      return data.keys().hasOnly(['id','tenantId','ownerId','candidateId','title','status','source','externalId','definition','excludedIds','revision','createdAt','updatedAt','lastSync'])
         && data.id == id && id.split('--')[0] == data.tenantId
         && data.title is string && data.title.size() > 0 && data.title.size() <= 200
         && data.status in ['borrador','abierta','cerrada'] && data.source in ['app','kobo','google-forms','file']
@@ -799,12 +818,35 @@ service cloud.firestore {
         && data.revision is int && data.updatedAt is string && data.createdAt is string;
     }
     match /encuestas/{id} {
-      allow read: if canReadTenant(resource.data.tenantId);
-      allow create: if canOperateTenant(request.resource.data.tenantId) && validSurvey(request.resource.data, id)
+      allow read: if surveyResults(resource.data) || surveyAnswer(resource.data);
+      allow create: if surveyEdit(request.resource.data) && validSurvey(request.resource.data, id)
+        && validSurveyCandidate(request.resource.data)
         && request.resource.data.ownerId == request.auth.uid && request.resource.data.revision == 1;
-      allow update: if canOperateTenant(resource.data.tenantId) && immutableTenant() && validSurvey(request.resource.data, id)
+      allow update: if surveyEdit(resource.data) && surveyEdit(request.resource.data) && immutableTenant() && validSurvey(request.resource.data, id)
+        && (request.resource.data.get('candidateId','') == resource.data.get('candidateId','') || validSurveyCandidate(request.resource.data) && surveyAdmin(resource.data.tenantId))
         && request.resource.data.ownerId == resource.data.ownerId && request.resource.data.revision == resource.data.revision + 1;
-      allow delete: if canManageTenant(resource.data.tenantId);
+      allow delete: if surveyEdit(resource.data) && manager();
+    }
+    function surveyFollowRead(sid) {
+      let s=get(/databases/$(database)/documents/encuestas/$(sid)).data;
+      return s.source == 'kobo' && manager() && surveyResults(s);
+    }
+    match /encuestas/{sid}/seguimiento/configuracion {
+      allow get: if surveyFollowRead(sid);
+    }
+    function validSurveyPermit(data,id) {
+      return surveyAdmin(data.tenantId) && id == data.surveyId + '--kobo-' + data.externalId
+        && surveyOf(data).tenantId == data.tenantId && surveyOf(data).source == 'kobo'
+        && data.recordedBy == request.auth.uid && data.revision is int && data.state in ['active','revoked'];
+    }
+    match /permisos_seguimiento_encuesta/{id} {
+      allow get: if surveyFollowRead(id.split('--kobo-')[0]);
+      allow create: if validSurveyPermit(request.resource.data,id) && request.resource.data.revision==1;
+      allow update: if validSurveyPermit(request.resource.data,id) && immutableTenant()
+        && request.resource.data.revision==resource.data.revision+1;
+      match /historial/{rev} {
+        allow create: if validSurveyPermit(request.resource.data,id);
+      }
     }
     function surveyOf(data) {
       return get(/databases/$(database)/documents/encuestas/$(data.surveyId)).data;
@@ -821,16 +863,15 @@ service cloud.firestore {
         && data.createdAt is string;
     }
     match /respuestas_encuesta/{id} {
-      // Las respuestas se leen desde perfiles operativos; Consulta e Invitado solo responden sondeos abiertos.
-      allow read: if canOperateTenant(resource.data.tenantId);
+      allow read: if surveyResults(surveyOf(resource.data)) && surveyOf(resource.data).tenantId == resource.data.tenantId;
       allow create: if validSurveyResponse(request.resource.data, id) && (
-        (canOperateTenant(request.resource.data.tenantId) && request.resource.data.source != 'app')
-        || (sameTenant(request.resource.data.tenantId) && request.resource.data.source == 'app'
-          && request.resource.data.respondentId == request.auth.uid && surveyOf(request.resource.data).status == 'abierta'));
-      allow update: if canOperateTenant(resource.data.tenantId) && immutableTenant() && resource.data.source != 'app'
+        (surveyEdit(surveyOf(request.resource.data)) && request.resource.data.source != 'app')
+        || (surveyAnswer(surveyOf(request.resource.data)) && request.resource.data.source == 'app'
+          && request.resource.data.respondentId == request.auth.uid));
+      allow update: if surveyEdit(surveyOf(resource.data)) && immutableTenant() && resource.data.source != 'app'
         && validSurveyResponse(request.resource.data, id) && request.resource.data.surveyId == resource.data.surveyId
         && request.resource.data.source == resource.data.source;
-      allow delete: if canManageTenant(resource.data.tenantId);
+      allow delete: if surveyEdit(surveyOf(resource.data)) && manager();
     }
     match /workspace_conexiones/{id} {
       allow get: if signedIn() && !exists(/databases/$(database)/documents/workspace_conexiones/$(id));

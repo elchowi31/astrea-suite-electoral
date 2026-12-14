@@ -7,6 +7,8 @@ import {visitPoint,SATISFACTION,responseFacts} from '../src/lib/surveyFollowUp';
 import {toSurveyResponse,type SurveyDefinition} from '../src/lib/surveys';
 import {surveyFollowUp} from '../src/server/surveyFollowUp';
 import {encodeFields,decodeFields} from '../src/server/requestAgent';
+import {signatureReceipt} from '../src/server/kobo';
+import {canReadSurveyResults} from '../src/lib/surveyAccess';
 
 const tenantId='qa', surveyId=tenantId+'--enc-demo', asset='formularioDemo', id='123';
 const definition:SurveyDefinition={...PAVING_SATISFACTION_TEMPLATE,source:'kobo',externalId:asset,
@@ -42,7 +44,7 @@ async function fixture(){
     'cierre/nombre_encuestado':'Persona ficticia','cierre/telefono_encuestado':'+570000000000',
     'cierre/identificacion_encuestado':'dato reservado','hogar/ubicacion_gps':'9.103444 -73.006823 0 7.4'};
   const row=await toSurveyResponse(raw,definition,{source:'kobo',hash:s=>createHmac('sha256',config.salt).update(asset+':'+s).digest('hex')});
-  const survey={id:surveyId,tenantId,source:'kobo',definition,externalId:asset,excludedIds:[] as string[]};
+  const survey={id:surveyId,tenantId,ownerId:'titular',candidateId:'asignado',source:'kobo',definition,externalId:asset,excludedIds:[] as string[]};
   const key=surveyId+'--kobo-'+id;
   const stored={...row,tenantId,surveyId,id:key};
   const docs=new Map<string,Record<string,unknown>>([[root+'encuestas/'+surveyId,survey],[root+'respuestas_encuesta/'+key,stored]]);
@@ -72,7 +74,12 @@ async function fixture(){
   };
   const ctx={projectId:'demo',databaseId:'(default)',userId:'global',admin:true,tenantId,token:'qa',config,fetchImpl};
   const request=async(body:Record<string,unknown>)=>(await surveyFollowUp(ctx,{surveyId,...body})).cards[0];
-  return {request,ctx,raw,stored,survey,options,permit,docs,calls:()=>calls};
+  const setup=()=>{
+    Object.assign(raw,{__version__:'testversion1','cierre/firma_encuestado':'ejemplo.png'});
+    docs.set(root+'encuestas/'+surveyId+'/seguimiento/configuracion',{source:'declaracion-responsable-v1',tenantId,surveyId,asset,ownerId:survey.ownerId,
+      versions:['testversion1','testversion2'],active:true,phone:true,visit:true,reference:'Soporte de prueba'});
+  };
+  return {request,ctx,raw,stored,survey,options,permit,docs,setup,calls:()=>calls};
 }
 
 test('La autorización se exige por envío, organización, administrador y canal',async()=>{
@@ -146,4 +153,67 @@ test('Un fallo de Kobo permite revocar y un retiro durante la consulta invalida 
   options.failKobo=false;
   options.changeDuringRead=true;
   await assert.rejects(request(detail),{status:409});
+});
+
+test('La firma de una versión cubierta genera una sola constancia y el retiro prevalece en la próxima sincronización',async()=>{
+  const {request,setup,docs,permit,raw,ctx}=await fixture();
+  setup();
+  const register={action:'register',ids:[id]};
+  const saved=await request(register);
+  assert.deepEqual(saved,{id,revision:1,state:'active'});
+  assert.ok(docs.get(permit)?.signatureDigest);
+  assert.equal(docs.get(permit)?.source,'kobo-firma-v1');
+  assert.doesNotMatch(JSON.stringify(docs.get(permit)),/ejemplo.png|Persona ficticia|570000|9\.103444/);
+  const first=await request(list);
+  assert.equal(first.automatic,true);
+  assert.ok(first.name);
+  assert.doesNotMatch(JSON.stringify(first),/receipt|signatureDigest|ejemplo.png|570000|9\.103444/);
+  const full=await request(detail);
+  assert.ok(full.location&&full.phone);
+  assert.equal((await request(register)).revision,1);
+  assert.ok(!docs.has(permit+'/historial/2'));
+  Object.assign(raw,{'cierre/firma_encuestado':'cambio.png'});
+  assert.equal((await request(detail)).name,undefined);
+  Object.assign(raw,{'cierre/firma_encuestado':'ejemplo.png'});
+  await request({action:'revoke',id,revision:1});
+  assert.equal((await request(register)).state,'revoked');
+  assert.equal((await request(detail)).name,undefined);
+  assert.equal(signatureReceipt({...raw,'datos/autorizacion':'no'},ctx.config),undefined);
+});
+
+test('No se atribuye una constancia por disponer de credenciales, una versión ajena o una firma ausente',async()=>{
+  const {request,raw,setup,survey,docs,permit}=await fixture();
+  Object.assign(raw,{__version__:'testversion1','cierre/firma_encuestado':'ejemplo.png'});
+  assert.equal((await request(detail)).state,'pending');
+  setup();
+  Object.assign(raw,{__version__:'nueva'});
+  assert.equal((await request(list)).state,'pending');
+  Object.assign(raw,{__version__:'testversion2','cierre/firma_encuestado':''});
+  assert.equal((await request(list)).state,'pending');
+  Object.assign(raw,{'cierre/firma_encuestado':'ejemplo.png'});
+  survey.ownerId='otro';
+  assert.equal((await request(detail)).state,'pending');
+  assert.ok(!docs.has(permit));
+  survey.ownerId='titular';
+  assert.equal((await request(list)).automatic,true);
+});
+
+test('El alcance por candidato se contrasta en el cliente y en el servidor con el perfil de sesión',async()=>{
+  const {request,ctx,setup,survey}=await fixture();
+  setup();
+  await request(list);
+  ctx.admin=false;
+  const actor={uid:'global',tenantId,role:'Alcalde' as const,assignedCandidateId:'ajeno',active:true,accessVersion:2};
+  Object.assign(ctx,{profile:actor});
+  assert.equal(canReadSurveyResults(actor,survey),false);
+  await assert.rejects(request({...detail,assignedCandidateId:'asignado',admin:true}),{status:403});
+  actor.assignedCandidateId='asignado';
+  assert.equal(canReadSurveyResults(actor,survey),true);
+  assert.ok((await request(detail)).location);
+  await assert.rejects(request({action:'revoke',id,revision:1}),{status:403});
+  Object.assign(actor,{assignedCandidateId:'ajeno',role:'AdminTenant'});
+  assert.ok((await request(list)).name);
+  actor.tenantId='otro';
+  assert.equal(canReadSurveyResults(actor,survey),false);
+  await assert.rejects(request(detail),{status:403});
 });

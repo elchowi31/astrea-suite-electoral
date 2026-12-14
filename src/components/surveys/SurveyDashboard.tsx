@@ -17,6 +17,8 @@ type DashboardProps = {
   responses: SurveyResponse[];
   busy: boolean;
   canFollowUp: boolean;
+  canEdit: boolean;
+  supervisor: boolean;
   onToggleExcluded: (row: SurveyResponse) => void;
 };
 type ResultProps = {base: Prepared; result: SurveyAnalysis};
@@ -155,7 +157,7 @@ function Records({base,result,busy,onToggleExcluded}:ResultProps & Pick<Dashboar
   </details>;
 }
 
-export function SurveyDashboard({survey,responses,busy,onToggleExcluded,canFollowUp}:DashboardProps){
+export function SurveyDashboard({survey,responses,busy,onToggleExcluded,canFollowUp,canEdit,supervisor}:DashboardProps){
   const [filters,setFilters]=useState<Segments>(ALL_SEGMENTS);
   const base=useMemo(()=>prepareSurvey(survey.definition,responses,survey.excludedIds),[survey.definition,responses,survey.excludedIds]);
   const result=useMemo(()=>analyzeSurvey(base,filters),[base,filters]);
@@ -165,12 +167,12 @@ export function SurveyDashboard({survey,responses,busy,onToggleExcluded,canFollo
     <Indicators base={base} result={result}/>
     {canFollowUp&&survey.source==='kobo'&&survey.externalId&&
       ['nombre_encuestado','ubicacion_gps'].every(name=>survey.definition.questions.some(q=>q.name===name))&&
-      <SurveyFollowUp survey={survey} base={base} result={result} filters={filters}/>}
+      <SurveyFollowUp survey={survey} base={base} result={result} filters={filters} supervisor={supervisor}/>}
     {!result.count?<p role="status" className="manager-notice">{base.kept.length?
       'Ninguna respuesta coincide con el segmento. Cambie o limpie los filtros.':
       'Todos los envíos están marcados como prueba. Puede volver a incluirlos en «Respuestas recibidas».'}</p>:
       <><p className="survey-scope">Los resultados describen solo las respuestas consideradas. No permiten generalizar a la población municipal.</p>
         <SurveyCharts base={base} result={result}/></>}
-    <Records base={base} result={result} busy={busy} onToggleExcluded={onToggleExcluded}/>
+    {canEdit&&<Records base={base} result={result} busy={busy} onToggleExcluded={onToggleExcluded}/>}
   </div>;
 }

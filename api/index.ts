@@ -147,6 +147,8 @@ async function handleKobo(pathname: string, user: TokenPayload, token: string, b
     return json(res, 403, { success: false, error: 'Su perfil no puede usar la conexión con KoboToolbox en esta organización.' });
   const organization = await readAuthorizedDocument(`organizaciones/${tenantId}`, token);
   if (organization?.active !== true) return json(res, 403, { success: false, error: 'La organización no está activa.' });
+  if(!admin&&profile?.role!=='AdminTenant'&&pathname!=='/api/kobo/seguimiento')
+    return json(res,403,{success:false,error:'El catálogo compartido de Kobo requiere administración de la organización.'});
   const config = koboConfig();
   if(pathname==='/api/kobo/seguimiento'&&!config)return json(res,503,{success:false,error:'La conexión de Kobo no está disponible.'});
   if (!config) return json(res, 200, { success: true, configured: false, connected: false });
@@ -154,7 +156,7 @@ async function handleKobo(pathname: string, user: TokenPayload, token: string, b
   try {
     if (pathname === '/api/kobo/seguimiento') {
       const result=await surveyFollowUp({projectId:FIREBASE_PROJECT_ID,databaseId:FIRESTORE_DATABASE_ID,
-        userId:user.sub,token,admin,tenantId,config},body);
+        userId:user.sub,token,admin,tenantId,config,profile},body);
       return json(res,200,{success:true,...result});
     }
     if (pathname === '/api/kobo/status') return json(res, 200, { success: true, configured: true, ...await koboStatus(config) });
