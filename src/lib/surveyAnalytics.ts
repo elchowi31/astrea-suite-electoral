@@ -1,7 +1,7 @@
 import {
   choiceReader, compareSubmissions, failedChecks, isPersonalField, normalizeKeyText, questionOptions, summarizeQuestion, surveySample, validRating, validSurveyDate,
   type SurveyDefinition, type SurveyQuestion, type SurveyResponse, type SurveySource, type QuestionSummary,
-} from './surveys';
+} from './surveys.js';
 
 export const CHANNELS: Record<SurveySource, string> = {
   app: 'Astrea', kobo: 'KoboToolbox', 'google-forms': 'Google Forms', file: 'Archivo',

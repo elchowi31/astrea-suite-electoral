@@ -1,6 +1,7 @@
 // Cliente de la conexión con KoboToolbox. El navegador nunca recibe el token: todo pasa por /api/kobo/*.
 import {authenticatedFetch} from './firebase';
 import type {SurveyDefinition,SurveyResponse} from './surveys';
+import type {FollowUpRequest,FollowUpResult} from './surveyFollowUp';
 
 export type KoboForm={uid:string;name:string;submissions:number;deployed:boolean;modified:string};
 export type KoboStatus={configured:boolean;connected:boolean;server?:string;error?:string};
@@ -18,6 +19,14 @@ export async function koboStatus(tenantId:string):Promise<KoboStatus>{
   catch(error){const configured=(error as {configured?:boolean}).configured;return {configured:configured!==false&&configured!==undefined,connected:false,error:(error as Error).message};}
 }
 export const koboForms=(tenantId:string)=>post<{forms:KoboForm[]}>('/api/kobo/forms',{tenantId}).then(data=>data.forms);
+export async function followUp(tenantId:string,surveyId:string,input:FollowUpRequest){
+  const {cards}=await post<FollowUpResult>('/api/kobo/seguimiento',{...input,tenantId,surveyId});
+  const ids=input.action==='list'?input.ids:[input.id];
+  if(!Array.isArray(cards)||cards.length!==ids.length||cards.some((card,i)=>card.id!==ids[i])){
+    throw new Error('No se pudo verificar la lista de envíos. Actualice los datos.');
+  }
+  return cards;
+}
 export const koboForm=(tenantId:string,uid:string)=>post<{survey:SurveyDefinition;warnings:string[];submissions:number}>('/api/kobo/form',{tenantId,uid});
 export const deployToKobo=(tenantId:string,survey:SurveyDefinition)=>post<{uid:string;url:string}>('/api/kobo/deploy',{tenantId,survey});
 
