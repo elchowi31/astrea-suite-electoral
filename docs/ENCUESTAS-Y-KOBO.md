@@ -17,10 +17,55 @@ Repetir una sincronización o una carga actualiza las respuestas; no las duplica
 
 - Las preguntas marcadas como dato personal (nombre, documento, teléfono, correo, firma, dirección, número de casa) **no se guardan** en Firestore, vengan de la app, de Kobo, de Google Forms o de un archivo.
 - La dirección solo se usa para calcular una clave anónima e irreversible del hogar, que permite contar una sola vez a cada hogar (se conserva la respuesta más reciente).
-- La ubicación GPS se redondea a unos 100 metros.
+- En las respuestas, la ubicación GPS se redondea a unos 100 metros. El punto más preciso del control de campo se guarda aparte (ver abajo).
 - Las respuestas solo las leen los perfiles operativos y directivos. Los perfiles de consulta solo pueden responder encuestas abiertas.
 - Firmas, fotos y otros archivos de Kobo no se copian.
 - El token de Kobo vive solo en el servidor; el navegador nunca lo recibe.
+
+## Control de campo: dónde y cuándo se tomó cada encuesta
+
+Sirve para comprobar que cada encuesta se hizo en el sitio del estudio y no, por ejemplo, desde la casa del encuestador. Se activa por encuesta, en **Resultados → Control de campo → Activar control de campo**. Mientras está apagado no se guarda ningún punto nuevo.
+
+**Qué se registra en cada envío**
+
+- El punto GPS del lugar con unos 11 m de aproximación (4 decimales) y la precisión que reportó el teléfono.
+- En Kobo, además, el punto donde se abrió el formulario (`start-geopoint`), la hora de inicio y de fin, el usuario de Kobo que lo envió (`_submitted_by`) y una huella irreversible del equipo (nunca su identificador real).
+- En la app, la hora de inicio y fin, el usuario que respondió y la hora del servidor de Firebase al recibirla (el teléfono no la puede alterar).
+- Nada más: no se copian nombres, direcciones ni otras respuestas a este registro.
+
+**Quién lo ve**
+
+- Se guarda en la colección `capturas_encuesta`, separada de las respuestas.
+- Solo lo leen la administración de la organización y los perfiles directivos que ya ven los resultados de esa encuesta. El encuestador, los operadores y los perfiles de consulta no lo leen, ni siquiera el suyo.
+- Se borra con la encuesta. Apagar el control no borra lo ya guardado.
+
+**Qué se exige al responder**
+
+- En la app, con «no permitir enviar sin GPS» activo, el formulario no se puede enviar sin una ubicación reciente (menos de 2 minutos). Si la precisión es peor que el máximo configurado, pide confirmación y la encuesta queda marcada. Las reglas de Firestore también rechazan una respuesta sin su punto.
+- Al publicar desde la app un formulario en Kobo con el control activo, la pregunta de ubicación queda obligatoria y KoboCollect la acepta sola al llegar a 20 m de precisión (avisa por encima del máximo). Se agregan la hora de inicio y fin, el punto de apertura y el equipo.
+
+**Alertas del tablero (por encuestador)**
+
+- *Sin GPS*: el envío no trae ubicación.
+- *GPS impreciso*: la precisión supera el máximo (50 m por defecto).
+- *Fuera de la zona del estudio*: el punto queda fuera del círculo de su zona. Si se elige la pregunta de localidad, se compara con la zona del mismo nombre; si no, con la más cercana.
+- *Varias en el mismo punto*: 3 o más encuestas del mismo encuestador a menos de 20 m entre sí.
+- *Muy rápida*: duró menos de 4 minutos.
+- *Seguidas*: empezó menos de 4 minutos después de la anterior del mismo encuestador.
+- *Traslado imposible*: más de 1 km desde la anterior a más de 80 km/h.
+
+Todos los umbrales y las zonas se ajustan en **Ajustar el control de campo**. El mapa muestra las encuestas con alerta en rojo y las demás en verde, con las zonas en amarillo. Las alertas indican qué revisar; no prueban por sí solas un fraude.
+
+**Configuración en KoboToolbox**
+
+1. En el proyecto, *Settings → Sharing*: active **Require authentication to submit** y cree un usuario de Kobo para cada encuestador. Sin esto Kobo no dice quién envió cada formulario y el tablero no puede comparar por encuestador.
+2. Si el formulario no se publicó desde la app, agregue en el XLSForm una fila `start-geopoint` (por ejemplo `gps_inicio`) y una fila `deviceid`, y en la pregunta de ubicación ponga `required` = `yes` y `parameters` = `capture-accuracy=20 warning-accuracy=50`.
+3. Active el control en la encuesta y use **Actualizar historial de Kobo**: los envíos anteriores reciben su punto desde ese momento. Los que llegan por la recepción automática lo traen solos.
+
+**Límites**
+
+- Una aplicación que falsea la ubicación del teléfono no se puede descartar por completo. Las alertas de mismo punto, rapidez y traslado ayudan a notar ese patrón, y la revisión en campo sigue siendo necesaria.
+- Los envíos tomados antes de activar el control en la app no tienen punto.
 
 ## Configuración (la hace el administrador técnico)
 
@@ -58,6 +103,7 @@ Sin estas variables el módulo funciona igual para encuestas creadas en la app, 
 - `src/server/kobo.ts` y `api/index.ts` (rutas `/api/kobo/*`): conexión con Kobo, solo perfiles directivos.
 - `src/lib/surveyStore.ts`, `src/lib/koboApi.ts`, `src/lib/surveyTemplates.ts`.
 - `src/components/surveys/`: pantallas del módulo.
-- `firestore.rules`: permisos de `encuestas` y `respuestas_encuesta`.
+- `firestore.rules`: permisos de `encuestas`, `respuestas_encuesta` y `capturas_encuesta`.
+- `src/lib/surveyFieldControl.ts` y `src/components/surveys/SurveyFieldControl.tsx`: control de campo (puntos, alertas y mapa).
 - `src/lib/surveyAnalytics.ts` y `src/lib/surveyExport.ts` contienen los cálculos y la exportación.
-- Las pruebas están en `tests/surveyAnalytics.test.ts`, `tests/surveys.test.ts`, `tests/kobo.test.ts` y `tests/firestore.rules.test.ts`.
+- Las pruebas están en `tests/surveyAnalytics.test.ts`, `tests/surveys.test.ts`, `tests/kobo.test.ts`, `tests/surveyFieldControl.test.ts` y `tests/firestore.rules.test.ts`.

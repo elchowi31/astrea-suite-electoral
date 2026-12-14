@@ -1,5 +1,6 @@
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {applySavedPrivacy,isPersonalField,toSurveyResponse,type SurveyDefinition} from '../lib/surveys.js';
+import {cleanCapture,fieldControlOf,type SurveyCapture} from '../lib/surveyFieldControl.js';
 import {encodeFields} from './requestAgent.js';
 import {getKoboForm,householdHash,koboRequest,KoboError,validAssetUid,type KoboConfig} from './kobo.js';
 import {surveyFollowUp,surveyStore} from './surveyFollowUp.js';
@@ -89,7 +90,7 @@ function submissionId(body:Record<string,unknown>){
   return '';
 }
 
-async function persist(ctx:Context,src:Source,externalId:string,answer:Record<string,unknown>){
+async function persist(ctx:Context,src:Source,externalId:string,answer:Record<string,unknown>,capture?:SurveyCapture){
   const db=surveyStore(ctx);
   const {tenantId,surveyId,asset}=src;
   const sid='encuestas/'+surveyId,id=surveyId+'--kobo-'+externalId,path='respuestas_encuesta/'+id;
@@ -103,9 +104,14 @@ async function persist(ctx:Context,src:Source,externalId:string,answer:Record<st
     }
     const now=new Date().toISOString();
     const lastSync={at:now,received:1,imported:1,origin:'Recepción automática de Kobo'};
+    // El punto de captura va aparte y solo si la encuesta guardada tiene el control de campo activo.
+    const control=fieldControlOf((parent.data.definition||{}) as SurveyDefinition);
+    const point=control?cleanCapture(capture):undefined;
     try{
       await db.commit([
         {update:{name:db.root+'/'+path,fields:encodeFields({...answer,id,surveyId,tenantId,createdAt:now})},currentDocument:{exists:false}},
+        ...(point?[{update:{name:db.root+'/capturas_encuesta/'+id,fields:encodeFields({...point,id,surveyId,tenantId,source:'kobo',
+          submittedAt:answer.submittedAt,receivedAt:new Date()})}}]:[]),
         {update:{name:db.root+'/'+sid,fields:encodeFields({lastSync,revision:Number(parent.data.revision)+1,updatedAt:now})},
           updateMask:{fieldPaths:['lastSync','revision','updatedAt']},currentDocument:{updateTime:parent.updateTime}},
       ]);
@@ -135,9 +141,9 @@ export async function receiveKobo(ctx:Context,id:string,body:Record<string,unkno
   const {survey:original}=await getKoboForm(ctx.config,asset,ctx);
   const parsed=await toSurveyResponse(raw,original,{source:'kobo',hash:householdHash(ctx.config,asset)});
   if(!parsed)throw denied();
-  const row=applySavedPrivacy(def,parsed);
+  const {capture,...row}=applySavedPrivacy(def,parsed);
   for(const [key] of Object.entries(row.answers))if(isPersonalField(key)||!def.questions.some(q=>q.name===key))delete row.answers[key];
-  const inserted=await persist(ctx,src,externalId,row);
+  const inserted=await persist(ctx,src,externalId,row,capture);
   if(['nombre_encuestado','ubicacion_gps'].every(key=>def.questions.some(q=>q.name===key))){
     const result=await surveyFollowUp({...ctx,tenantId,userId:'kobo-automatico',admin:true},{action:'register',surveyId,ids:[externalId]});
     if(result.cards[0]?.problem)throw new KoboError('La constancia necesita un reintento.',503);
