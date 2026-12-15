@@ -1,0 +1,55 @@
+import React,{useEffect,useState} from 'react';
+import {doc,onSnapshot} from 'firebase/firestore';
+import {db} from '../../lib/firebase';
+import {verifiedTest} from '../../lib/whatsappVerification';
+import {useOperations} from './OperationsContext';
+import {useWhatsappConnection} from './WhatsappConnectionContext';
+import {secondary} from './OperationsUI';
+
+export function WhatsappVerificationPanel(){
+ const {user,tenant,readOnly}=useOperations();
+ const {verify,verification:run,connected,running,busy,config,stop}=useWhatsappConnection();
+ const [snapshot,setSnapshot]=useState<{id:string;reply:string;time:string}|null>(null);
+ const [warning,setWarning]=useState('');
+ const {id,messageId,step}=run||{};
+ const uid=user?.uid,tenantId=tenant.tenantId;
+ useEffect(()=>{
+  setSnapshot(null);setWarning('');
+  if(readOnly||!uid||user?.role!=='AdminGlobal'||!id||!messageId)return;
+  const ref=doc(db,'usuarios',uid,'agent_conversations',id);
+  const expected={uid,tenantId,id,messageId};
+  let draft:Record<string,any>|undefined,receipt:Record<string,any>|undefined;
+  let active=true;
+  const fail=()=>{if(active)setWarning('No se pudo verificar el borrador en directo. Revise la conexión.');};
+  const watch=(path:typeof ref,kind:'draft'|'receipt')=>onSnapshot(path,{includeMetadataChanges:true},s=>{
+   if(!active||s.metadata.fromCache||s.metadata.hasPendingWrites)return;
+   if(kind==='draft')draft=s.data();else receipt=s.data();
+   if(!draft||!receipt)return;
+   if(!verifiedTest(draft,receipt,expected)){fail();return;}
+   setSnapshot({id,reply:draft.messages[1].text,time:new Date(draft.updatedAt).toLocaleTimeString('es-CO')});
+   setWarning('');
+  },fail);
+  const off=watch(ref,'draft'),offReceipt=watch(doc(ref,'receipts',messageId),'receipt');
+  return()=>{active=false;off();offReceipt();};
+ },[uid,tenantId,readOnly,user?.role,id,messageId]);
+ if(readOnly||user?.role!=='AdminGlobal'||(running&&!run))return null;
+ const sent=step==='sent'||step==='delivered';
+ return <section aria-label="Prueba de WhatsApp en Astrea" className="min-w-0 space-y-2 rounded-xl border border-teal-700/70 bg-teal-950/20 p-3 text-sm">
+  <h3 className="font-semibold">Prueba de extremo a extremo · {tenant.name}</h3>
+  <p>Solo se procesa la frase indicada, una vez. La prueba guarda el mensaje y la respuesta como borrador en Firestore, sin generar solicitudes. El vínculo de prueba no se reanuda automáticamente.</p>
+  {!running&&<button type="button" className={secondary} disabled={busy} onClick={()=>void verify()}>Probar con otro WhatsApp</button>}
+  {run&&running&&connected&&!step&&<div className="space-y-2" role="status">
+   <p>Desde su segundo WhatsApp, envíe este texto al número terminado en {config.phone.slice(-4)}. Mantenga esta pestaña abierta.</p>
+   <strong className="block select-all break-words rounded-lg bg-slate-950 p-3 text-lg text-teal-200">{run.phrase}</strong>
+  </div>}
+  {run&&step&&<div aria-live="polite" className="space-y-1">
+   <p>Mensaje recibido · referencia {run.id.slice(-6).toUpperCase()}</p>
+   <p>{step==='received'?'Comprobando Firestore…':'Astrea verificó el borrador y su recibo en Firestore.'}</p>
+   {snapshot&&snapshot.id===run.id&&<><p className="text-emerald-300">Lectura en vivo confirmada · {snapshot.time}</p><p className="break-words">{snapshot.reply}</p></>}
+   <p>{step==='delivered'?'WhatsApp confirmó la entrega al segundo celular.':sent?'Respuesta enviada. Falta confirmar la entrega en el celular.':'Envío pendiente.'}</p>
+  </div>}
+  {warning&&<p role="alert" className="compact-alert">{warning}</p>}
+  {running&&<button type="button" className={secondary} onClick={stop}>Detener prueba</button>}
+  {sent&&<p className="text-xs">Cuando termine, puede retirar el dispositivo de prueba en WhatsApp → Dispositivos vinculados.</p>}
+ </section>;
+}

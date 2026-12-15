@@ -1,14 +1,16 @@
 import type {ServerResponse} from 'node:http';
-import makeWASocket,{DisconnectReason,type WASocket} from '@whiskeysockets/baileys';
+import makeWASocket,{Browsers,DisconnectReason,generateMessageIDV2,type WASocket,type WAMessageContent,type WAVersion} from '@whiskeysockets/baileys';
 import pino from 'pino';
 import {createWhatsappDiagnostics,type DiagnosticStage,type DiagnosticDetails} from './whatsappDiagnostics.js';
 import {PILOT_SECONDS,resolvePilotText,pilotIntake,pilotLease,type PilotConfig} from './whatsappPilotCore.js';
 import {loadWhatsappSession,type TabSession} from './whatsappSessionStore.js';
-import {hasPairedWhatsappIdentity} from './whatsappPairing.js';
+import {hasPairedWhatsappIdentity,whatsappVersion} from './whatsappPairing.js';
+import {verifyWhatsappTurn} from './whatsappVerification.js';
+import {matchesTest,type VerificationStep} from '../lib/whatsappVerification.js';
 import {AgentError} from '../lib/requestAgent.js';
 
 // Each invocation is bounded; only the user's open tab can renew it.
-export async function runWhatsappPilot(options:{projectId:string;databaseId:string;token:string;uid:string;config:PilotConfig;session:TabSession;pairingMode?:'qr'|'code';res:ServerResponse;checkActive:()=>Promise<void>},dependencies:{makeSocket?:typeof makeWASocket;loadSession?:typeof loadWhatsappSession;lease?:typeof pilotLease;segmentMs?:number;createDiagnostics?:typeof createWhatsappDiagnostics;intake?:ReturnType<typeof pilotIntake>}={}){
+export async function runWhatsappPilot(options:{projectId:string;databaseId:string;token:string;uid:string;config:PilotConfig;session:TabSession;pairingMode?:'qr'|'code';res:ServerResponse;checkActive:()=>Promise<void>},dependencies:{makeSocket?:typeof makeWASocket;loadSession?:typeof loadWhatsappSession;lease?:typeof pilotLease;segmentMs?:number;createDiagnostics?:typeof createWhatsappDiagnostics;intake?:ReturnType<typeof pilotIntake>;verify?:typeof verifyWhatsappTurn;version?:typeof whatsappVersion}={}){
  const {res,config}=options;
  const base=`https://firestore.googleapis.com/v1/projects/${options.projectId}/databases/${encodeURIComponent(options.databaseId)}/documents`;
  const lease=(dependencies.lease||pilotLease)({base,token:options.token,phone:config.phone});await lease.acquire();
@@ -19,20 +21,34 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
  let outcome:{type:string;message:string;resetSession?:boolean}={type:'renew',message:'Renovando la conexión…'};
  const ended=new Promise<void>(resolve=>{finish=resolve});
  const emit=(event:Record<string,unknown>)=>{if(!res.destroyed&&!res.writableEnded)res.write(JSON.stringify(event)+'\n');};
+ const testId=config.verificationId;
+ const progress=(step:VerificationStep)=>emit({type:'verification',step,messageId:store.state.testMessageId});
+ const retryCache=new Map<string,WAMessageContent>();
+ let version:WAVersion|undefined,refreshed=false,delivered=false,finishTimer:ReturnType<typeof setTimeout>|undefined;
  const stop=(type:string,message:string,resetSession=false)=>{if(stopped)return;stopped=true;connected=false;outcome={type,message,...(resetSession?{resetSession:true}:{})};finish();};
- const incomplete=(message:string)=>stop('fatal',message+' Pulse «Iniciar / reanudar recepción» para obtener un QR o código nuevo.',true);
+ const incomplete=(message:string)=>stop('fatal',message+(testId?' Pulse «Probar con otro WhatsApp» para volver a vincular.':' Pulse «Generar QR» o «Generar código» para volver a vincular.'),true);
  const failed=(error:unknown)=>stop('fatal',error instanceof AgentError?error.message:'Se detuvo la recepción. Revise la conexión antes de continuar.');
  const intake=dependencies.intake||pilotIntake({...options,runId:options.session.id,conversations:store.state.conversations,saveCursor:store.save});
  const queue=(task:()=>Promise<void>)=>{work=work.then(task).catch(failed);};
  const diagnostics=(dependencies.createDiagnostics||createWhatsappDiagnostics)({...options,base});
  let diagnosticWarning=false,beats=0;
  const trace=(stage:DiagnosticStage,details:DiagnosticDetails={})=>{void diagnostics.record(stage,details).catch(()=>{if(!diagnosticWarning){diagnosticWarning=true;emit({type:'notice',message:'No se pudo actualizar el diagnóstico de recepción. El receptor continúa activo.'});}});};
- trace('starting',{detail:'Receptor iniciado; admite conversaciones con número o identificador privado.',queued:store.state.inbox.length,recoveredHandled:store.state.handled.length});
+ trace('starting',{detail:testId?'Prueba aislada de WhatsApp en Astrea.':'Receptor iniciado; admite conversaciones con número o identificador privado.',queued:store.state.inbox.length,recoveredHandled:store.state.handled.length});
  res.statusCode=200;res.setHeader('Content-Type','application/x-ndjson; charset=utf-8');res.setHeader('Cache-Control','no-store, no-transform');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Accel-Buffering','no');res.flushHeaders();
  emit({type:'starting',message:hasPairedWhatsappIdentity(store.auth.creds)?'Recuperando la vinculación…':'Preparando la vinculación…'});
  const onClose=()=>{if(hasPairedWhatsappIdentity(store.auth.creds))stop('renew','La pestaña perdió la conexión.');else incomplete('La conexión se interrumpió antes de completar la vinculación.');};res.on('close',onClose);
  const deadline=setTimeout(()=>{if(hasPairedWhatsappIdentity(store.auth.creds))stop('renew','Renovando la conexión sin desvincular WhatsApp…');else incomplete('Terminó el tiempo de este intento sin completar la vinculación.');},dependencies.segmentMs||PILOT_SECONDS*1000);
  const heartbeat=setInterval(()=>{emit({type:'heartbeat',connected});if(connected&&!stopped){if(++beats%3===0)trace('heartbeat');queue(drain);}},10000);
+ const endTest=()=>{
+  if(!testId||!store.state.testSentAt||stopped)return;
+  clearTimeout(finishTimer);
+  finishTimer=setTimeout(()=>stop('complete',delivered?'WhatsApp confirmó la entrega. Revise la respuesta en el segundo celular.':'Respuesta enviada. Compruebe la entrega en el segundo celular.'),delivered?2500:Math.max(0,store.state.testSentAt+45000-Date.now()));
+ };
+ function acknowledge(id?:string|null){
+  if(!testId||!id||id!==store.state.testReplyId||stopped||delivered)return;
+  delivered=true;
+  if(store.state.testSentAt){progress('delivered');endTest();}
+ }
  async function drain(){
   if(processing||stopped||!connected||!socket)return;processing=true;
   try{
@@ -43,21 +59,37 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
     if(blockedChats.has(item.senderKey||item.phone)){store.state.inbox.push(store.state.inbox.shift()!);continue;}
     const processingStartedAt=Date.now();
     // Fresh intake checks access itself. Prepared replies still recheck revocation.
-    if(item.result||item.unsupportedReply)await options.checkActive();
+    if(testId||item.result||item.unsupportedReply)await options.checkActive();
     if(await store.wasHandled(item.messageId)){store.state.inbox.shift();await store.save();continue;}
     if(!item.result){
-     try{item.result=item.unsupportedReply?{reply:item.unsupportedReply}:await intake(item.senderKey||item.phone,item.messageId,item.text,item.phone);}
-     catch(e){if(e instanceof AgentError&&e.status===400)item.result={reply:e.message};else throw e;}
+     if(testId){
+      if(item.messageId!==store.state.testMessageId||!matchesTest(item.text,testId))throw new AgentError('El mensaje no corresponde a esta prueba.');
+      item.result=await (dependencies.verify||verifyWhatsappTurn)({base,uid:options.uid,token:options.token,tenantId:config.tenantId,id:testId,messageId:item.messageId,text:item.text});
+      store.state.testReplyId=generateMessageIDV2(socket.user?.id);
+     }else{
+      try{item.result=item.unsupportedReply?{reply:item.unsupportedReply}:await intake(item.senderKey||item.phone,item.messageId,item.text,item.phone);}
+      catch(e){if(e instanceof AgentError&&e.status===400)item.result={reply:e.message};else throw e;}
+     }
      await store.save();
      trace('prepared',{detail:'Respuesta preparada; pendiente de envío.',reply:item.result.reply,queued:store.state.inbox.length});
     }
     if(item.result.requestId){emit({type:'saved',requestId:item.result.requestId});trace('saved',{detail:'Solicitud confirmada y guardada en Firestore.',requestId:item.result.requestId});}
+    if(testId){progress('stored');await options.checkActive();}
     if(stopped||!connected)break;
-    try{await socket.sendMessage(item.jid,{text:item.result.reply});}
+    try{
+     const reply=await socket.sendMessage(item.jid,{text:item.result.reply},testId?{messageId:store.state.testReplyId}:undefined);
+     if(testId&&(!reply?.key?.id||reply.key.id!==store.state.testReplyId))throw new Error('No send confirmation');
+     if(reply?.key?.id&&reply.message){
+      retryCache.set(reply.key.id,reply.message);
+      if(retryCache.size>30)retryCache.delete(retryCache.keys().next().value!);
+     }
+    }
     catch{trace('pending_reply',{detail:'WhatsApp no confirmó el envío; se reintentará.',queued:store.state.inbox.length});emit({type:'notice',message:'Una respuesta sigue pendiente de entrega. Se reintentará al recuperar la conexión.'});blockedChats.add(item.senderKey||item.phone);store.state.inbox.push(store.state.inbox.shift()!);await store.save();continue;}
     const replySentAt=Date.now();
+    if(testId)store.state.testSentAt=replySentAt;
     await store.markHandled(item.messageId);
     store.state.inbox.shift();await store.save();
+    if(testId){progress('sent');if(delivered)progress('delivered');endTest();}
     trace('replied',{detail:'Respuesta enviada a WhatsApp. La lectura en el teléfono aún no está confirmada.',reply:item.result.reply,senderHint:item.phone?item.phone.slice(-4):'',conversationHint:(item.senderKey||item.phone).slice(-12),queued:store.state.inbox.length,processingMs:replySentAt-processingStartedAt,...(item.receivedAt?{responseMs:Math.max(0,replySentAt-item.receivedAt)}:{})});
     emit({type:'activity',message:item.result.requestId?'Solicitud creada y respuesta de cierre enviada con su número de requisición.':'Mensaje recibido y respuesta enviada.'});
    }
@@ -65,8 +97,12 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
  }
  function connect(){
   if(stopped)return;connected=false;
-  socket=(dependencies.makeSocket||makeWASocket)({auth:store.auth,logger:pino({level:'silent'}) as any,markOnlineOnConnect:false,syncFullHistory:false,shouldSyncHistoryMessage:()=>false,connectTimeoutMs:25000,defaultQueryTimeoutMs:15000});
+  socket=(dependencies.makeSocket||makeWASocket)({auth:store.auth,...(version?{version}:{}),browser:Browsers.macOS('Desktop'),
+   getMessage:async key=>retryCache.get(key.id||''),logger:pino({level:'silent'}) as any,markOnlineOnConnect:false,
+   syncFullHistory:false,shouldSyncHistoryMessage:()=>false,connectTimeoutMs:25000,defaultQueryTimeoutMs:15000});
   const current=socket;
+  current.ev.on('messages.update',updates=>{for(const {key,update} of updates)if((update.status??0)>=3)acknowledge(key.id);});
+  current.ev.on('message-receipt.update',updates=>{for(const {key,receipt} of updates)if(receipt.receiptTimestamp||receipt.readTimestamp)acknowledge(key.id);});
   current.ev.on('creds.update',update=>{if(stopped||current!==socket)return;Object.assign(store.auth.creds,update);void store.save().catch(failed);});
   current.ev.on('connection.update',update=>{
    if(stopped||current!==socket)return;
@@ -88,11 +124,20 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
    if(update.connection==='open'){
     const phone=current.user?.id?.split('@')[0].split(':')[0];
     if(phone!==config.phone){stop('fatal','La cuenta vinculada no coincide con el número indicado.',true);return;}
-    connected=true;trace('connected',{detail:'Vinculación activa; esperando mensajes privados nuevos.'});emit({type:'connected',message:'WhatsApp conectado · recepción activa'});queue(drain);
+    connected=true;trace('connected',{detail:testId?'Esperando únicamente la frase de prueba.':'Vinculación activa; esperando mensajes privados nuevos.'});emit({type:'connected',message:testId?'WhatsApp conectado · prueba activa':'WhatsApp conectado · recepción activa'});
+    if(testId&&store.state.testSentAt){progress('sent');endTest();}else queue(drain);
    }
    if(update.connection==='close'){
     connected=false;const code=(update.lastDisconnect?.error as any)?.output?.statusCode;
-    if(!hasPairedWhatsappIdentity(store.auth.creds)){
+    if(code===405&&!refreshed&&!pairRequested&&!store.auth.creds.me){
+     refreshed=true;
+     emit({type:'starting',message:'Actualizando la conexión con WhatsApp…'});
+     queue(async()=>{
+      version=await (dependencies.version||whatsappVersion)(true);
+      if(stopped||current!==socket)return;
+      socket=undefined;current.end(undefined);connect();
+     });
+    }else if(!hasPairedWhatsappIdentity(store.auth.creds)){
      incomplete(code===DisconnectReason.timedOut?'Venció el intento de vinculación (408) sin confirmación del teléfono.':`WhatsApp no completó la vinculación${Number.isInteger(code)?` (código ${code})`:''}.`);
     }else if(code===DisconnectReason.restartRequired&&restarts++===0){
      // The signed pairing credentials must be durable before opening a login socket.
@@ -103,15 +148,17 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
   });
   current.ev.on('messages.upsert',event=>{
    // Append includes offline messages from the renewal gap. Only this tab's time range is accepted.
-   if(!['notify','append'].includes(event.type)||stopped)return;
+   if(!['notify','append'].includes(event.type)||stopped||current!==socket)return;
    for(const message of event.messages){
     if(message.key.fromMe||!message.key.id)continue;
     const jid=message.key.remoteJid||'';
     if(!jid.endsWith('@s.whatsapp.net')&&!jid.endsWith('@lid'))continue;
     const receivedAt=Date.now();
     queue(async()=>{
-     const result=await resolvePilotText(message,store.state.startedAt,current.signalRepository?.lidMapping?.getPNForLID?.bind(current.signalRepository.lidMapping));
+     if(testId&&(store.state.testMessageId||stopped||!connected))return;
+     const result=await resolvePilotText(message,store.state.startedAt,testId?undefined:current.signalRepository?.lidMapping?.getPNForLID?.bind(current.signalRepository.lidMapping));
      const incoming=result.incoming;
+     if(testId&&(!incoming||incoming.unsupportedReply||!matchesTest(incoming.text,testId)))return;
      if(!incoming){
       const reasons={before_session:'El mensaje es anterior al inicio de esta recepción. Envíe uno nuevo.',invalid_timestamp:'La fecha del mensaje no es válida.',unsupported_content:'No se recibió contenido de usuario compatible. Envíe una frase de texto.',unresolved_sender:'WhatsApp no entregó un identificador válido de conversación privada.',own_or_missing_id:'Mensaje propio o sin identificador.',not_private:'Solo se atienden conversaciones privadas.'};
       // System and history packets are not messages from the user; do not flood the trace.
@@ -121,7 +168,9 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
      if(++accepted>150){stop('renew','Renovando la conexión para continuar procesando mensajes.');return;}
      if(store.state.inbox.some(i=>i.messageId===incoming.messageId)||await store.wasHandled(incoming.messageId)){trace('duplicate',{detail:'Mensaje ya recibido; no se vuelve a registrar.'});return;}
      if(store.state.inbox.length>=100)throw new AgentError('Hay demasiados mensajes pendientes. Revise las solicitudes antes de reanudar.',429);
+     if(testId)store.state.testMessageId=incoming.messageId;
      store.state.inbox.push({...incoming,receivedAt});await store.save();
+     if(testId)progress('received');
      trace('received',{detail:incoming.phone?'Mensaje privado recibido y conservado para procesar.':'Mensaje recibido mediante identificador privado; no requiere compartir el número.',text:incoming.text,senderHint:incoming.phone?incoming.phone.slice(-4):'',conversationHint:incoming.senderKey.slice(-12),queued:store.state.inbox.length});
      emit({type:'activity',message:'Mensaje de WhatsApp recibido. Preparando respuesta.'});await drain();
     });
@@ -132,11 +181,14 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
   // requestPairingCode sets creds.me before pair-success. Never restore that
   // partial identity as a login after a broken stream, timeout or manual resume.
   if(store.auth.creds.me&&!hasPairedWhatsappIdentity(store.auth.creds))incomplete('El intento anterior quedó incompleto y su código ya no se puede reanudar.');
-  else connect();
+  else{
+   if(!dependencies.makeSocket||dependencies.version)version=await (dependencies.version||whatsappVersion)();
+   connect();
+  }
   await ended;
  }
  finally{
-  stopped=true;connected=false;clearTimeout(deadline);clearInterval(heartbeat);res.off('close',onClose);
+  stopped=true;connected=false;clearTimeout(deadline);clearTimeout(finishTimer);clearInterval(heartbeat);res.off('close',onClose);
   // Close the transport without logout; the tab's next invocation restores authentication.
   socket?.end(undefined);
   try{
