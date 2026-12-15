@@ -54,7 +54,7 @@ export function WhatsappVerificationPanel(){
     <p>También puede escribir este mensaje completo en WhatsApp.</p>
     <strong className="block select-all rounded-lg bg-slate-950 p-3 text-xl tracking-wide text-teal-200">{run.phrase}</strong>
    </div>
-   {chatUrl&&<WhatsappQr key={chatUrl} value={chatUrl} chat/>}
+   {chatUrl&&<WhatsappQr value={chatUrl} chat/>}
   </div>}
   {run&&step&&<div ref={prompt} aria-live="polite" className="space-y-1">
    <p>Mensaje recibido · referencia {run.id.slice(-6).toUpperCase()}</p>
