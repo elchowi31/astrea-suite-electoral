@@ -5,11 +5,15 @@ import {createAgentBackend,decodeFields,encodeFields} from './requestAgent.js';
 import {writeCheckpoint} from './firestoreCheckpoint.js';
 
 export const PILOT_SECONDS=240;
-export type PilotConfig={phone:string;tenantId:string;leaderId:string;eventId:string;municipality:string};
+export type PilotConfig={phone:string;tenantId:string;leaderId:string;eventId:string;municipality:string;verificationId?:string};
 export function validatePilotConfig(body:Record<string,unknown>):PilotConfig{
  const phone=String(body.phone||'').replace(/[+\s()-]/g,'');
  if(!/^\d{8,15}$/.test(phone))throw new AgentError('Incluya el indicativo del país y el número de WhatsApp.');
- const result={phone,tenantId:String(body.tenantId||''),leaderId:String(body.leaderId||''),eventId:String(body.eventId||''),municipality:String(body.municipality||'').trim()};
+ const result:PilotConfig={phone,tenantId:String(body.tenantId||''),leaderId:String(body.leaderId||''),eventId:String(body.eventId||''),municipality:String(body.municipality||'').trim()};
+ if(body.verificationId!==undefined){
+  if(typeof body.verificationId!=='string'||!/^wa-test-[a-f0-9]{32}$/.test(body.verificationId))throw new AgentError('La prueba no tiene un identificador válido.');
+  result.verificationId=body.verificationId;
+ }
  for(const k of ['tenantId','leaderId','eventId'] as const)if(!/^[\w-]{1,120}$/.test(result[k]))throw new AgentError('Seleccione organización, responsable y jornada de recepción.');
  if(!result.municipality||result.municipality.length>120)throw new AgentError('Revise el municipio de recepción.');
  return result;

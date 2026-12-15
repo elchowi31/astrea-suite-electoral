@@ -1,4 +1,5 @@
-export type WhatsappEvent={type:string;message?:string;code?:string;qr?:string;requestId?:string;connected?:boolean;resetSession?:boolean};
+import type {VerificationStep} from './whatsappVerification';
+export type WhatsappEvent={type:string;message?:string;code?:string;qr?:string;requestId?:string;connected?:boolean;resetSession?:boolean;step?:VerificationStep;messageId?:string};
 export function waitForRenewal(ms:number,signal:AbortSignal){
  return new Promise<void>(resolve=>{
   if(signal.aborted){resolve();return;}
@@ -40,7 +41,7 @@ export async function runWhatsappTab(options:{body:unknown;signal:AbortSignal;re
       onEvent(event);
       if(event.type==='connected')failures=0;
       if(event.type==='renew')renew=true;
-      if(event.type==='fatal')fatal=true;
+      if(event.type==='fatal'||event.type==='complete')fatal=true;
       if(event.type==='retry'&&event.message)lastReason=event.message;
      }
     }
