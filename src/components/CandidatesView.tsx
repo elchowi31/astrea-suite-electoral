@@ -139,7 +139,8 @@ export const CandidatesView: React.FC<CandidatesViewProps> = ({
 
   const handleSubmitNewCandidate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName || !district) return;
+    if (!fullName.trim()) throw new Error('Escriba el nombre completo de la candidatura.');
+    if (!district.trim()) throw new Error('Indique el distrito o circunscripción electoral.');
 
     let chamberVal: any = 'Alcalde';
     if (electoralLevel === 'Gobernación') chamberVal = 'Gobernador';

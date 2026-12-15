@@ -644,7 +644,7 @@ export async function createDemoCollection(tenantId: string, profile: UserProfil
   requireOnlineMutation('Conéctese para preparar la demostración compartida.');
   if (auth.currentUser?.uid !== profile.uid) throw new Error('Mantenga su sesión activa para cargar los datos de prueba.');
   const bundle = buildDemoBundle(tenantId, profile);
-  await setDoc(doc(db, 'demo', bundle.id), omitUndefined(bundle));
+  await awaitServerAck(setDoc(doc(db, 'demo', bundle.id), omitUndefined(bundle)), 'cargar');
   await verifySavedRecord(doc(db,'demo',bundle.id),omitUndefined(bundle) as unknown as Record<string,unknown>);
   return bundle;
 }
@@ -652,7 +652,22 @@ export async function createDemoCollection(tenantId: string, profile: UserProfil
 export async function deleteDemoCollection(tenantId: string, uid: string): Promise<void> {
   requireOnlineMutation('Conéctese para retirar la demostración compartida.');
   if (auth.currentUser?.uid !== uid) throw new Error('Solo puede retirar su propia demostración.');
-  await deleteDoc(doc(db, 'demo', personalDemoId(tenantId, uid)));
+  await awaitServerAck(deleteDoc(doc(db, 'demo', personalDemoId(tenantId, uid))), 'eliminar');
+}
+
+export const DEMO_SERVER_ACK_MS = 25_000;
+/**
+ * Firestore keeps a write pending (without rejecting) while the server does not confirm it, for example when the
+ * daily write quota is exhausted. The demo panel must not stay in «Cargando…» forever: stop waiting and explain.
+ */
+export async function awaitServerAck(write: Promise<void>, action: 'cargar' | 'eliminar', timeoutMs = DEMO_SERVER_ACK_MS): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([write, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(
+      `Firestore no confirmó la operación en ${Math.round(timeoutMs / 1000)} segundos, así que no se pudo ${action} el entorno de prueba. `
+      + 'Lo más probable es que se haya agotado la cuota diaria de escrituras de Firestore o que la conexión sea inestable. '
+      + 'Sus datos reales no se modificaron. Vuelva a intentarlo más tarde.')), timeoutMs); })]);
+  } finally { if (timer) clearTimeout(timer); }
 }
 
 export function subscribeToDemoCollection(tenantId: string, uid: string, onData: (bundle: DemoBundle | null) => void, onError: (message: string) => void): () => void {

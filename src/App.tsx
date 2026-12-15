@@ -148,7 +148,8 @@ export default function App() {
   const [coordinations, setCoordinations] = useState<CampaignCoordination[]>([]);
   const [grassrootsVoters, setGrassrootsVoters] = useState<GrassrootsVoter[]>([]);
   const [demoBundle, setDemoBundle] = useState<DemoBundle | null>(null);
-  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoBusyAction, setDemoBusyAction] = useState<'create' | 'delete' | null>(null);
+  const demoBusy = demoBusyAction !== null;
   const [demoError, setDemoError] = useState<string | null>(null);
   const [demoEnabled, setDemoEnabledState] = useState(false);
   function setDemoEnabled(value:boolean){setDemoEnabledState(value);if(currentUser)try{localStorage.setItem('astrea:demo-visible:'+currentUser.uid+':'+selectedTenantId,String(value));}catch{/* The cloud records remain saved. */}}
@@ -462,7 +463,7 @@ export default function App() {
 
   const handleCreateDemo = async () => {
     if(demoAvailable&&!window.confirm('Regenerar reemplazará sus fichas de prueba y los cambios guardados. Los registros reales se conservan. ¿Desea continuar?'))return;
-    setDemoBusy(true);
+    setDemoBusyAction('create');
     setDemoError(null);
     try {
       if (!currentUser) throw new Error('Inicie sesión para cargar datos de prueba.');
@@ -475,13 +476,13 @@ export default function App() {
       const message = error instanceof Error ? error.message : 'No fue posible crear la colección demo.';
       setDemoError(message);
     } finally {
-      setDemoBusy(false);
+      setDemoBusyAction(null);
     }
   };
 
   const handleDeleteDemo = async () => {
     if(!window.confirm('¿Eliminar su entorno de prueba y sus cambios guardados? Los registros reales se conservan.'))return;
-    setDemoBusy(true);
+    setDemoBusyAction('delete');
     setDemoError(null);
     try {
       if (!currentUser) return;
@@ -492,7 +493,7 @@ export default function App() {
       const message = error instanceof Error ? error.message : 'No fue posible eliminar la colección demo.';
       setDemoError(message);
     } finally {
-      setDemoBusy(false);
+      setDemoBusyAction(null);
     }
   };
 
@@ -593,13 +594,13 @@ export default function App() {
                 <div className="flex shrink-0 flex-wrap gap-2">
                   {(
                     <button type="button" disabled={demoBusy} onClick={handleCreateDemo} className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-black text-white transition hover:bg-blue-500 disabled:cursor-wait disabled:opacity-60">
-                      {demoBusy ? 'Cargando…' : demoAvailable ? 'Regenerar mis datos de prueba' : 'Cargar mis datos de prueba'}
+                      {demoBusyAction === 'create' ? 'Cargando…' : demoAvailable ? 'Regenerar mis datos de prueba' : 'Cargar mis datos de prueba'}
                     </button>
                   )}
                   {demoAvailable && <button type="button" disabled={demoBusy} onClick={() => setDemoEnabled(!demoActive)} className="rounded-xl border border-slate-500 px-4 py-2 text-xs font-bold text-slate-200">{demoActive ? 'Usar datos reales' : 'Ver mis datos de prueba'}</button>}
                   {demoBundle && (
                     <button type="button" disabled={demoBusy} onClick={handleDeleteDemo} className="rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-2 text-xs font-black text-rose-200 transition hover:bg-rose-900/40 disabled:cursor-wait disabled:opacity-60">
-                      {demoBusy ? 'Eliminando…' : 'Eliminar mis datos de prueba'}
+                      {demoBusyAction === 'delete' ? 'Eliminando…' : 'Eliminar mis datos de prueba'}
                     </button>
                   )}
                 </div>

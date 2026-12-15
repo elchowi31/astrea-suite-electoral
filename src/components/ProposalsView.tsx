@@ -78,7 +78,7 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({
 
   const handleSubmitNewProposal = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title || !summary) return;
+    if (!title.trim() || !summary.trim()) throw new Error('Escriba el título y el resumen ejecutivo de la propuesta.');
 
     const newProp: Proposal = {
       id: createRecordId(currentTenant.tenantId, generatedDocId || 'propuesta'),

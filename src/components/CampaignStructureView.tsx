@@ -3,6 +3,7 @@ import {saveDemoTask,saveDemoEntity,saveDemoExecutive} from '../lib/demoWorkspac
 import { FormSaveStatus, useFirestoreForm } from './FormSaveStatus';
 import { persistEntity, saveCommitteeTask, saveCoordinationToFirestore, subscribeToCollection } from '../lib/firebase';
 import { updateCommitteeRecord } from '../lib/recordEditing';
+import { createRecordId } from '../lib/recordIds';
 import React, { useContext,useEffect, useState } from 'react';
 import {
   Tenant,
@@ -177,7 +178,7 @@ export const CampaignStructureView: React.FC<CampaignStructureViewProps> = ({
   const createCoordination = async (event:React.FormEvent) => {
     event.preventDefault();
     if (!coordTitle.trim() || !coordName.trim()) throw new Error('Ingrese el nombre de la coordinación y su responsable.');
-    const id = `coord-${crypto.randomUUID()}`;
+    const id = createRecordId(currentTenant.tenantId,'coordinacion');
     const coordination:CampaignCoordination={ id, tenantId:currentTenant.tenantId, title:coordTitle.trim(), coordinatorName:coordName.trim(), coordinatorRole:'Coordinador', color:'#6366f1', iconName:'Users', summary:'', committees:[{ id:`comite-${crypto.randomUUID()}`, coordinationId:id, name:'Comité operativo', responsibilities:[], leadPerson:coordName.trim(), tasksCount:0, completedTasksCount:0, status:'Planificación', tasks:[] }] };
     if(demoWorkspace)await saveDemoEntity(currentTenant.tenantId,'comites_coordinaciones',coordination);else await saveCoordinationToFirestore(coordination);
     setCoordTitle('');setCoordName('');

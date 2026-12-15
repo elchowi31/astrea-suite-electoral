@@ -204,7 +204,8 @@ export const CampaignCostsReportView: React.FC<CampaignCostsReportViewProps> = (
   const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     const calculatedAmount = (formQuantity && formUnitCost) ? (formQuantity * formUnitCost) : formAmount;
-    if (!formDescription.trim() || !Number.isFinite(calculatedAmount) || calculatedAmount <= 0) return;
+    if (!formDescription.trim()) throw new Error('Escriba la descripción detallada del gasto.');
+    if (!Number.isFinite(calculatedAmount) || calculatedAmount <= 0) throw new Error('El total del gasto debe ser mayor que cero: indique cantidad y costo unitario.');
     
     const expenseItem: CampaignExpense = {
       id: editingExpense ? editingExpense.id : createRecordId(currentTenant.tenantId, 'gasto'),

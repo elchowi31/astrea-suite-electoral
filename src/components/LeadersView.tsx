@@ -480,7 +480,7 @@ export const LeadersView: React.FC<LeadersViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-300 font-semibold mb-1">
-                    Meta de Votantes
+                    Meta de Votantes <span className="text-rose-400">*</span>
                   </label>
                   <input
                     type="number"
@@ -520,7 +520,7 @@ export const LeadersView: React.FC<LeadersViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-300 font-semibold mb-1">
-                    Teléfono Móvil (+57 Colombia)
+                    Teléfono Móvil (+57 Colombia) <span className="text-rose-400">*</span>
                   </label>
                   <input
                     type="tel"
@@ -533,7 +533,7 @@ export const LeadersView: React.FC<LeadersViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-slate-300 font-semibold mb-1">Correo electrónico</label>
+                  <label className="block text-slate-300 font-semibold mb-1">Correo electrónico <span className="text-rose-400">*</span></label>
                   <input
                     type="email"
                     required
@@ -565,9 +565,7 @@ export const LeadersView: React.FC<LeadersViewProps> = ({
 
               {/* Botones */}
               <div className="pt-3 flex items-center justify-between border-t border-slate-800">
-                <span className="text-[11px] text-slate-400 font-mono truncate max-w-xs">
-                  Doc: /lideres/{generatedDocId}
-                </span>
+                <span className="text-[11px] text-slate-400">Los campos con * son obligatorios.</span>
                 <div className="flex gap-2">
                   <button
                     type="button"
