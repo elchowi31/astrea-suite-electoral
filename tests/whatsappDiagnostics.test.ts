@@ -17,4 +17,7 @@ test('diagnostics persist ordered stages, retain only bounded metadata and do no
  let stored=decodeFields(record.fields);assert.equal(stored.received,1);assert.equal(stored.lastResponseMs,8200);assert.equal(stored.lastProcessingMs,1400);assert.equal(stored.lastConversationHint,'abc123456789');assert.equal(stored.replied,1);assert.equal(stored.saved,1);assert.equal(stored.history.length,30);assert.equal(stored.lastText,undefined);assert.equal(stored.lastReply,undefined);assert.equal(stored.lastTextLength,'Necesito 3 almuerzos'.length);assert.equal(stored.lastReplyLength,'Complete la descripción'.length);assert.equal(stored.receiverHint,'9999');assert.ok(stored.lastHeartbeatAt);
  const json=JSON.stringify(record);assert.ok(!json.includes(options.token));assert.ok(!json.includes(options.config.phone));assert.ok(!json.includes('Necesito 3 almuerzos'));assert.ok(!json.includes('Complete la descripción'));
  const resumed=createWhatsappDiagnostics(options);await resumed.record('connected');stored=decodeFields(record.fields);assert.equal(stored.received,1,'renewal retains counters');
+ const requests={phase:'saved' as const,requests:['a','b','c'].map(id=>({id,resource:'test',sent:[],delivered:[]}))};
+ await resumed.record('heartbeat',{requests});await resumed.record('heartbeat',{requests});
+ assert.equal(decodeFields(record.fields).saved,3,'batch counts distinct records once across updates');
 });

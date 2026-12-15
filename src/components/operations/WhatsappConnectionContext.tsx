@@ -6,10 +6,10 @@ import {localDataEnabled} from '../../lib/deviceStorage';
 import {recalledWhatsappIdentity,rememberWhatsappIdentity,forgetWhatsappIdentity,type WhatsappIdentity} from '../../lib/whatsappDeviceSession';
 import {runWhatsappTab,type WhatsappEvent} from '../../lib/whatsappTabConnection';
 import {mergeVerification,testActivity,testPhrase,type WhatsappVerification} from '../../lib/whatsappVerification';
-import {verifiedTrialProgress,type TrialProgress} from '../../lib/whatsappRequests';
+import {verifiedTrialProgress,type ApprovedTrial,type TrialProgress} from '../../lib/whatsappRequests';
 import {useOperations} from './OperationsContext';
 export type PairingMode='qr'|'code';
-type Connection={running:boolean;busy:boolean;connected:boolean;status:string;code:string;qr:string;error:string;saved:string[];save:(config:Config)=>Promise<Config|undefined>;start:(config:Config,mode?:PairingMode)=>Promise<void>;verify:(requests?:boolean)=>Promise<void>;trial?:TrialProgress;verification?:WhatsappVerification;stop:()=>void;reset:()=>Promise<void>;wake:boolean;remember:boolean;remembered:boolean;setRemember:(value:boolean)=>void;config:Config;setConfig:React.Dispatch<React.SetStateAction<Config>>};
+type Connection={running:boolean;busy:boolean;connected:boolean;status:string;code:string;qr:string;error:string;saved:string[];save:(config:Config)=>Promise<Config|undefined>;start:(config:Config,mode?:PairingMode)=>Promise<void>;verify:(requests?:boolean,recovery?:ApprovedTrial)=>Promise<void>;trial?:TrialProgress;verification?:WhatsappVerification;stop:()=>void;reset:()=>Promise<void>;wake:boolean;remember:boolean;remembered:boolean;setRemember:(value:boolean)=>void;config:Config;setConfig:React.Dispatch<React.SetStateAction<Config>>};
 const Context=createContext<Connection|null>(null);
 const randomHex=(bytes:number)=>Array.from(crypto.getRandomValues(new Uint8Array(bytes)),b=>b.toString(16).padStart(2,'0')).join('');
 const normalized=(config:Config,tenantId:string)=>({phone:config.phone,leaderId:config.leaderId,eventId:config.eventId,municipality:config.municipality,tenantId});
@@ -70,23 +70,23 @@ export function WhatsappConnectionProvider({children}:{children:React.ReactNode}
   finally{if(mounted.current&&current===generation.current){preparing.current=false;setBusy(false);}}
  }
  async function start(input:Config,mode:PairingMode='qr'){const verified=await save(input);if(verified)await connect(verified,mode);}
- async function verify(requests=false){
+ async function verify(requests=false,recovery?:ApprovedTrial){
   if(busy||preparing.current||controller.current||readOnly||user?.role!=='AdminGlobal')return;
   setError('');
   if(!config.leaderId||!config.eventId||!/^\d{8,15}$/.test(config.phone.replace(/[+\s()-]/g,''))){
    setError('Seleccione la organización con el receptor configurado o guarde primero sus datos.');return;
   }
-  await connect({...config,phone:config.phone.replace(/[+\s()-]/g,'')},'qr',true,requests);
+  await connect({...config,phone:config.phone.replace(/[+\s()-]/g,'')},'qr',true,requests,recovery);
  }
- async function connect(input:Config,mode:PairingMode,testing=false,requests=false){
+ async function connect(input:Config,mode:PairingMode,testing=false,requests=false,recovery?:ApprovedTrial){
   if(controller.current||readOnly||user?.role!=='AdminGlobal')return;
   const currentGeneration=generation.current,body=normalized(input,tenant.tenantId),scope=JSON.stringify(body);
   const fresh=()=>({id:randomHex(16),key:randomHex(32),scope,paired:false});
   if(!testing&&identity.current?.scope!==scope){identity.current=fresh();setRemembered(false);}
   const selected=testing?fresh():identity.current!;
-  const session={id:selected.id,key:selected.key,resumeId:randomHex(16)},active=new AbortController();
+  const session={id:selected.id,key:selected.key,resumeId:recovery?recovery.id.slice('wa-test-'.length):randomHex(16)},active=new AbortController();
   const verificationId=testing?'wa-test-'+session.resumeId:undefined;
-  setVerification(verificationId?{id:verificationId,phrase:testPhrase(verificationId)}:undefined);
+  setVerification(verificationId?{id:verificationId,phrase:recovery?'RETOMAR':testPhrase(verificationId)}:undefined);
   setTrial(requests?{phase:'waiting',requests:[]}:undefined);
   const refreshRequests=(progress:unknown)=>{
    if(!requests||!user)return;
@@ -146,7 +146,7 @@ export function WhatsappConnectionProvider({children}:{children:React.ReactNode}
    if(e.type==='saved'&&e.requestId)setSaved(ids=>[...new Set([...ids,e.requestId!])].slice(-100));
   };
   const timer=testing?setTimeout(()=>{if(controller.current===active){active.abort();setStatus('Terminó el tiempo de la prueba.');}},(requests?30:15)*60*1000):undefined;
-  try{await runWhatsappTab({body:{...body,session,pairingMode:mode,verificationId:requests?undefined:verificationId,requestTestId:requests?verificationId:undefined},signal:active.signal,request:init=>authenticatedFetch('/api/whatsapp/pilot',init),onEvent:event,maxFailures:requests?12:testing?3:Infinity});}
+  try{await runWhatsappTab({body:{...body,session,pairingMode:mode,verificationId:requests?undefined:verificationId,requestTestId:requests?verificationId:undefined,resumeTrialIds:recovery?.ids},signal:active.signal,request:init=>authenticatedFetch('/api/whatsapp/pilot',init),onEvent:event,maxFailures:requests?12:testing?3:Infinity});}
   catch{if(mounted.current&&!active.signal.aborted)setError('No se pudo mantener la conexión. Puede reanudar desde este panel.');}
   finally{unsubscribe?.();clearTimeout(stale);clearTimeout(timer);if(controller.current===active){controller.current=null;if(mounted.current&&generation.current===currentGeneration){setRunning(false);setConnected(false);clearPairing();}}}
  }

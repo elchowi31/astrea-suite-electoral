@@ -8,7 +8,7 @@ import {hasPairedWhatsappIdentity,whatsappVersion} from './whatsappPairing.js';
 import {verifyWhatsappTurn} from './whatsappVerification.js';
 import {matchesTest,type VerificationStep} from '../lib/whatsappVerification.js';
 import {AgentError} from '../lib/requestAgent.js';
-import {acceptsTest,createStatusPoller,newDeliveryState,readTrackedRequest,recordAcknowledgement,registerRequest,requestTrial,snapshotRequests} from './whatsappRequestDelivery.js';
+import {acceptsTest,createStatusPoller,newDeliveryState,readTrackedRequest,recordAcknowledgement,registerRequest,requestTrial,resumeProof,snapshotRequests} from './whatsappRequestDelivery.js';
 
 // Each invocation is bounded; only the user's open tab can renew it.
 export async function runWhatsappPilot(options:{projectId:string;databaseId:string;token:string;uid:string;config:PilotConfig;session:TabSession;pairingMode?:'qr'|'code';res:ServerResponse;checkActive:()=>Promise<void>},dependencies:{makeSocket?:typeof makeWASocket;loadSession?:typeof loadWhatsappSession;lease?:typeof pilotLease;segmentMs?:number;createDiagnostics?:typeof createWhatsappDiagnostics;intake?:ReturnType<typeof pilotIntake>;verify?:typeof verifyWhatsappTurn;version?:typeof whatsappVersion}={}){
@@ -34,7 +34,7 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
  let version:WAVersion|undefined,refreshed=false,delivered=false,finishTimer:ReturnType<typeof setTimeout>|undefined;
  const stop=(type:string,message:string,resetSession=false)=>{if(stopped)return;stopped=true;connected=false;outcome={type,message,...(resetSession?{resetSession:true}:{})};finish();};
  const incomplete=(message:string)=>stop('fatal',message+(requestTest?' Puede repetir la prueba de solicitudes.':testId?' Pulse «Probar con otro WhatsApp» para volver a vincular.':' Pulse «Generar QR» o «Generar código» para volver a vincular.'),true);
- const failed=(error:unknown)=>stop('fatal',error instanceof AgentError?error.message:'Se detuvo la recepción. Revise la conexión antes de continuar.');
+ const failed=(error:unknown)=>stop(error instanceof AgentError&&error.status===429?'retry':'fatal',error instanceof AgentError?error.message:'Se detuvo la recepción. Revise la conexión antes de continuar.');
  const intake=dependencies.intake||pilotIntake({...options,runId:options.session.id,conversations:store.state.conversations,saveCursor:store.save});
  const queue=(task:()=>Promise<void>)=>{work=work.then(task).catch(failed);};
  const diagnostics=(dependencies.createDiagnostics||createWhatsappDiagnostics)({...options,base});
@@ -224,7 +224,16 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
      if(testId&&(store.state.testMessageId||stopped||!connected))return;
      const result=await resolvePilotText(message,store.state.startedAt,testId||requestTest?undefined:current.signalRepository?.lidMapping?.getPNForLID?.bind(current.signalRepository.lidMapping));
      const incoming=result.incoming;
-     if(requestTest&&(!connected||stopped||!incoming||incoming.unsupportedReply||!acceptsTest(deliveries,incoming,requestTest)))return;
+     if(requestTest){
+      if(!connected||stopped||!incoming||incoming.unsupportedReply)return;
+      if(config.resumeTrialIds){
+       if(deliveries.phase!=='waiting')return;
+       if(!resumeProof(config,options.uid,incoming)){
+        if(/^retomar[.!]?$/i.test(incoming.text))emit({type:'activity',message:'No coincidió la cita. En el segundo celular responda RETOMAR al primer mensaje que usted envió con la frase Astrea y las cuatro cifras.'});
+        return;
+       }
+      }else if(!acceptsTest(deliveries,incoming,requestTest))return;
+     }
      if(testId&&(!incoming||incoming.unsupportedReply||!matchesTest(incoming.text,testId))){
       if(incoming&&/^(prueba\s+)?astrea\s*$/i.test(incoming.text)){
        emit({type:'activity',message:'Faltan las cuatro cifras. Envíe la frase completa que aparece junto al QR.'});
@@ -267,7 +276,7 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
    await Promise.race([work.then(()=>store.flush()),new Promise<never>((_,reject)=>{const timer=setTimeout(()=>reject(new Error('Drain timeout')),25000);timer.unref();})]);
   }catch(error){
    // Keep the actionable persistence error; do not hide it behind a generic shutdown message.
-   if(error instanceof AgentError)outcome={...outcome,type:'fatal',message:error.message};
+   if(error instanceof AgentError)outcome={...outcome,type:error.status===429?'retry':'fatal',message:error.message};
    else if(outcome.type!=='fatal')outcome={type:'fatal',message:'El guardado de la sesión no terminó a tiempo. Los guardados anteriores se conservan; intente reanudar la recepción.'};
   }
   trace('stopped',{detail:outcome.message,queued:store.state.inbox.length,...(testId&&outcome.type==='complete'?{testComplete:true}:{})});await diagnostics.flush();

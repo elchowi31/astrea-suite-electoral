@@ -195,6 +195,20 @@ test('permission failures stay visible, queued callers do not flood writes, and 
  assert.equal(Object.keys(restored.state.conversations).length,20);
  assert.equal(restored.state.conversations['contact-19'],'draft-19');
 });
+test('a second Firestore 429 delays the same encrypted checkpoint without losing the connection',async()=>{
+ const fixture=checkpointFixture(),attempts:string[]=[];
+ const store=await loadWhatsappSession({...fixture.options,fetcher:async(url,init)=>{
+  if(init?.method==='POST'&&attempts.length<2){
+   attempts.push(String(init.body));
+   return new Response('{}',{status:429});
+  }
+  if(init?.method==='POST'&&attempts.length===2)attempts.push(String(init.body));
+  return fixture.fetcher(url,init);
+ }});
+ assert.deepEqual(attempts,[attempts[0],attempts[0],attempts[0]]);
+ await store.flush();
+ assert.equal(fixture.posts,1);
+});
 test('rapid key changes coalesce into a checkpoint with all values and no plaintext secrets',async()=>{
  const fixture=checkpointFixture(),store=await loadWhatsappSession(fixture.options),before=fixture.posts;
  await Promise.all(Array.from({length:40},(_,i)=>store.auth.keys.set({'pre-key':{[String(i)]:{private:Buffer.from('secret-'+i),public:Buffer.from('public-'+i)}}})));

@@ -6,7 +6,7 @@ import type {PilotConfig} from './whatsappPilotCore.js';
 import {writeCheckpoint} from './firestoreCheckpoint.js';
 
 export type TabSession={id:string;key:string;resumeId:string};
-export type InboxItem={phone:string;senderKey?:string;jid:string;text:string;messageId:string;receivedAt?:number;sourceSentAt?:number;outgoingId?:string;unsupportedReply?:string;result?:{reply:string;requestId?:string}};
+export type InboxItem={phone:string;senderKey?:string;quotedId?:string;jid:string;text:string;messageId:string;receivedAt?:number;sourceSentAt?:number;outgoingId?:string;unsupportedReply?:string;result?:{reply:string;requestId?:string}};
 export type SessionState={requests?:import('./whatsappRequestDelivery.js').RequestDeliveryState;version:1;receiptsVersion?:1;startedAt:number;resumeId?:string;creds:AuthenticationState['creds'];keys:Record<string,unknown>;conversations:Record<string,string>;inbox:InboxItem[];handled:string[];testMessageId?:string;testReplyId?:string;testSentAt?:number};
 export function validateTabSession(value:unknown):TabSession{
  const v=value as TabSession;
@@ -40,6 +40,7 @@ export async function loadWhatsappSession(options:{base:string;token:string;uid:
  const url=`${options.base}/${path}`;
  const headers={Authorization:`Bearer ${options.token}`,'Content-Type':'application/json'};
  const got=await request(url,{headers,signal:AbortSignal.timeout(12000)});
+ if(got.status===429)throw new AgentError('Firestore limitó la consulta de la sesión. Se reintentará.',429);
  if(!got.ok&&got.status!==404)throw new AgentError('No se pudo recuperar la sesión de Firestore.',503);
  const record=got.ok?await got.json():null;
  const fields=record?decodeFields(record.fields):null;
@@ -55,12 +56,12 @@ export async function loadWhatsappSession(options:{base:string;token:string;uid:
   status===401||status===403?`No se pudo conservar la vinculación: Firestore rechazó el acceso (HTTP ${status}). Revise la sesión de administrador antes de reanudar.`:
   status===409?`No se pudo conservar la vinculación: otra conexión modificó la sesión. Detenga la otra recepción antes de reanudar.`:
   `No se pudo conservar la vinculación (${status?'Firestore HTTP '+status:'conexión interrumpida o tiempo de espera'}). Los guardados anteriores se conservan; puede reanudar la recepción.`,
-  status===401||status===403||status===409?status:503);
+  status===401||status===403||status===409||status===429?status:503);
  async function persistSnapshot(){
   // Reuse the exact ciphertext on a retry: it identifies this attempted commit.
   const ciphertext=sealSession(state,options.session.key,binding);
   const checkpoint=encodeFields({binding,ciphertext,updatedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+7*86400000)});
-  for(let attempt=0;attempt<2;attempt++){
+  for(let attempt=0;attempt<4;attempt++){
    let status=0;
    try{
     const saved=await writeCheckpoint({base:options.base,path,headers,request,revision,fields:checkpoint,timeout:7000});
@@ -82,8 +83,8 @@ export async function loadWhatsappSession(options:{base:string;token:string;uid:
     }else if(check.status===404&&revision)throw failure(409);
    }catch(error){if(error instanceof AgentError)throw error;}
    const transient=status===0||status===200||[408,429,500,502,503,504].includes(status);
-   if(!transient||attempt===1)throw failure(status);
-   await new Promise(resolve=>setTimeout(resolve,250));
+   if(!transient||attempt>=(status===429?3:1))throw failure(status);
+   await new Promise(resolve=>setTimeout(resolve,status===429?900*2**attempt+Math.floor(Math.random()*300):250));
   }
  }
  const save=()=>{

@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {AgentError,parseMessage} from '../lib/requestAgent.js';
 import type {ResourceRequest} from '../lib/operations.js';
 import {requestReference} from '../lib/requestReference.js';
-import {trialCommand,trialResources,trialWords,validTrialRequest,type RequestProgress,type RequestStatus,type TrialProgress} from '../lib/whatsappRequests.js';
+import {approvedTrial,trialCommand,trialResources,trialWords,validTrialRequest,type RequestProgress,type RequestStatus,type TrialProgress} from '../lib/whatsappRequests.js';
 import {createAgentBackend,decodeFields} from './requestAgent.js';
 import type {PilotConfig} from './whatsappPilotCore.js';
 import type {InboxItem} from './whatsappSessionStore.js';
@@ -13,10 +13,16 @@ export type RequestDeliveryState={chat?:string;phase:TrialProgress['phase'];trac
 export const newDeliveryState=():RequestDeliveryState=>({phase:'waiting',tracks:[]});
 const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 export function snapshotRequests(state:RequestDeliveryState):TrialProgress{
- return {phase:state.phase,requests:state.tracks.map(({id,resource,sent,delivered})=>({id,resource,sent:[...sent],delivered:[...delivered]}))};
+ return {phase:state.phase,requests:state.tracks.map(({id,resource,sent,delivered,previous})=>({id,resource,...(previous?{previous:[...previous]}:{}),sent:[...sent],delivered:[...delivered]}))};
 }
 export function acceptsTest(state:RequestDeliveryState,item:Pick<InboxItem,'jid'|'text'>,test:string){
  return trialCommand(item.text,test,state.phase,state.chat===item.jid);
+}
+// The quoted WhatsApp message id is hashed with the authenticated private chat id.
+// The three original document ids independently bind the chat to this exact run.
+export function resumeProof(c:PilotConfig,uid:string,item:Pick<InboxItem,'text'|'quotedId'>){
+ if(!c.requestTestId||!c.resumeTrialIds||c.resumeTrialIds.length!==3||!/^retomar[.!]?$/i.test(item.text.trim())||!item.quotedId||!/^[a-f0-9]{64}$/.test(item.quotedId))return false;
+ return c.resumeTrialIds.every((id,index)=>id==='agent-'+uid+'-'+digest([c.requestTestId,item.quotedId,index].join(':')));
 }
 export function registerRequest(state:RequestDeliveryState,id:string,resource:string,jid:string){
  const existing=state.tracks.find(r=>r.id===id);
@@ -57,8 +63,24 @@ export async function readTrackedRequest(opts:Options,id:string){
 }
 
 // Only the verified incoming private chat is used as the destination, never a number from a form.
+export async function restoreTrial(opts:Options,state:RequestDeliveryState,item:InboxItem){
+ const {config:c,uid}=opts;
+ if(state.phase!=='waiting'||state.tracks.length||!resumeProof(c,uid,item))throw new AgentError('Responda al mensaje original de inicio de la prueba desde el mismo chat.',403);
+ const records=await Promise.all(c.resumeTrialIds!.map(id=>readTrackedRequest(opts,id)));
+ const batch=approvedTrial(records.filter((r):r is ResourceRequest=>!!r),uid,c.tenantId,c.eventId,c.leaderId);
+ if(!batch||batch.id!==c.requestTestId||!batch.ids.every((id,i)=>id===c.resumeTrialIds![i]))throw new AgentError('No se verificaron las mismas tres solicitudes aprobadas. No se creó ninguna solicitud.',409);
+ for(const [index,id] of batch.ids.entries()){
+  registerRequest(state,id,trialResources[index],item.jid);
+  // Prior states were read from Firestore. A new connection must not attest delivery of old notices.
+  state.tracks[index].previous=['Pendiente','Aprobada'];
+  state.tracks[index].sent=['Pendiente','Aprobada'];
+ }
+ state.phase='saved';state.chat=item.jid;
+ return {reply:'PRUEBA · Astrea retomó las tres solicitudes aprobadas de $0. Recibirá el aviso de cierre en este chat. No se crearon nuevas solicitudes.'};
+}
 export async function requestTrial(opts:Options,state:RequestDeliveryState,item:InboxItem){
  const {config:c,uid}=opts;
+ if(c.resumeTrialIds)return restoreTrial(opts,state,item);
  const run=c.requestTestId!;
  const action=acceptsTest(state,item,run);
  if(action==='review'){
