@@ -7,6 +7,7 @@ import { chooseDeviceStorage, clearDeviceData, deviceChoice, localDataEnabled, r
 import { ensureSeed, trackingConsentNeeded, gpsOnboardingNeeded, nativeTrackingOnboardingNeeded, gpsPermission, readSeed, requestGps, prepareNativeTracking, updateSeed } from '../lib/deviceSeed';
 import { isNativeApp, openAppSettings } from '../lib/nativeTracking';
 import { discardFailedOfflineMutation, queuedOfflineMutations, retryOfflineMutations, setOfflineMutationScope, syncOfflineMutations, type MutationScope, type OfflineMutation } from '../lib/offlineMutations';
+import { installPageUrl } from '../install/installInfo';
 
 const button = 'rounded-xl border border-slate-600 bg-slate-800 px-4 py-3 text-sm text-white disabled:opacity-50';
 const primary = 'rounded-xl border border-cyan-500 bg-cyan-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-50';
@@ -89,6 +90,7 @@ export function DevicePersistencePanel() {
       if(!synchronized)throw new Error('Firestore todavía tiene escrituras pendientes. Conéctese a internet y espere a que termine la sincronización antes de retirar los datos.');
       await signOut(auth); await terminate(db); await clearIndexedDbPersistence(db); await clearDeviceData(); await chooseDeviceStorage(false); window.location.reload();
     } catch (error) { setMessage((error as Error).message); setBusy(false); } }}>Retirar datos locales y cerrar sesión</button></div>
+    <div className="rounded-xl border border-slate-700 p-3"><p className="text-sm">Instalar Astrea en otro celular Android: abra esta página en ese celular o escanee su código QR. Siempre entrega la versión más reciente.</p><a className={`${button} mt-2 inline-block`} href={installPageUrl(window.location)} target="_blank" rel="noopener">Abrir página de instalación</a></div>
     {message && <p role="status" className="text-amber-300">{message}</p>}
   </section>;
 }

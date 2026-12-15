@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#020617" />
+    <link rel="icon" type="image/svg+xml" href="/astrea-icon.svg" />
+    <meta name="description" content="Descargue e instale Astrea Suite Electoral en su celular Android." />
+    <title>Instalar Astrea Suite</title>
+  </head>
+  <body>
+    <main class="install">
+      <header class="install__header">
+        <img src="/astrea-192.png" alt="" width="72" height="72" />
+        <div>
+          <h1>Instalar Astrea Suite</h1>
+          <p class="install__muted">App para celulares Android</p>
+        </div>
+      </header>
+
+      <section class="install__card" aria-labelledby="download-title">
+        <h2 id="download-title" class="sr-only">Descarga</h2>
+        <a id="download" class="install__primary" href="https://github.com/elchowi31/astrea-suite-electoral/releases/latest/download/Astrea-Suite-release.apk" rel="noopener">Descargar Astrea para Android</a>
+        <p id="release" class="install__muted" role="status">Siempre descarga la versión más reciente.</p>
+        <p id="other-device" class="install__note" hidden></p>
+      </section>
+
+      <section class="install__card" aria-labelledby="steps-title">
+        <h2 id="steps-title">Cómo instalarla</h2>
+        <ol class="install__steps">
+          <li>Toque <b>Descargar Astrea para Android</b> y espere a que termine la descarga.</li>
+          <li>Abra el archivo <b>Astrea-Suite-release.apk</b> desde la notificación o desde <b>Descargas</b>.</li>
+          <li>Si Android lo pide, toque <b>Configuración</b>, active <b>Permitir de esta fuente</b> para su navegador y vuelva atrás.</li>
+          <li>Toque <b>Instalar</b> y luego <b>Abrir</b>. Inicie sesión con su cuenta de Astrea.</li>
+        </ol>
+        <p class="install__muted">Si aparece un aviso de Play Protect, toque <b>Más detalles</b> y luego <b>Instalar de todos modos</b>. Astrea no se distribuye por Google Play todavía.</p>
+        <p class="install__muted">Para actualizar, repita los mismos pasos: la app se reemplaza y conserva sus datos.</p>
+      </section>
+
+      <section class="install__card" aria-labelledby="share-title">
+        <h2 id="share-title">Compartir con otro celular</h2>
+        <p class="install__muted">Escanee este código con la cámara del otro celular o envíele el enlace.</p>
+        <img id="qr" class="install__qr" alt="Código QR de la página de instalación" width="220" height="220" hidden />
+        <p><a id="page-link" class="install__link" href="/instalar">/instalar</a></p>
+        <button id="share" type="button" class="install__secondary">Compartir enlace</button>
+        <p id="share-status" class="install__muted" role="status"></p>
+      </section>
+
+      <section class="install__card" aria-labelledby="iphone-title">
+        <h2 id="iphone-title">¿Tiene iPhone?</h2>
+        <p class="install__muted">Abra <a class="install__link" href="/">Astrea en Safari</a>, toque <b>Compartir</b> y elija <b>Agregar a inicio</b>.</p>
+      </section>
+    </main>
+    <script type="module" src="/src/install/install.ts"></script>
+  </body>
+</html>
