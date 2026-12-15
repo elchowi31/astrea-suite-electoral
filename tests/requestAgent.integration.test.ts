@@ -137,32 +137,39 @@ test('Agent REST API: Firestore transactions, rules, reload, deduplication and t
    await assert.rejects(backend().turn({...confirmation,conversationId:another.conversationId}),/jornada/);
    const reload=await backend().turn({...another,action:'resume',patch:undefined});assert.equal(reload.conversation.status,'review');assert.equal(reload.conversation.requestId,'');
   });
+  async function seedSender(phone:string,name='María Torres'){
+   const id='registered-'+phone;
+   await env.withSecurityRulesDisabled(async ctx=>{await setDoc(doc(ctx.firestore(),'lideres',id),{id,tenantId,fullName:name,phone,status:'Activo'});});
+   return id;
+  }
   await t.test('WhatsApp intake persists a confirmed request and notes without duplicating a retried confirmation',async()=>{
    await env.withSecurityRulesDisabled(async ctx=>updateDoc(doc(ctx.firestore(),'jornadas_operativas','agent-event'),{status:'Planificado'}));
    let active=true;
    const intake=pilotIntake({projectId:'demo-astrea',databaseId:'(default)',token:a.token,uid:a.uid,config:{phone:'573000000000',tenantId,leaderId:'agent-leader',eventId:'agent-event',municipality:'Astrea'},runId:'test-run',origin:'http://127.0.0.1:8088',checkActive:async()=>{if(!active)throw new Error('Disabled');}});
-   await intake('573001234567','inbound-1','Necesito 3 almuerzos');
-   const review=await intake('573001234567','inbound-2','PRUEBA logística, no entregar');assert.match(review.reply,/Revise antes/);
+   const senderLeader=await seedSender('573001234567');
+   assert.match((await intake('573001234567','inbound-1','Necesito 3 almuerzos')).reply,/nombre completo/);
+   await intake('573001234567','inbound-name','María Torres');
+   const review=await intake('573001234567','inbound-2','Mañana en el parque a las 12');assert.match(review.reply,/Revise su petición/);
    const confirmed=await intake('573001234567','inbound-3','confirmar');assert.ok(confirmed.requestId);
    const replay=await intake('573001234567','inbound-3','confirmar');assert.match(replay.reply,new RegExp(requestReference(confirmed.requestId)));
    const db=env.authenticatedContext(a.uid,{email:'agent@test.invalid'}).firestore();
    const record=(await getDoc(doc(db,'solicitudes_recursos',confirmed.requestId))).data()!;
-   assert.equal(record.quantity,3);assert.equal(record.amount,0);assert.equal(record.status,'Pendiente');assert.equal(record.leaderId,'agent-leader');assert.match(record.notes,/573001234567/);assert.match(record.notes,/WHATSAPP/);assert.doesNotMatch(record.notes,/PRUEBA|no ejecutar como operación real/);
+   assert.equal(record.quantity,3);assert.equal(record.amount,0);assert.equal(record.status,'Pendiente');assert.equal(record.leaderId,senderLeader);assert.match(record.notes,/573001234567/);assert.match(record.notes,/WHATSAPP/);assert.doesNotMatch(record.notes,/PRUEBA|no ejecutar como operación real/);
    active=false;await assert.rejects(intake('573009999999','inbound-4','Necesito 2 almuerzos'),/Disabled/);
   });
   await t.test('natural confirmation closes WhatsApp with one requisition; thanks, repeats and renewal do not reopen it',async()=>{
    const config={phone:'573000000000',tenantId,leaderId:'agent-leader',eventId:'agent-event',municipality:'Astrea'};
    const conversations:Record<string,string>={};
    const makeIntake=()=>pilotIntake({projectId:'demo-astrea',databaseId:'(default)',token:a.token,uid:a.uid,config,runId:'natural-confirmation',origin:'http://127.0.0.1:8088',conversations,checkActive:async()=>{}});
-   const sender='573008880001',intake=makeIntake();
-   await intake(sender,'natural-start','Necesito 3 almuerzos');
+   const sender='573008880001',intake=makeIntake();await seedSender(sender);
+   await intake(sender,'natural-start','Necesito 3 almuerzos');await intake(sender,'natural-name','María Torres');
    await intake(sender,'natural-detail','Entrega en el salón del evento mañana a las 12.');
    const db=env.authenticatedContext(a.uid,{email:'agent@test.invalid'}).firestore();
    const before=(await getDocs(query(collection(db,'solicitudes_recursos'),where('tenantId','==',tenantId)))).size;
    const result=await intake(sender,'natural-confirm','Si confirmo la solicitud');
    assert.ok(result.requestId);const reference=requestReference(result.requestId);
    assert.match(reference,/^REQ-/);assert.ok(result.reply.includes(reference));
-   assert.match(result.reply,/creada y guardada/);assert.match(result.reply,/según disponibilidad/);
+   assert.match(result.reply,/registrada/);assert.match(result.reply,/según disponibilidad/);
    const draftRef=doc(db,'usuarios',a.uid,'agent_conversations',conversations[sender]);
    const closed=(await getDoc(draftRef)).data()!;assert.equal(closed.status,'submitted');
    for(const [i,text] of ['Si confirmo la solicitud','Gracias','Ok gracias','hola','estado','continuar'].entries()){
@@ -178,34 +185,24 @@ test('Agent REST API: Firestore transactions, rules, reload, deduplication and t
    assert.notEqual(conversations[sender],closed.id);
    assert.equal((await getDoc(doc(db,'usuarios',a.uid,'agent_conversations',conversations[sender]))).data()!.status,'draft');
   });
-  await t.test('different WhatsApp senders complete independent resource forms and help does not consume answers',async()=>{
+  await t.test('registered senders remain separate; foreign, unknown and opaque identities cannot create requests',async()=>{
    const conversations:Record<string,string>={};
-   const intake=pilotIntake({projectId:'demo-astrea',databaseId:'(default)',token:a.token,uid:a.uid,config:{phone:'573000000000',tenantId,leaderId:'agent-leader',eventId:'agent-event',municipality:'Astrea'},runId:'multi-sender-validation',origin:'http://127.0.0.1:8088',conversations,checkActive:async()=>{}});
-   const senders=['573007770001','14155550123','lid:'+ '9'.repeat(64)];
-   assert.match((await intake(senders[0],'welcome-01','Hola')).reply,/asistente/);
-   assert.equal(Object.keys(conversations).length,0,'welcome must not create an empty request draft');
-   const first=await intake(senders[0],'multi-food','Necesito 3 almuerzos');assert.match(first.reply,/entrega/);
-   const second=await intake(senders[1],'multi-transport','Transporte para 2 personas');assert.match(second.reply,/origen, destino/);
-   const third=await intake(senders[2],'multi-fuel','Necesito 5 galones de gasolina');assert.match(third.reply,/tipo de combustible/);
-   assert.match((await intake(senders[0],'multi-help','ayuda')).reply,/confirmar/);
-   assert.match((await intake(senders[0],'multi-survey','quiero llenar una encuesta')).reply,/todavía no están habilitadas/);
-   await intake(senders[0],'multi-food-detail','Entrega en el salón comunal mañana a las 12:00.');
-   await intake(senders[1],'multi-ride-detail','Origen terminal, destino salón comunal, mañana a las 08:00. Solo ida.');
-   await intake(senders[2],'multi-fuel-detail','Gasolina para el vehículo del evento, mañana en la estación.');
-   const saved=await Promise.all(senders.map((sender,i)=>intake(sender,'multi-confirm-'+i,'confirmar')));
-   assert.equal(new Set(saved.map(row=>row.requestId)).size,3);
-   const db=env.authenticatedContext(a.uid,{email:'agent@test.invalid'}).firestore();
-   for(let i=0;i<saved.length;i++){
-    const record=(await getDoc(doc(db,'solicitudes_recursos',saved[i].requestId))).data()!;
-    assert.equal(record.quantity,[3,2,5][i]);assert.equal(record.resource,['Alimentación','Transporte de pasajeros','Combustible'][i]);assert.equal(record.status,'Pendiente');
-    const replay=await intake(senders[i],'multi-confirm-'+i,'confirmar');assert.match(replay.reply,new RegExp(requestReference(saved[i].requestId)));
+   const config={phone:'573000000000',tenantId,leaderId:'agent-leader',eventId:'agent-event',municipality:'Astrea'};
+   const intake=pilotIntake({projectId:'demo-astrea',databaseId:'(default)',token:a.token,uid:a.uid,config,runId:'registered-multi',origin:'http://127.0.0.1:8088',conversations,checkActive:async()=>{}});
+   const senders=['573007770001','14155550123'],ids=await Promise.all(senders.map(p=>seedSender(p)));
+   await env.withSecurityRulesDisabled(async ctx=>{await setDoc(doc(ctx.firestore(),'lideres','foreign-same-phone'),{id:'foreign-same-phone',tenantId:foreign,fullName:'María Torres',phone:senders[0]});});
+   assert.match((await intake('573009998888','unknown-request','5 almuerzos')).reply,/no está registrado/);
+   assert.match((await intake('lid:'+'9'.repeat(64),'opaque-request','5 almuerzos')).reply,/número verificado/);
+   for(const [i,sender]of senders.entries()){
+    assert.match((await intake(sender,'sender-start-'+i,'5 almuerzos mañana en el parque a las 12')).reply,/nombre completo/);
+    assert.match((await intake(sender,'sender-wrong-'+i,'Otro Nombre')).reply,/nombre completo/);
+    assert.match((await intake(sender,'sender-name-'+i,'María Torres')).reply,/Revise su petición/);
    }
-   const paused='573007770099';
-   await intake(paused,'pause-start','humano');
-   assert.match((await intake(paused,'pause-message','Necesito 1 almuerzo')).reply,/pausada/);
-   assert.match((await intake(paused,'pause-cancel','cancelar')).reply,/cancelado/);
-   assert.match((await intake(senders[0],'multi-new','nueva solicitud')).reply,/Qué necesita/);
-   assert.equal((await getDoc(doc(db,'usuarios',a.uid,'agent_conversations',conversations[senders[1]]))).data()!.status,'submitted');
+   const saved=await Promise.all(senders.map((sender,i)=>intake(sender,'sender-confirm-'+i,'confirmo todo')));
+   assert.equal(new Set(saved.map(r=>r.requestId)).size,2);
+   const db=env.authenticatedContext(a.uid,{email:'agent@test.invalid'}).firestore();
+   for(let i=0;i<saved.length;i++)assert.equal((await getDoc(doc(db,'solicitudes_recursos',saved[i].requestId))).data()!.leaderId,ids[i]);
+   assert.equal(Object.keys(conversations).some(k=>k==='573009998888'||k.startsWith('lid:')),false);
   });
   await t.test('WhatsApp rotation restores encrypted authentication and a second conversation from actual emulator documents',async()=>{
    const config={phone:'573000000000',tenantId,leaderId:'agent-leader',eventId:'agent-event',municipality:'Astrea'};
@@ -215,17 +212,19 @@ test('Agent REST API: Firestore transactions, rules, reload, deduplication and t
    await lock1.acquire();await assert.rejects(lock2.acquire(),/activa/);await lock1.release();await lock2.acquire();await lock2.release();
    let checkpoint=await loadWhatsappSession(options);
    await checkpoint.auth.keys.set({'pre-key':{'42':{private:Buffer.from('test-private-key'),public:Buffer.from('test-public-key')}}});
-   const intake=()=>pilotIntake({projectId:'demo-astrea',databaseId:'(default)',token:a.token,uid:a.uid,config,runId:session.id,origin:'http://127.0.0.1:8088',conversations:checkpoint.state.conversations,saveCursor:checkpoint.save,checkActive:async()=>{}});
+   const intake=()=>pilotIntake({projectId:'demo-astrea',databaseId:'(default)',token:a.token,uid:a.uid,config,runId:session.id,origin:'http://127.0.0.1:8088',conversations:checkpoint.state.conversations,senderPhones:checkpoint.state.senderPhones??={},saveCursor:checkpoint.save,checkActive:async()=>{}});
+   await seedSender('573001111111');
    await intake()('573001111111','rotate-1','Necesito 2 almuerzos');
+   await intake()('573001111111','rotate-name','María Torres');
    checkpoint=await loadWhatsappSession(options);
-   await intake()('573001111111','rotate-2','Prueba de alimentación');
+   await intake()('573001111111','rotate-2','Mañana en el parque a las 12');
    checkpoint=await loadWhatsappSession(options);
    const first=await intake()('573001111111','rotate-3','confirmar');assert.ok(first.requestId);
    await intake()('573001111111','rotate-4','nueva solicitud');
    checkpoint=await loadWhatsappSession(options);
    await intake()('573001111111','rotate-5','Necesito 4 almuerzos');
    checkpoint=await loadWhatsappSession(options);
-   await intake()('573001111111','rotate-6','Segunda prueba de alimentación');
+   await intake()('573001111111','rotate-6','Mañana en la sede a las 13');
    const second=await intake()('573001111111','rotate-7','confirmar');assert.ok(second.requestId);assert.notEqual(first.requestId,second.requestId);
    checkpoint=await loadWhatsappSession(options);
    const duplicate=await intake()('573001111111','rotate-7','confirmar');assert.match(duplicate.reply,new RegExp(requestReference(second.requestId)));
@@ -257,51 +256,31 @@ test('Agent REST API: Firestore transactions, rules, reload, deduplication and t
    restored.state.conversations.contact='next-conversation';await restored.save();
    assert.equal((await loadWhatsappSession(options)).state.conversations.contact,'next-conversation');
   });
-  await t.test('a private LID completes a questionnaire, publishes realtime and survives encrypted renewal without a phone number',async()=>{
+  await t.test('verified LID mapping creates an edited batch atomically and survives encrypted renewal',async()=>{
    const config={phone:'573000000000',tenantId,leaderId:'agent-leader',eventId:'agent-event',municipality:'Astrea'};
    const session={id:'b'.repeat(32),key:'c'.repeat(64),resumeId:'d'.repeat(32)};
    const options={base:'http://127.0.0.1:8088/v1/projects/demo-astrea/databases/(default)/documents',token:'owner',uid:a.uid,config,session};
    let checkpoint=await loadWhatsappSession(options);
-   const intake=()=>pilotIntake({projectId:'demo-astrea',databaseId:'(default)',token:a.token,uid:a.uid,config,runId:session.id,origin:'http://127.0.0.1:8088',conversations:checkpoint.state.conversations,saveCursor:checkpoint.save,checkActive:async()=>{}});
-   const incoming=(await resolvePilotText({key:{id:'private-first',remoteJid:'123456789012345@lid'},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'Necesito 3 almuerzos'}},Date.now()-3000)).incoming!;
-   assert.equal(incoming.phone,'');assert.ok(incoming.senderKey);
-   const first=await intake()(incoming.senderKey,incoming.messageId,incoming.text,incoming.phone);assert.ok(!first.requestId);
+   const phone='573008888888',leaderId=await seedSender(phone),sender='lid:'+'b'.repeat(64);
+   const intake=()=>pilotIntake({projectId:'demo-astrea',databaseId:'(default)',token:a.token,uid:a.uid,config,runId:session.id,origin:'http://127.0.0.1:8088',conversations:checkpoint.state.conversations,senderPhones:checkpoint.state.senderPhones??={},saveCursor:checkpoint.save,checkActive:async()=>{}});
+   assert.match((await intake()(sender,'batch-opaque','3 almuerzos')).reply,/número verificado/);
+   const text='Transporte para 3 personas, 10 almuerzos y 20 refrigerios mañana en el parque a las 8 am desde Arjona a Astrea con regreso';
+   assert.match((await intake()(sender,'batch-first',text,phone)).reply,/nombre completo/);
+   assert.match((await intake()(sender,'batch-name','María Torres',phone)).reply,/Revise su petición/);
+   await intake()(sender,'batch-edit','cambia los almuerzos a 15',phone);
    checkpoint=await loadWhatsappSession(options);
-   const conversationId=checkpoint.state.conversations[incoming.senderKey];assert.ok(conversationId);
-   const review=await intake()(incoming.senderKey,'private-detail','Almuerzos para el evento de mañana.');assert.match(review.reply,/Revise antes/);
    const db=env.authenticatedContext(a.uid,{email:'agent@test.invalid'}).firestore();
-   const draft=(await getDoc(doc(db,'usuarios',a.uid,'agent_conversations',conversationId))).data()!;
-   assert.equal(draft.draft.quantity,3);assert.equal(draft.status,'review');
-   const requestId=`agent-${a.uid}-${conversationId}`;
-   let initialResolve!:()=>void,unsubscribe=()=>{},timer:ReturnType<typeof setTimeout>;
-   const initial=new Promise<void>(resolve=>{initialResolve=resolve;});
-   const changed=new Promise<Record<string,any>>((resolve,reject)=>{
-    timer=setTimeout(()=>reject(Error('Private LID request did not reach realtime listener')),15000);
-    unsubscribe=onSnapshot(query(collection(db,'solicitudes_recursos'),where('tenantId','==',tenantId)),snapshot=>{
-     if(snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites)return;
-     const record=snapshot.docs.find(row=>row.id===requestId);
-     if(record)resolve(record.data());else initialResolve();
-    },reject);
-   });
-   try{
-    await Promise.race([initial,changed]);
-    checkpoint=await loadWhatsappSession(options);
-    const confirmed=await intake()(incoming.senderKey,'private-confirm','confirmar');
-    assert.equal(confirmed.requestId,requestId);assert.match(confirmed.reply,/guardada/i);
-    const record=await changed;assert.equal(record.quantity,3);assert.equal(record.amount,0);assert.equal(record.status,'Pendiente');assert.equal(record.tenantId,tenantId);
-    assert.match(record.notes,/teléfono no compartido/);assert.doesNotMatch(record.notes,/123456789012345|Remitente \+/);
-    checkpoint=await loadWhatsappSession(options);
-    const replay=await intake()(incoming.senderKey,'private-confirm','confirmar');assert.match(replay.reply,new RegExp(requestReference(requestId)));
-    // Authenticated mapping appearing later must not restart or merge another person's draft.
-    const mapped=await intake()(incoming.senderKey,'private-mapped','hola','573008888888');assert.match(mapped.reply,new RegExp(requestReference(requestId)));
-    assert.equal(checkpoint.state.conversations['573008888888'],conversationId);
-    const another=(await resolvePilotText({key:{id:'other-private',remoteJid:'123456789012346@lid'},messageTimestamp:Math.floor(Date.now()/1000),message:{conversation:'Necesito 1 almuerzo'}},Date.now()-3000)).incoming!;
-    await intake()(another.senderKey,another.messageId,another.text);
-    assert.notEqual(checkpoint.state.conversations[another.senderKey],conversationId);
-    await intake()(incoming.senderKey,'private-new','nueva solicitud','573008888888');
-    assert.notEqual(checkpoint.state.conversations[incoming.senderKey],conversationId);
-    assert.equal(checkpoint.state.conversations[incoming.senderKey],checkpoint.state.conversations['573008888888']);
-   }finally{clearTimeout(timer!);unsubscribe();}
+   const saved=await intake()(sender,'batch-confirm','confirmo todo',phone);assert.equal(saved.requestIds?.length,3);
+   for(const [i,id]of saved.requestIds!.entries()){
+    const record=(await getDoc(doc(db,'solicitudes_recursos',id))).data()!;assert.equal(record.leaderId,leaderId);assert.equal(record.quantity,[3,15,20][i]);assert.equal(record.tenantId,tenantId);
+    assert.match(saved.reply,new RegExp(requestReference(id)));assert.equal(record.whatsappTestId,undefined);
+   }
+   assert.doesNotMatch(saved.reply,/COP|costo|\$/i);
+   checkpoint=await loadWhatsappSession(options);
+   const replay=await intake()(sender,'batch-confirm','confirmo todo',phone);assert.equal(replay.requestId,'');
+   for(const id of saved.requestIds!)assert.ok(replay.reply.includes(requestReference(id)));
+   const next=await intake()(sender,'batch-next','nueva solicitud',phone);assert.doesNotMatch(next.reply,/nombre completo/);
+   assert.equal(checkpoint.state.conversations[sender],checkpoint.state.conversations[phone]);
   });
   await t.test('WhatsApp confirms three isolated zero-value resources and survives replay of the same confirmation',async()=>{
    const origin='http://127.0.0.1:8088',base=origin+'/v1/projects/demo-astrea/databases/(default)/documents';

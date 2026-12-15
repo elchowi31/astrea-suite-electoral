@@ -49,7 +49,7 @@ export function nextStatus(record:ResourceRequest,track:Track):RequestStatus|und
 }
 type Options={projectId:string;databaseId:string;token:string;uid:string;config:PilotConfig;base:string;fetcher?:typeof fetch;origin?:string};
 export async function readTrackedRequest(opts:Options,id:string){
- if(!id.startsWith('agent-'+opts.uid+'-')||!/^[a-f0-9]{64}$/.test(id.slice(('agent-'+opts.uid+'-').length)))return;
+ if(!id.startsWith('agent-'+opts.uid+'-')||!/^[a-f0-9]{64}(?:-[2-8])?$/.test(id.slice(('agent-'+opts.uid+'-').length)))return;
  const res=await (opts.fetcher||fetch)(opts.base+'/solicitudes_recursos/'+encodeURIComponent(id),{
   headers:{Authorization:'Bearer '+opts.token},redirect:'error',signal:AbortSignal.timeout(8500)
  });
@@ -57,7 +57,7 @@ export async function readTrackedRequest(opts:Options,id:string){
  if(!res.ok)throw new AgentError('No se pudo consultar el estado de la solicitud.',res.status);
  const record=decodeFields((await res.json()).fields) as ResourceRequest;
  const {config:c,uid}=opts;
- if(record.id!==id||record.createdBy!==uid||record.tenantId!==c.tenantId||record.leaderId!==c.leaderId||record.eventId!==c.eventId||record.whatsappTestId!==c.requestTestId)return;
+ if(record.id!==id||record.createdBy!==uid||record.tenantId!==c.tenantId||(c.requestTestId&&record.leaderId!==c.leaderId)||record.eventId!==c.eventId||record.whatsappTestId!==c.requestTestId)return;
  if(c.requestTestId&&!validTrialRequest(record,uid,c.tenantId,c.eventId,c.requestTestId))return;
  return record;
 }
@@ -76,7 +76,7 @@ export async function restoreTrial(opts:Options,state:RequestDeliveryState,item:
   state.tracks[index].sent=['Pendiente','Aprobada'];
  }
  state.phase='saved';state.chat=item.jid;
- return {reply:'PRUEBA · Astrea retomó las tres solicitudes aprobadas de $0. Recibirá el aviso de cierre en este chat. No se crearon nuevas solicitudes.'};
+ return {reply:'PRUEBA · Astrea retomó las tres solicitudes aprobadas. Recibirá el aviso de cierre en este chat. No se crearon nuevas solicitudes.'};
 }
 export async function requestTrial(opts:Options,state:RequestDeliveryState,item:InboxItem){
  const {config:c,uid}=opts;

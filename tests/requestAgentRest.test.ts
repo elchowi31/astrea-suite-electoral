@@ -33,6 +33,33 @@ function fixture(){
  const options={projectId:'demo-astrea',databaseId:'(default)',uid:'user-a',tenantId:'team-a',token:'user-id-token',leaderIds:['leader-a'],eventIds:[] as string[],fetcher};
  return {root,documents,commits,put,fetcher,options};
 }
+
+test('WhatsApp saves a reviewed multi-resource request and its audits in one idempotent commit',async()=>{
+ const f=fixture();f.put('jornadas_operativas/event-a',{id:'event-a',tenantId:'team-a',name:'Jornada',status:'Planificado'});
+ f.put('lideres/leader-a',{id:'leader-a',tenantId:'team-a',fullName:'María Torres',phone:'3001234567'});
+ const backend=createAgentBackend({...f.options,eventIds:['event-a'],whatsappIntake:true,senderPhone:'573001234567'});
+ const start={...input,conversationId:'rest-batch-conversation',patch:{municipality:'Astrea',leaderId:'leader-a',eventId:'event-a',unitCost:0,direction:'Ida' as const}};
+ let response=await backend.turn(start);
+ response=await backend.turn({...start,patch:undefined,action:'message',revision:1,messageId:'rest-batch-message',text:'Transporte para 3 personas, 5 almuerzos y 10 refrigerios mañana en el parque a las 8 am desde Arjona a Astrea con regreso'});
+ assert.equal(response.conversation.status,'review');assert.equal([...f.documents.keys()].some(k=>k.includes('/solicitudes_recursos/')),false);
+ const confirm={...start,patch:undefined,action:'message' as const,revision:2,messageId:'rest-batch-confirm',text:'confirmo todo'};
+ const saved=await backend.turn(confirm);assert.equal(saved.requestIds?.length,3);
+ const writes=f.commits.at(-1).writes;assert.equal(writes.filter((w:any)=>w.update?.name.includes('/solicitudes_recursos/')).length,3);assert.equal(writes.filter((w:any)=>w.update?.name.includes('/auditoria/')).length,3);
+ assert.equal(writes.filter((w:any)=>w.verify).length,2,'one version check per shared leader and event');
+ const before=f.commits.length;assert.equal((await backend.turn(confirm)).duplicate,true);assert.equal(f.commits.length,before);
+ for(const id of saved.requestIds!)assert.equal(decodeFields(f.documents.get(f.root+'/solicitudes_recursos/'+id).fields).leaderId,'leader-a');
+});
+
+test('a sender phone change between review and confirmation prevents every batch request',async()=>{
+ const f=fixture();f.put('jornadas_operativas/event-a',{id:'event-a',tenantId:'team-a',name:'Jornada',status:'Planificado'});
+ f.put('lideres/leader-a',{id:'leader-a',tenantId:'team-a',fullName:'María Torres',phone:'573001234567'});
+ const backend=createAgentBackend({...f.options,eventIds:['event-a'],whatsappIntake:true,senderPhone:'573001234567'});
+ const start={...input,conversationId:'phone-changed-batch',patch:{municipality:'Astrea',leaderId:'leader-a',eventId:'event-a',unitCost:0}};
+ await backend.turn(start);await backend.turn({...start,patch:undefined,action:'message',revision:1,messageId:'phone-changed-message',text:'5 almuerzos y 10 refrigerios mañana en el parque a las 12'});
+ f.put('lideres/leader-a',{id:'leader-a',tenantId:'team-a',fullName:'María Torres',phone:'573009999999'});
+ await assert.rejects(backend.turn({...start,patch:undefined,action:'message',revision:2,messageId:'phone-changed-confirm',text:'confirmo todo'}),/WhatsApp del líder cambió/);
+ assert.equal([...f.documents.keys()].some(k=>k.includes('/solicitudes_recursos/')),false);
+});
 test('user-token REST draft and confirmation use version preconditions and one atomic commit',async()=>{
  const f=fixture(),backend=createAgentBackend(f.options);
  const draft=await backend.turn(input);assert.equal(draft.conversation.revision,1);
