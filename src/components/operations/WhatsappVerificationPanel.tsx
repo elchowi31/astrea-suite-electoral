@@ -5,9 +5,36 @@ import {testChatUrl,verifiedTest} from '../../lib/whatsappVerification';
 import {WhatsappQr} from './WhatsappQr';
 import {useOperations} from './OperationsContext';
 import {useWhatsappConnection} from './WhatsappConnectionContext';
+import {approvedTrial,type ApprovedTrial} from '../../lib/whatsappRequests';
+import {requestReference} from '../../lib/requestReference';
 import {WhatsappTrialPanel} from './WhatsappTrialPanel';
 import {secondary} from './OperationsUI';
 
+function ResumeApprovedTrial(){
+ const {user,tenant,readOnly,whatsappTrials=[]}=useOperations();
+ const {config,verify,busy,running}=useWhatsappConnection();
+ if(readOnly||user?.role!=='AdminGlobal'||running||busy)return null;
+ const eligible:ApprovedTrial[]=[];
+ const groups=new Map<string,typeof whatsappTrials>();
+ for(const item of whatsappTrials){
+  if(!item.whatsappTestId)continue;
+  const list=groups.get(item.whatsappTestId)??[];
+  list.push(item);groups.set(item.whatsappTestId,list);
+ }
+ for(const group of groups.values()){
+  const batch=approvedTrial(group,user.uid,tenant.tenantId,config.eventId,config.leaderId);
+  if(batch)eligible.push(batch);
+ }
+ if(!eligible.length)return null;
+ return <section aria-label="Recuperación de pruebas" className="space-y-2 rounded-xl border border-teal-700 p-3 text-sm">
+  <h3 className="font-semibold">Pruebas aprobadas sin cerrar</h3>
+  <p>Retome las tres solicitudes de $0. Al vincular WhatsApp podrá verificar el chat antes de enviar el aviso de cierre.</p>
+  {eligible.map(batch=><div key={batch.id} className="space-y-1">
+   {batch.ids.map(id=><p key={id} className="break-all text-xs">{requestReference(id)}</p>)}
+   <button type="button" className={secondary} onClick={()=>void verify(true,batch)}>Retomar avisos de prueba</button>
+  </div>)}
+ </section>;
+}
 export function WhatsappVerificationPanel(){
  const {user,tenant,readOnly}=useOperations();
  const {verify,verification:run,trial,connected,running,busy,config,stop}=useWhatsappConnection();
@@ -43,9 +70,10 @@ export function WhatsappVerificationPanel(){
   return()=>{active=false;off();offReceipt();};
  },[uid,tenantId,readOnly,user?.role,id,messageId]);
  if(readOnly||user?.role!=='AdminGlobal'||(running&&!run))return null;
- if(run&&trial)return <WhatsappTrialPanel run={run} trial={trial}/>;
+ if(run&&trial)return <><WhatsappTrialPanel run={run} trial={trial}/><ResumeApprovedTrial/></>;
  const sent=step==='sent'||step==='delivered';
  return <section aria-label="Prueba de WhatsApp en Astrea" className="min-w-0 space-y-2 rounded-xl border border-teal-700/70 bg-teal-950/20 p-3 text-sm">
+  <ResumeApprovedTrial/>
   <h3 className="font-semibold">Prueba de extremo a extremo · {tenant.name}</h3>
   <p>Solo se procesa la frase indicada, una vez. La prueba guarda el mensaje y la respuesta como borrador en Firestore, sin generar solicitudes. El vínculo de prueba no se reanuda automáticamente.</p>
   {!running&&<button type="button" className={secondary} disabled={busy} onClick={()=>void verify()}>Probar con otro WhatsApp</button>}

@@ -1,4 +1,8 @@
 import {test} from 'node:test';
+import {createHash} from 'node:crypto';
+import {approvedTrial} from '../src/lib/whatsappRequests';
+import {requestTrial,resumeProof} from '../src/server/whatsappRequestDelivery';
+import {resolvePilotText} from '../src/server/whatsappPilotCore';
 import assert from 'node:assert/strict';
 import {parseMessage} from '../src/lib/requestAgent';
 import {testChatUrl,testPhrase} from '../src/lib/whatsappVerification';
@@ -31,6 +35,54 @@ test('a status check reads the current state for the owner and returns nothing f
 });
 const uid='operator',tenantId='tenant',testId='wa-test-'+'c'.repeat(32);
 const config={tenantId,requestTestId:testId,eventId:'event',leaderId:'leader',phone:'573000000000',municipality:'Astrea'};
+test('restore requires a reply quoting the original message in the same chat and three existing approved resources',async()=>{
+ const digest=(text:string)=>createHash('sha256').update(text).digest('hex');
+ const jid='1234@lid',stanzaId='message-A',original=digest(jid+':'+stanzaId);
+ const ids=trialResources.map((_,i)=>'agent-'+uid+'-'+digest([testId,original,i].join(':')));
+ const rows=ids.map((id,i)=>({id,resource:trialResources[i],eventId:config.eventId,leaderId:config.leaderId,whatsappTestId:testId,description:'PRUEBA · '+trialResources[i],quantity:1,amount:0,unitCost:0,tenantId,createdBy:uid,status:'Aprobada',whatsappUpdates:['Pendiente','Aprobada']})) as any[];
+ assert.deepEqual(approvedTrial([...rows].reverse(),uid,tenantId,config.eventId,config.leaderId),{id:testId,ids});
+ const c=validatePilotConfig({...config,resumeTrialIds:ids});
+ assert.throws(()=>validatePilotConfig({...config,resumeTrialIds:[ids[0],ids[0],ids[1]]}));
+ assert.throws(()=>validatePilotConfig({...config,requestTestId:undefined,resumeTrialIds:ids}));
+ const message=async (remoteJid:string,quote:string)=>(await resolvePilotText({
+  key:{remoteJid,id:'response'},messageTimestamp:Math.floor(Date.now()/1000),message:{extendedTextMessage:{text:'Retomar',contextInfo:{stanzaId:quote}}}
+ },0)).incoming!;
+ const good=await message(jid,stanzaId);
+ assert.ok(resumeProof(c,uid,good));
+ assert.equal(resumeProof(c,uid,await message('88888@lid',stanzaId)),false);
+ assert.equal(resumeProof(c,uid,await message(jid,'other')),false);
+ assert.equal(resumeProof(c,uid,{text:'RETOMAR'}),false);
+ assert.equal(resumeProof(c,uid,{text:'CONFIRMAR',quotedId:original}),false);
+ let reads=0;
+ const opts={uid,config:c,token:'synthetic',base:'https://firestore.test',projectId:'test',databaseId:'test',fetcher:async(url:any,init?:RequestInit)=>{
+  assert.ok(!init?.method||init.method==='GET');reads++;
+  const found=rows.find(r=>String(url).endsWith('/solicitudes_recursos/'+r.id));
+  return Response.json({fields:encodeFields(found)});
+ }};
+ const state=newDeliveryState();
+ await assert.rejects(requestTrial(opts,state,await message('88888@lid',stanzaId)));
+ assert.equal(reads,0);
+ for(const change of [{quantity:2},{unitCost:10},{leaderId:'other'},{status:'Pendiente'},{expenseId:'paid'},{reservedPassengers:1},{whatsappUpdates:['Pendiente']},{resource:trialResources[1]},{tenantId:'other'}]){
+  const before=rows[0];rows[0]={...before,...change};
+  await assert.rejects(requestTrial(opts,state,good));
+  assert.equal(state.tracks.length,0);
+  rows[0]=before;
+ }
+ await requestTrial(opts,state,good);
+ assert.equal(state.tracks.length,3);
+ assert.equal(state.phase,'saved');
+ assert.ok(!JSON.stringify(snapshotRequests(state)).includes(original));
+ await assert.rejects(requestTrial(opts,state,good));
+ for(const r of rows){r.status='Rechazada';r.whatsappUpdates.push('Rechazada');}
+ const replies:string[]=[];
+ await createStatusPoller(opts,state,{check:async()=>{},save:async()=>{},publish:()=>{},active:()=>true,newId:()=>'final',send:async(to,text)=>{
+  assert.equal(to,jid);replies.push(text);
+ }})();
+ assert.equal(replies.length,1);
+ assert.match(replies[0],/Rechazada/);assert.doesNotMatch(replies[0],/Aprobada/);
+ assert.ok(recordAcknowledgement(state,'final'));
+ for(const r of state.tracks)assert.deepEqual(r.delivered,['Rechazada']);
+});
 test('the second phone confirms an isolated test, not a command from another chat',()=>{
  assert.equal(new URL(testChatUrl(config.phone,testId,true)).searchParams.get('text'),trialPhrase(testId));
  assert.equal(trialCommand(testPhrase(testId),testId,'waiting',false),'review');

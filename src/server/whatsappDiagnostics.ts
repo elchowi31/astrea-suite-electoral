@@ -20,7 +20,10 @@ export function createWhatsappDiagnostics(options:{base:string;token:string;uid:
    record=previous?.sessionId===options.session.id?previous:{tenantId:options.config.tenantId,eventId:options.config.eventId,sessionId:options.session.id,receiverHint:options.config.phone.slice(-4),received:0,replied:0,saved:0,ignored:0,history:[],createdAt:new Date().toISOString()};
   }
   delete record.lastText;delete record.lastReply;
-  if(details.requests)record.requests=structuredClone(details.requests);
+  if(details.requests){
+   record.requests=structuredClone(details.requests);
+   if(details.requests.phase==='saved')record.saved=new Set(details.requests.requests.map(r=>r.id)).size;
+  }
   // Only the digest used as the Firestore receipt ID. No chat address, test phrase or session key.
   if(details.testStep&&details.testMessageId&&/^[a-f0-9]{64}$/.test(details.testMessageId)){
    record.testStep=details.testStep;

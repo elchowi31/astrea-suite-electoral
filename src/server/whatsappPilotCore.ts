@@ -7,7 +7,7 @@ import {createAgentBackend,decodeFields,encodeFields} from './requestAgent.js';
 import {writeCheckpoint} from './firestoreCheckpoint.js';
 
 export const PILOT_SECONDS=240;
-export type PilotConfig={phone:string;tenantId:string;leaderId:string;eventId:string;municipality:string;verificationId?:string;requestTestId?:string};
+export type PilotConfig={phone:string;tenantId:string;leaderId:string;eventId:string;municipality:string;verificationId?:string;requestTestId?:string;resumeTrialIds?:string[]};
 export function validatePilotConfig(body:Record<string,unknown>):PilotConfig{
  const phone=String(body.phone||'').replace(/[+\s()-]/g,'');
  if(!/^\d{8,15}$/.test(phone))throw new AgentError('Incluya el indicativo del país y el número de WhatsApp.');
@@ -15,6 +15,12 @@ export function validatePilotConfig(body:Record<string,unknown>):PilotConfig{
  if(body.requestTestId!==undefined){
   if(body.verificationId!==undefined||typeof body.requestTestId!=='string'||!/^wa-test-[a-f0-9]{32}$/.test(body.requestTestId))throw new AgentError('La prueba de solicitudes no es válida.');
   result.requestTestId=body.requestTestId;
+ }
+ if(body.resumeTrialIds!==undefined){
+  const ids=body.resumeTrialIds;
+  if(!result.requestTestId||!Array.isArray(ids)||ids.length!==3||new Set(ids).size!==3||
+    ids.some(id=>typeof id!=='string'||!/^agent-[\w-]{1,128}-[a-f0-9]{64}$/.test(id)))throw new AgentError('Seleccione las tres solicitudes aprobadas de la misma prueba.');
+  result.resumeTrialIds=ids.slice();
  }
  if(body.verificationId!==undefined){
   if(typeof body.verificationId!=='string'||!/^wa-test-[a-f0-9]{32}$/.test(body.verificationId))throw new AgentError('La prueba no tiene un identificador válido.');
@@ -24,7 +30,7 @@ export function validatePilotConfig(body:Record<string,unknown>):PilotConfig{
  if(!result.municipality||result.municipality.length>120)throw new AgentError('Revise el municipio de recepción.');
  return result;
 }
-export type PilotContent={conversation?:string|null;extendedTextMessage?:{text?:string|null}|null;ephemeralMessage?:{message?:PilotContent|null}|null;audioMessage?:unknown;imageMessage?:unknown;videoMessage?:unknown;documentMessage?:unknown;stickerMessage?:unknown;locationMessage?:unknown;contactMessage?:unknown;contactsArrayMessage?:unknown};
+export type PilotContent={conversation?:string|null;extendedTextMessage?:{text?:string|null;contextInfo?:{stanzaId?:string|null}|null}|null;ephemeralMessage?:{message?:PilotContent|null}|null;audioMessage?:unknown;imageMessage?:unknown;videoMessage?:unknown;documentMessage?:unknown;stickerMessage?:unknown;locationMessage?:unknown;contactMessage?:unknown;contactsArrayMessage?:unknown};
 export type PilotMessage={key:{id?:string|null;fromMe?:boolean|null;remoteJid?:string|null;remoteJidAlt?:string|null;senderPn?:string|null};messageTimestamp?:unknown;message?:PilotContent|null};
 export type IncomingReason='own_or_missing_id'|'not_private'|'before_session'|'invalid_timestamp'|'unsupported_content'|'unresolved_sender';
 export function inspectPilotText(message:PilotMessage,startedAt:number,strictCutoff=false,allowPrivateId=false){
@@ -45,7 +51,9 @@ export function inspectPilotText(message:PilotMessage,startedAt:number,strictCut
  if(!phone&&(!allowPrivateId||!lid))return {incoming:null,reason:'unresolved_sender' as IncomingReason};
  // The channel identity is not a phone number and never grants an Astrea role.
  const senderKey=lid?`lid:${createHash('sha256').update(`${lid[1]}@lid`).digest('hex')}`:phone;
- return {incoming:{phone,senderKey,jid,text,sourceSentAt:timestamp*1000,...(unsupportedReply?{unsupportedReply}:{}),messageId:createHash('sha256').update(`${jid}:${message.key.id}`).digest('hex')},reason:null};
+ const quoted=content?.extendedTextMessage?.contextInfo?.stanzaId;
+ const quotedId=quoted&&quoted.length<=180?createHash('sha256').update(jid+':'+quoted).digest('hex'):undefined;
+ return {incoming:{phone,senderKey,jid,text,...(quotedId?{quotedId}:{}),sourceSentAt:timestamp*1000,...(unsupportedReply?{unsupportedReply}:{}),messageId:createHash('sha256').update(`${jid}:${message.key.id}`).digest('hex')},reason:null};
 }
 export function incomingPilotText(message:PilotMessage,startedAt:number,strictCutoff=false){
  return inspectPilotText(message,startedAt,strictCutoff).incoming;
@@ -74,10 +82,12 @@ export function pilotLease(options:{base:string;token:string;phone:string;fetche
   owner,
   async acquire(){
    const got=await request(path,{headers,signal:AbortSignal.timeout(15000)});
+   if(got.status===429)throw new AgentError('Firestore limitó temporalmente las consultas. Se reintentará sin duplicar la sesión.',429);
    if(!got.ok&&got.status!==404)throw new AgentError('No se pudo comprobar la sesión en Firestore.',503);
    const previous=got.ok?await got.json():null;
    if(previous&&Number(decodeFields(previous.fields).expiresAt)>now())throw new AgentError('Ya hay una recepción activa con este número. Deténgala o espere cinco minutos.',409);
    const saved=await writeCheckpoint({base:options.base,path:documentPath,headers,request,revision:previous?.updateTime||'',fields:encodeFields({owner,expiresAt:now()+300000,purgeAt:new Date(now()+86400000)})});
+   if(saved.status===429)throw new AgentError('Firestore limitó temporalmente los guardados. Se reintentará sin crear solicitudes.',429);
    if(!saved.ok||!saved.updateTime)throw new AgentError('Otra sesión inició primero o Firestore rechazó el bloqueo. No se abrió WhatsApp.',409);
    updateTime=saved.updateTime;
   },
