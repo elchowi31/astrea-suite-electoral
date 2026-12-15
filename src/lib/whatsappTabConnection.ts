@@ -1,5 +1,5 @@
 import type {VerificationStep} from './whatsappVerification';
-export type WhatsappEvent={type:string;message?:string;code?:string;qr?:string;requestId?:string;connected?:boolean;resetSession?:boolean;step?:VerificationStep;messageId?:string};
+export type WhatsappEvent={type:string;requests?:unknown;message?:string;code?:string;qr?:string;requestId?:string;connected?:boolean;resetSession?:boolean;step?:VerificationStep;messageId?:string};
 export function waitForRenewal(ms:number,signal:AbortSignal){
  return new Promise<void>(resolve=>{
   if(signal.aborted){resolve();return;}

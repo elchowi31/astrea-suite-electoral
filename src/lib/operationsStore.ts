@@ -54,7 +54,9 @@ async function changeRequest(request: ResourceRequest, status: ResourceRequest['
     if(status==='Rechazada'&&data.reservedPassengers>0)throw new Error('Cancele primero los viajes de esta solicitud.');
     if(status==='Entregada'&&data.resource===TRANSPORT_RESOURCE&&data.arrivedPassengers<data.quantity)throw new Error('Falta registrar la llegada de pasajeros en Transporte.');
     if(status==='Rechazada'&&((data.transferredIn||0)>0||(data.transferredOut||0)>0))throw new Error('Esta solicitud tiene recursos transferidos; conserve su trazabilidad.');
-    tx.update(ref,{status,...(status==='Entregada'&&data.resource!==TRANSPORT_RESOURCE?{deliveredQuantity:stockMissing(data)}:{})});audit(tx,data.tenantId,user,'solicitudes_recursos',data.id);
+    if(data.whatsappTestId&&(!request.whatsappTestId||data.whatsappTestId!==request.whatsappTestId||data.createdBy!==user.uid||data.amount!==0||data.quantity!==1||data.expenseId||status==='Entregada'))throw new Error('Solo puede cambiar el estado de su propia prueba sin asignaciones.');
+    const changes=Array.isArray(data.whatsappUpdates)?{whatsappUpdates:[...data.whatsappUpdates,status]}:{};
+    tx.update(ref,{status,...changes,...(status==='Entregada'&&data.resource!==TRANSPORT_RESOURCE?{deliveredQuantity:stockMissing(data)}:{})});audit(tx,data.tenantId,user,'solicitudes_recursos',data.id,{from:data.status,to:status});
   });
 }
 /** Deterministic expense id and transaction make repeated clicks safe; a request is never also counted as paid. */

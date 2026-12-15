@@ -5,11 +5,15 @@ import {createAgentBackend,decodeFields,encodeFields} from './requestAgent.js';
 import {writeCheckpoint} from './firestoreCheckpoint.js';
 
 export const PILOT_SECONDS=240;
-export type PilotConfig={phone:string;tenantId:string;leaderId:string;eventId:string;municipality:string;verificationId?:string};
+export type PilotConfig={phone:string;tenantId:string;leaderId:string;eventId:string;municipality:string;verificationId?:string;requestTestId?:string};
 export function validatePilotConfig(body:Record<string,unknown>):PilotConfig{
  const phone=String(body.phone||'').replace(/[+\s()-]/g,'');
  if(!/^\d{8,15}$/.test(phone))throw new AgentError('Incluya el indicativo del país y el número de WhatsApp.');
  const result:PilotConfig={phone,tenantId:String(body.tenantId||''),leaderId:String(body.leaderId||''),eventId:String(body.eventId||''),municipality:String(body.municipality||'').trim()};
+ if(body.requestTestId!==undefined){
+  if(body.verificationId!==undefined||typeof body.requestTestId!=='string'||!/^wa-test-[a-f0-9]{32}$/.test(body.requestTestId))throw new AgentError('La prueba de solicitudes no es válida.');
+  result.requestTestId=body.requestTestId;
+ }
  if(body.verificationId!==undefined){
   if(typeof body.verificationId!=='string'||!/^wa-test-[a-f0-9]{32}$/.test(body.verificationId))throw new AgentError('La prueba no tiene un identificador válido.');
   result.verificationId=body.verificationId;
@@ -82,7 +86,7 @@ export function pilotLease(options:{base:string;token:string;phone:string;fetche
   }
  };
 }
-export const WHATSAPP_HELP='Hola, soy el asistente de solicitudes de Astrea.\nPuedo ayudarle con transporte, alimentación, refrigerios, combustible y otros recursos para eventos.\nEjemplos: «Transporte para 3 personas», «Necesito 5 almuerzos», «Necesito 10 refrigerios».\nLe preguntaré los datos faltantes y mostraré un resumen. Solo se registra la solicitud cuando escriba «confirmar».\nComandos: «estado», «continuar», «cancelar» y «nueva solicitud». Cada conversación es independiente.';
+export const WHATSAPP_HELP='Hola, soy el asistente de solicitudes de Astrea.\nPuedo ayudarle con transporte, alimentación, publicidad, refrigerios, combustible y otros recursos para eventos.\nEjemplos: «Transporte para 3 personas», «Necesito 5 almuerzos», «Necesito 10 refrigerios».\nLe preguntaré los datos faltantes y mostraré un resumen. Solo se registra la solicitud cuando escriba «confirmar».\nComandos: «estado», «continuar», «cancelar» y «nueva solicitud». Cada conversación es independiente.';
 const normalizeCommand=(text:string)=>text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/[!¡?¿.,]+$/g,'');
 export function pilotIntake(options:{projectId:string;databaseId:string;token:string;uid:string;config:PilotConfig;runId:string;origin?:string;fetcher?:typeof fetch;checkActive:()=>Promise<void>;conversations?:Record<string,string>;saveCursor?:()=>Promise<void>}){
  const {config}=options;const conversations=options.conversations||{};
@@ -101,7 +105,7 @@ export function pilotIntake(options:{projectId:string;databaseId:string;token:st
   const saveConversation=async()=>{conversations[senderKey]=conversationId;if(phone)conversations[phone]=conversationId;await options.saveCursor?.();};
   if(conversations[senderKey]!==conversationId||(phone&&conversations[phone]!==conversationId))await saveConversation();
   const senderNote=phone?`Remitente +${phone}`:`Remitente con identificador privado de WhatsApp; teléfono no compartido. Referencia ${senderKey.slice(-12)}`;
-  const backend=createAgentBackend({...options,tenantId:config.tenantId,leaderIds:[config.leaderId],eventIds:[config.eventId],requestNotes:`WHATSAPP · ${senderNote}. Registro recibido durante una sesión autorizada por ${options.uid}. Pendiente de revisión por coordinación.`});
+  const backend=createAgentBackend({...options,notifyWhatsapp:true,tenantId:config.tenantId,leaderIds:[config.leaderId],eventIds:[config.eventId],requestNotes:`WHATSAPP · ${senderNote}. Registro recibido durante una sesión autorizada por ${options.uid}. Pendiente de revisión por coordinación.`});
   const turn={conversationId,messageId,revision:0,action:'resume' as const};
   let current=await backend.turn(turn);
   if(current.conversation.status==='submitted'&&command!=='nueva solicitud')return {reply:requestClosedReply(current.conversation.requestId),requestId:''};
