@@ -7,7 +7,7 @@ import {operatesSurveys} from '../../lib/surveyAccess';
 import {SURVEY_STATUS_LABELS, subscribeSurveyResponses, subscribeSurveys, type StoredSurvey} from '../../lib/surveyStore';
 import type {SurveyResponse, SurveySource} from '../../lib/surveys';
 import {ALL_SEGMENTS, CHANNELS, analyzeSurvey, displayLabel, prepareSurvey, type Segments} from '../../lib/surveyAnalytics';
-import {locationQuestions, pointsAtSameLocation, submissionFields, submissionTime, surveyMapPoints} from '../../lib/surveyMap';
+import {hiddenLocationQuestions, locationQuestions, pointsAtSameLocation, submissionFields, submissionTime, surveyMapPoints} from '../../lib/surveyMap';
 import {googleLocationUrl, type Coordinate, type TerritoryPoint} from '../../lib/territorialMaps';
 
 const input = 'w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-xs text-slate-200';
@@ -69,6 +69,7 @@ export function SurveyMapPanel({layer, onSelect, onFit}: PanelProps) {
     setFilters({...filters, answers: {...filters.answers, [dimension.q.name]: next}});
   };
   const geopoints = survey ? locationQuestions(survey.definition) : [];
+  const hiddenGeopoints = survey ? hiddenLocationQuestions(survey.definition) : [];
   const anyFilter = !!(filters.from || filters.to || filters.source || active.length);
 
   return <div className="space-y-4">
@@ -83,7 +84,8 @@ export function SurveyMapPanel({layer, onSelect, onFit}: PanelProps) {
     {!layer.surveys.length && !layer.error && <p className="text-xs text-slate-400">No hay encuestas disponibles para su perfil en esta organización. Se crean o se traen desde Kobo en Análisis › Encuestas y sondeos.</p>}
     {survey && <>
       {layer.loading && <p role="status" className="text-xs">Cargando envíos…</p>}
-      {!geopoints.length && <p className="rounded-lg border border-slate-700 p-3 text-xs text-slate-300">Esta encuesta no tiene una pregunta de «Ubicación GPS». Sus envíos no se pueden situar en el mapa; agregue un campo <code>geopoint</code> en Kobo y vuelva a sincronizar.</p>}
+      {!geopoints.length && !hiddenGeopoints.length && <p className="rounded-lg border border-slate-700 p-3 text-xs text-slate-300">Esta encuesta no tiene una pregunta de «Ubicación GPS». Sus envíos no se pueden situar en el mapa; agregue un campo <code>geopoint</code> (o la ubicación automática <code>start-geopoint</code>) en Kobo y vuelva a sincronizar.</p>}
+      {hiddenGeopoints.length > 0 && <p role="alert" className="rounded-lg border border-amber-700 bg-amber-950/40 p-3 text-xs text-amber-200">{hiddenGeopoints.map(q => '«' + displayLabel(q) + '»').join(', ')} está marcada como dato personal, por eso sus envíos no se guardan con ubicación ni aparecen aquí. Para verlos, quite esa marca en Análisis › Encuestas y sondeos › editar encuesta y vuelva a sincronizar con Kobo. Se guardará una ubicación aproximada (unos 100 m).</p>}
       {geopoints.length > 1 && <label className="block text-xs">Ubicación usada
         <select aria-label="Pregunta de ubicación" className={'mt-1 ' + input} value={layer.locationField} onChange={event => layer.setLocationField(event.target.value)}>
           {geopoints.map(q => <option key={q.name} value={q.name}>{displayLabel(q)}</option>)}

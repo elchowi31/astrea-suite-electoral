@@ -59,3 +59,29 @@ test('la ficha muestra etiquetas legibles y nunca datos personales ni coordenada
   for(const hidden of ['direccion','ubicacion_gps','encuestador'])assert.equal(byName[hidden],undefined);
   assert.ok(fields.every(f=>typeof f.section==='string'));
 });
+
+test('la ubicación de Kobo llega al mapa aunque su etiqueta diga «dirección» o sea automática',async()=>{
+  const {koboContentToSurvey,toSurveyResponse}=await import('../src/lib/surveys');
+  const {survey:def}=koboContentToSurvey({survey:[
+    {type:'start-geopoint',name:'inicio_gps',label:['Ubicación automática']},
+    {type:'begin_group',name:'hogar',label:['Hogar']},
+    {type:'geopoint',name:'punto',label:['Ubicación de la dirección']},
+    {type:'text',name:'direccion',label:['Dirección']},
+    {type:'end_group'},
+  ]} as any,'Demo');
+  assert.deepEqual(locationQuestions(def).map(q=>q.name),['inicio_gps','punto']);
+  assert.equal(def.questions.find(q=>q.name==='direccion')?.personal,true);
+  const response=(await toSurveyResponse({_id:7,inicio_gps:'9.4981 -73.9792 0 5','hogar/punto':'9.49812 -73.97923 100 4','hogar/direccion':'Calle 1'},def,{source:'kobo',hash:t=>t}))!;
+  assert.equal(response.answers.punto,'9.498 -73.979');
+  assert.equal(response.answers.direccion,undefined);
+  const located=surveyMapPoints({id:'t1--enc-x',title:'Demo',definition:def},[response],'punto');
+  assert.deepEqual(located.points.map(p=>[p.latitude,p.longitude]),[[9.498,-73.979]]);
+});
+
+test('una pregunta GPS marcada como dato personal no va al mapa y se informa',async()=>{
+  const {hiddenLocationQuestions}=await import('../src/lib/surveyMap');
+  const def={...paving,questions:paving.questions.map(q=>q.type==='geopoint'?{...q,personal:true}:q)};
+  assert.deepEqual(locationQuestions(def),[]);
+  assert.deepEqual(hiddenLocationQuestions(def).map(q=>q.name),['ubicacion_gps']);
+  assert.deepEqual(hiddenLocationQuestions(paving),[]);
+});

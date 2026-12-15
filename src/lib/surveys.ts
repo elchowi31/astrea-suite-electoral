@@ -166,7 +166,8 @@ export function koboContentToSurvey(content: KoboContent, fallbackTitle = 'Encue
       case 'integer': questionType = 'integer'; break;
       case 'decimal': questionType = 'decimal'; break;
       case 'date': questionType = 'date'; break;
-      case 'geopoint': questionType = 'geopoint'; break;
+      // «start-geopoint» es la ubicación que Kobo toma sola al abrir el formulario.
+      case 'geopoint': case 'start-geopoint': questionType = 'geopoint'; break;
       case 'note': questionType = 'note'; break;
       case 'calculate': questionType = 'calculated'; break;
       case 'select_one': case 'select_multiple': case 'select_one_from_file': {
@@ -192,7 +193,8 @@ export function koboContentToSurvey(content: KoboContent, fallbackTitle = 'Encue
       ...(stack[0] ? { section: stack[0].name } : {}),
       ...(groups.length ? { group: groups.join(' · ') } : {}),
       path,
-      ...(isPersonalField(name, label) ? { personal: true } : {}),
+      // La ubicación GPS se guarda redondeada (unos 100 m), así que una etiqueta como «dirección» no la convierte en dato personal.
+      ...(questionType !== 'geopoint' && isPersonalField(name, label) ? { personal: true } : {}),
       ...(['integer', 'decimal'].includes(questionType) ? parseBounds(row.constraint) : {}),
     };
     const condition = parseRelevant(row.relevant);

@@ -11,6 +11,24 @@ Complementa [ENCUESTAS-Y-KOBO.md](ENCUESTAS-Y-KOBO.md).
 
 La ficha no muestra datos personales (no se guardan) ni identificadores del encuestador. La ubicación es la guardada en la plataforma, redondeada a unos 100 metros. Los envíos sin ubicación se cuentan aparte.
 
+## Ubicación que llega desde Kobo
+
+- Sirven las preguntas `geopoint` y la ubicación automática `start-geopoint`, que Kobo toma al abrir el formulario sin que el encuestador haga nada.
+- Una pregunta de ubicación no se marca sola como dato personal aunque su etiqueta diga «dirección», porque solo se guarda redondeada. Las demás preguntas con esas palabras sí se siguen marcando.
+- Si alguien marcó a mano la ubicación como dato personal, el panel lo avisa. Para verla en el mapa hay que quitar la marca en el editor de la encuesta y volver a sincronizar con Kobo. La sincronización manual actualiza los envíos que ya estaban guardados.
+
+## Clave de hogar estable (`KOBO_HASH_SALT`)
+
+La detección de hogares repetidos usa una clave irreversible. Sin `KOBO_HASH_SALT`, esa clave se calcula a partir de `KOBO_API_TOKEN`. Si se cambia el token, los envíos nuevos dejan de reconocerse como del mismo hogar que los anteriores.
+
+Para fijarla sin alterar las claves ya guardadas, el titular debe crear `KOBO_HASH_SALT` en Vercel (Production, sensible) con el valor que hoy se usa, calculado en su propio equipo con el token vigente:
+
+```
+node -e "console.log(require('crypto').createHash('sha256').update('astrea-kobo-hogar:'+process.argv[1]).digest('hex'))" "TOKEN_DE_KOBO"
+```
+
+No use un valor nuevo al azar: cambiaría todas las claves de hogar de una vez. Después de crearla, vuelva a desplegar la aplicación.
+
 ## Archivos
 
 - `src/lib/surveyMap.ts`: puntos y ficha de cada envío, sin dependencias del navegador.

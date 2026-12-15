@@ -29,6 +29,11 @@ export function locationQuestions(definition: SurveyDefinition): SurveyQuestion[
   return definition.questions.filter(q => q.type === 'geopoint' && !q.personal);
 }
 
+/** Preguntas de ubicación excluidas porque alguien las marcó como dato personal: no se guardan y no pueden ir al mapa. */
+export function hiddenLocationQuestions(definition: SurveyDefinition): SurveyQuestion[] {
+  return definition.questions.filter(q => q.type === 'geopoint' && q.personal);
+}
+
 export const surveyPointId = (surveyId: string, responseId: string) => `${POINT_PREFIX}${surveyId}--${responseId}`;
 export const isSurveyPoint = (point: Pick<TerritoryPoint, 'type'>) => point.type === 'survey';
 
