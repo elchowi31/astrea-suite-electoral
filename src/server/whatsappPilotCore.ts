@@ -4,6 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {AgentError,requestCreatedReply,requestClosedReply,type AgentDraft} from '../lib/requestAgent.js';
 import {canonicalSender} from '../../integrations/claude-kit/astrea-adapter.js';
 import {createAgentBackend,decodeFields,encodeFields} from './requestAgent.js';
+import {dailyQuotaMessage} from '../lib/whatsappQuota.js';
 import {writeCheckpoint} from './firestoreCheckpoint.js';
 
 export const PILOT_SECONDS=240;
@@ -87,6 +88,7 @@ export function pilotLease(options:{base:string;token:string;phone:string;fetche
    const previous=got.ok?await got.json():null;
    if(previous&&Number(decodeFields(previous.fields).expiresAt)>now())throw new AgentError('Ya hay una recepción activa con este número. Deténgala o espere cinco minutos.',409);
    const saved=await writeCheckpoint({base:options.base,path:documentPath,headers,request,revision:previous?.updateTime||'',fields:encodeFields({owner,expiresAt:now()+300000,purgeAt:new Date(now()+86400000)})});
+   if(saved.dailyLimit)throw new AgentError(dailyQuotaMessage,507);
    if(saved.status===429)throw new AgentError('Firestore limitó temporalmente los guardados. Se reintentará sin crear solicitudes.',429);
    if(!saved.ok||!saved.updateTime)throw new AgentError('Otra sesión inició primero o Firestore rechazó el bloqueo. No se abrió WhatsApp.',409);
    updateTime=saved.updateTime;
