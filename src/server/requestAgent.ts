@@ -136,5 +136,12 @@ export function createAgentBackend(options:{projectId:string;databaseId:string;t
     }
     throw new AgentError('La conversación cambió. Reintente el mismo mensaje.',409);
   }
-  return {turn};
+  async function requestStatus(id:string,conversationId:string):Promise<'Pendiente'|'Aprobada'|'Rechazada'|'Entregada'|undefined>{
+    if(id!=='agent-'+uid+'-'+conversationId||!/^[\w-]{8,100}$/.test(conversationId))return;
+    try{
+     const row=await read('solicitudes_recursos/'+id);
+     if(row?.id===id&&row.tenantId===tenantId&&row.createdBy===uid&&!row.whatsappTestId&&['Pendiente','Aprobada','Rechazada','Entregada'].includes(row.status))return row.status;
+    }catch{/* Do not guess a previous status when the server cannot confirm it. */}
+  }
+  return {turn,requestStatus};
 }

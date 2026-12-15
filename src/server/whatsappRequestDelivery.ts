@@ -1,3 +1,4 @@
+import {astreaReplies} from '../lib/astreaWhatsappPrompt.js';
 import {createHash} from 'node:crypto';
 import {AgentError,parseMessage} from '../lib/requestAgent.js';
 import type {ResourceRequest} from '../lib/operations.js';
@@ -62,7 +63,7 @@ export async function requestTrial(opts:Options,state:RequestDeliveryState,item:
  const action=acceptsTest(state,item,run);
  if(action==='review'){
   state.chat=item.jid;state.phase='review';state.reviewMessage=item.messageId;
-  return {reply:'PRUEBA de Astrea · Revise las tres solicitudes para '+c.municipality+'.\n1 transporte de pasajero\n1 ración de comida\n1 servicio de publicidad\nValor total $0. Sin viajes, compras ni entregas.\nPara guardarlas en Firestore y recibir avisos de estado, responda CONFIRMAR. Para salir, responda CANCELAR.'};
+  return {reply:astreaReplies.prueba.replace('{municipio}',()=>c.municipality)};
  }
  if(action==='cancel'){state.phase='waiting';delete state.chat;delete state.reviewMessage;return {reply:'Prueba cancelada. No se registraron solicitudes.'};}
  if(action!=='confirm'||!state.reviewMessage||(state.confirmation&&state.confirmation!==item.messageId))throw new AgentError('Esta confirmación no corresponde a la prueba activa.',409);
@@ -88,7 +89,7 @@ export async function requestTrial(opts:Options,state:RequestDeliveryState,item:
  return {reply:'PRUEBA · Astrea guardó las tres solicitudes en Firestore.\nEstado Pendiente · $0\n'+rows.map(r=>r.resource+' · '+requestReference(r.id)).join('\n')+'\nRecibirá los cambios en este chat. Sin asignaciones ni gastos.'};
 }
 export function notificationText(list:Track[],status:RequestStatus,test:boolean){
- return (test?'PRUEBA · ':'')+'Astrea · '+(list.length===1?'Cambio de estado':'Cambios de estado')+'\n'+list.map(row=>row.resource+' · '+requestReference(row.id)+' · '+status).join('\n')+(test?'\n'+(status==='Rechazada'?'Cierre de prueba. ':'')+'Sin asignación ni gasto.':'');
+ return (test?'PRUEBA · ':'')+'Astrea · '+(list.length===1?'Cambio de estado':'Cambios de estado')+'\n'+list.map(row=>row.resource+' · '+requestReference(row.id)+' · '+status).join('\n')+'\n'+(test?(status==='Rechazada'?astreaReplies.cierre:'Sin asignación ni gasto.'):astreaReplies[status]);
 }
 export function createStatusPoller(opts:Options,state:RequestDeliveryState,io:{
  active:()=>boolean;check:()=>Promise<void>;save:()=>Promise<void>;publish:()=>void;
