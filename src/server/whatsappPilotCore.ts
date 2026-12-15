@@ -131,7 +131,7 @@ export function pilotIntake(options:{projectId:string;databaseId:string;token:st
   const saveConversation=async()=>{conversations[senderKey]=conversationId;if(phone)conversations[phone]=conversationId;await options.saveCursor?.();};
   if(conversations[senderKey]!==conversationId||(phone&&conversations[phone]!==conversationId))await saveConversation();
   const senderNote=phone?`Remitente +${phone}`:`Remitente con identificador privado de WhatsApp; teléfono no compartido. Referencia ${senderKey.slice(-12)}`;
-  const backend=createAgentBackend({...options,notifyWhatsapp:true,whatsappIntake:true,senderPhone:verifiedNumber,tenantId:config.tenantId,leaderIds:[senderLeader.id],eventIds:[config.eventId],requestNotes:`WHATSAPP · ${senderNote}. Registro recibido durante una sesión autorizada por ${options.uid}. Pendiente de revisión por coordinación.`});
+  const backend=createAgentBackend({...options,notifyWhatsapp:true,whatsappIntake:true,senderPhone:verifiedNumber,tenantId:config.tenantId,leaderIds:[senderLeader.id],eventIds:[config.eventId],requestNotes:`WHATSAPP · ${senderNote}. Solicitante: ${senderLeader.fullName}. Recibida por el canal de la organización. Pendiente de revisión por coordinación.`});
   const turn={conversationId,messageId,revision:0,action:'resume' as const};
   let current=await backend.turn(turn);
   if(current.conversation.revision&&current.conversation.draft.leaderId!==senderLeader.id){

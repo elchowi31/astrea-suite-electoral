@@ -36,6 +36,7 @@ export function parseWhatsappItems(text:string,defaults:AgentDraft){
    const after=n.slice(end).match(new RegExp('^\\s+(?:para|de)\\s+('+number+')\\s*(?:personas|pasajeros|cupos)?\\b'));
    if(after){quantity=numberValue(after[1]);end+=after[0].length;}
   }
+  if(quantity===undefined){const after=n.slice(end).match(new RegExp('^\\s+(?:a|por|son|seran)\\s+('+number+')\\b'));if(after){quantity=numberValue(after[1]);end+=after[0].length;}}
   if(ranges.some(r=>match.index!<r.end))continue;
   // A resource mentioned in a route is not an extra item without its own quantity.
   if(quantity===undefined&&items.some(i=>i.resource===name)&&!/[;,\n]|\by\b/.test(n.slice(ranges.at(-1)?.end,match.index)))continue;
@@ -120,7 +121,6 @@ export function advanceWhatsapp(previous:AgentConversation|undefined,turn:AgentT
      const positions=plan.items.flatMap((v,i)=>v.resource===item.resource?[i]:[]);
      if(positions.length!==1)throw new AgentError('Indique el número del renglón con «editar 2», por ejemplo.');
      let quantity=item.quantity;
-     if(quantity===undefined){const q=n.match(new RegExp('\\b(?:a|por|son|seran)\\s+('+number+')(?:\\s*[.!]?$)'));if(q)quantity=numberValue(q[1]);}
      if(quantity===undefined)throw new AgentError('Indique la nueva cantidad y el recurso.');plan.items[positions[0]].quantity=quantity;
     }
    }else if(/^(?:agrega|agregar|agregue|anade|anadir|incluye|incluir|tambien|ademas)\b/.test(n))plan.items.push(...parsed.items);
@@ -137,7 +137,7 @@ export function advanceWhatsapp(previous:AgentConversation|undefined,turn:AgentT
   if(plan.items.length>MAX_WHATSAPP_ITEMS)throw new AgentError(`Puedo reunir hasta ${MAX_WHATSAPP_ITEMS} renglones por petición. Reduzca la lista para continuar.`);
   if(plan.details.length>400)throw new AgentError('Resuma lugar, fecha, horario y trayectos en un mensaje de hasta 400 caracteres. La lista anterior se conserva.');
   if(plan.items.length){
-   for(const item of plan.items){item.description=item.description.split('\nDetalles:')[0]+'\nDetalles: '+(plan.details||'Datos de entrega por completar');validateDraft(item);if(!c.leaders.some(l=>l.id===item.leaderId)||!c.events.some(e=>e.id===item.eventId))throw new AgentError('Revise el responsable y la jornada de recepción.');}
+   for(const item of plan.items){if(item.resource===TRANSPORT_RESOURCE)item.direction=/\b(?:solo|solamente|unicamente) regreso\b/.test(normalize(plan.details))?'Regreso':'Ida';item.description=item.description.split('\nDetalles:')[0]+'\nDetalles: '+(plan.details||'Datos de entrega por completar');validateDraft(item);if(!c.leaders.some(l=>l.id===item.leaderId)||!c.events.some(e=>e.id===item.eventId))throw new AgentError('Revise el responsable y la jornada de recepción.');}
    const ready=!reply&&plan.items.every(i=>i.quantity!==undefined)&&plan.editing===undefined&&!missingDetails(plan.details,plan.items.some(i=>i.resource===TRANSPORT_RESOURCE)).length;
    status=ready?'review':'draft';reply=reply||whatsappReview(plan,c);
   }

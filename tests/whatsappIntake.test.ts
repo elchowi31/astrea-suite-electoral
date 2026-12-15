@@ -19,10 +19,13 @@ test('compound natural request keeps three quantities, real leader and one cost-
 });
 test('resource-specific edit, add, removal and numbered edit preserve other lines',()=>{
  let c=turn(initial(),full);c=turn(c,'cambia los almuerzos a 15');assert.deepEqual(whatsappItems(c).map(i=>i.quantity),[3,15,10]);
+ c=turn(c,'cambia los almuerzos a 15 y los refrigerios a 20');assert.deepEqual(whatsappItems(c).map(i=>i.quantity),[3,15,20]);
  c=turn(c,'agrega 2 servicios de publicidad');assert.equal(whatsappItems(c).length,4);
  c=turn(c,'quita 3');assert.equal(whatsappItems(c).length,3);assert.equal(whatsappItems(c)[1].quantity,15);
  c=turn(c,'editar 2');assert.equal(c.status,'draft');c=turn(c,'20 almuerzos');assert.equal(c.status,'review');assert.equal(whatsappItems(c)[1].quantity,20);
  c=turn(c,'detalles: mañana en la sede a las 9 am, desde Arjona a Astrea, sin regreso');assert.equal(c.status,'review');assert.doesNotMatch(c.messages.at(-1)!.text,/parque/);
+ c=turn(c,'detalles: mañana en la sede a las 9 am desde Astrea a Arjona, solo regreso');assert.equal(whatsappItems(c)[0].direction,'Regreso');
+ c=turn(c,'detalles: mañana en la sede a las 9 am desde Arjona a Astrea, solo ida');assert.equal(whatsappItems(c)[0].direction,'Ida');
 });
 test('negated and ambiguous corrections never confirm; cancellation creates no requests',()=>{
  let c=turn(initial(),full);c=turn(c,'no, son cinco');assert.equal(c.status,'draft');assert.equal(c.requestId,'');
