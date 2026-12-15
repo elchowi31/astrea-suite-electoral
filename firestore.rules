@@ -864,13 +864,69 @@ service cloud.firestore {
     }
     match /respuestas_encuesta/{id} {
       allow read: if surveyResults(surveyOf(resource.data)) && surveyOf(resource.data).tenantId == resource.data.tenantId;
+      // Con «GPS obligatorio», la respuesta de la app solo se acepta junto con su punto de captura (mismo lote).
       allow create: if validSurveyResponse(request.resource.data, id) && (
-        (surveyEdit(surveyOf(request.resource.data)) && request.resource.data.source != 'app')
-        || (surveyAnswer(surveyOf(request.resource.data)) && request.resource.data.source == 'app'
-          && request.resource.data.respondentId == request.auth.uid));
+        (request.resource.data.source != 'app' && surveyEdit(surveyOf(request.resource.data)))
+        || (request.resource.data.source == 'app' && request.resource.data.respondentId == request.auth.uid
+          && surveyAnswer(surveyOf(request.resource.data))
+          && (!gpsRequired(surveyOf(request.resource.data)) || capturedWith(id))));
       allow update: if surveyEdit(surveyOf(resource.data)) && immutableTenant() && resource.data.source != 'app'
         && validSurveyResponse(request.resource.data, id) && request.resource.data.surveyId == resource.data.surveyId
         && request.resource.data.source == resource.data.source;
+      allow delete: if surveyEdit(surveyOf(resource.data)) && manager();
+    }
+    // Control de campo: punto GPS (4 decimales), horas y encuestador de cada respuesta.
+    // Lo leen solo la administración y los perfiles directivos que ya ven los resultados; el encuestador no lo lee.
+    function gpsRequired(survey) {
+      let control = survey.definition.get('fieldControl', {});
+      return control.get('enabled', false) == true && control.get('requireGps', false) == true;
+    }
+    // La regla de la captura de la app exige el punto GPS, así que basta con que exista en el mismo lote.
+    function capturedWith(id) {
+      return existsAfter(/databases/$(database)/documents/capturas_encuesta/$(id));
+    }
+    function optionalNumber(data, key, low, high) {
+      return !(key in data) || (data[key] is number && data[key] >= low && data[key] <= high);
+    }
+    function optionalText(data, key, size) {
+      return !(key in data) || (data[key] is string && data[key].size() > 0 && data[key].size() <= size);
+    }
+    function validCapture(data, id) {
+      return data.keys().hasOnly(['id','tenantId','surveyId','source','submittedAt','receivedAt','latitude','longitude','accuracy',
+          'startLatitude','startLongitude','startAccuracy','startedAt','endedAt','collector','device'])
+        && data.id == id && id.split('--')[0] == data.tenantId
+        && data.surveyId is string && id.matches('^' + data.surveyId + '--.+')
+        && exists(/databases/$(database)/documents/encuestas/$(data.surveyId))
+        && surveyOf(data).tenantId == data.tenantId
+        && surveyOf(data).definition.get('fieldControl', {}).get('enabled', false) == true
+        && data.source in ['app','kobo','google-forms','file'] && data.submittedAt is string
+        && ('latitude' in data) == ('longitude' in data) && ('startLatitude' in data) == ('startLongitude' in data)
+        && optionalNumber(data, 'latitude', -90, 90) && optionalNumber(data, 'longitude', -180, 180)
+        && optionalNumber(data, 'startLatitude', -90, 90) && optionalNumber(data, 'startLongitude', -180, 180)
+        && optionalNumber(data, 'accuracy', 0, 100000) && optionalNumber(data, 'startAccuracy', 0, 100000)
+        && optionalText(data, 'startedAt', 40) && optionalText(data, 'endedAt', 40)
+        && optionalText(data, 'collector', 120) && optionalText(data, 'device', 64);
+    }
+    function captureReader(data) {
+      let s = surveyOf(data);
+      return s.tenantId == data.tenantId && (surveyAdmin(s.tenantId) || (manager() && surveyResults(s)));
+    }
+    match /capturas_encuesta/{id} {
+      allow read: if captureReader(resource.data);
+      // Importaciones (Kobo, Google Forms, archivo): quien administra la encuesta.
+      allow create: if request.resource.data.source != 'app' && !('receivedAt' in request.resource.data)
+        && validCapture(request.resource.data, id) && surveyEdit(surveyOf(request.resource.data));
+      // Respuesta en la app: solo con el punto GPS, con su usuario, con la hora del servidor y junto con una respuesta
+      // nueva escrita en el mismo lote (la regla de la respuesta exige que sea de ese mismo usuario).
+      allow create: if request.resource.data.source == 'app' && request.resource.data.collector == request.auth.uid
+        && request.resource.data.receivedAt == request.time && 'latitude' in request.resource.data
+        && !exists(/databases/$(database)/documents/respuestas_encuesta/$(id))
+        && existsAfter(/databases/$(database)/documents/respuestas_encuesta/$(id))
+        && validCapture(request.resource.data, id) && surveyAnswer(surveyOf(request.resource.data));
+      allow update: if validCapture(request.resource.data, id) && resource.data.source != 'app'
+        && surveyEdit(surveyOf(resource.data)) && immutableTenant()
+        && request.resource.data.surveyId == resource.data.surveyId && request.resource.data.source == resource.data.source
+        && !('receivedAt' in request.resource.data);
       allow delete: if surveyEdit(surveyOf(resource.data)) && manager();
     }
     match /workspace_conexiones/{id} {

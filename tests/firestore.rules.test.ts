@@ -125,6 +125,47 @@ check('Survey owners access results and readers can only answer open surveys',as
  await assertSucceeds(deleteDoc(doc(admin,'respuestas_encuesta',imported.id)));
  await assertSucceeds(deleteDoc(doc(admin,'encuestas',id)));
 });
+check('Field control: the app response needs its own GPS capture and only managers with results read the points',async()=>{
+ const id='team-a--enc-campo',admin=dbFor('admin'),operator=dbFor('operator'),reader=dbFor('reader'),mayor=dbFor('mayor');
+ const fieldControl={enabled:true,requireGps:true,maxAccuracyMeters:50,samePointMeters:20,samePointMin:3,minMinutes:4,maxSpeedKmh:80,zones:[]};
+ const survey={id,tenantId:'team-a',ownerId:'admin',title:'Campo',status:'abierta',source:'app',definition:{title:'Campo',description:'',source:'app',sections:[],
+   questions:[{name:'q1',label:'¿Le sirvió?',type:'rating',required:true}],fieldControl},excludedIds:[],revision:1,createdAt:'2026-12-13',updatedAt:'2026-12-13'};
+ await assertSucceeds(setDoc(doc(admin,'encuestas',id),survey));
+ const answer=(uid:string,suffix:string)=>({id:`${id}--app-${suffix}`,tenantId:'team-a',surveyId:id,source:'app',externalId:suffix,submittedAt:'2026-12-14',answers:{q1:5},respondentId:uid,createdAt:'2026-12-14'});
+ const capture=(uid:string,suffix:string,extra:Record<string,unknown>={})=>({id:`${id}--app-${suffix}`,tenantId:'team-a',surveyId:id,source:'app',submittedAt:'2026-12-14',
+   latitude:10.0201,longitude:-73.9877,accuracy:8,startedAt:'2026-12-14T14:00:00.000Z',endedAt:'2026-12-14T14:10:00.000Z',collector:uid,receivedAt:serverTimestamp(),...extra});
+ const send=async(db:ReturnType<typeof dbFor>,uid:string,suffix:string,point:Record<string,unknown>|null)=>{
+   const batch=writeBatch(db);batch.set(doc(db,'respuestas_encuesta',`${id}--app-${suffix}`),answer(uid,suffix));
+   if(point)batch.set(doc(db,'capturas_encuesta',`${id}--app-${suffix}`),point);
+   return batch.commit();
+ };
+ await assertFails(setDoc(doc(reader,'respuestas_encuesta',`${id}--app-r0`),answer('reader','r0')));
+ {const {latitude:_a,longitude:_b,...noPoint}=capture('reader','r1');await assertFails(send(reader,'reader','r1',noPoint));}
+ await assertFails(send(reader,'reader','r1',capture('operator','r1')));
+ await assertFails(send(reader,'reader','r1',capture('reader','r1',{receivedAt:'2026-12-14'})));
+ await assertFails(send(reader,'reader','r1',capture('reader','r1',{latitude:120})));
+ await assertFails(send(reader,'reader','r1',capture('reader','r1',{address:'Calle falsa'})));
+ await assertSucceeds(send(reader,'reader','r1',capture('reader','r1')));
+ await assertSucceeds(send(dbFor('admin'),'admin','a1',capture('admin','a1')));
+ await assertFails(setDoc(doc(reader,'capturas_encuesta',`${id}--app-r1`),capture('reader','r1',{latitude:10.5})));
+ await assertFails(setDoc(doc(reader,'capturas_encuesta',`${id}--app-r9`),capture('reader','r9')));
+ const key=`${id}--app-r1`;
+ for(const db of [admin])await assertSucceeds(getDoc(doc(db,'capturas_encuesta',key)));
+ for(const db of [reader,operator,mayor,dbFor('other')])await assertFails(getDoc(doc(db,'capturas_encuesta',key)));
+ await assertSucceeds(getDocs(query(collection(admin,'capturas_encuesta'),where('tenantId','==','team-a'),where('surveyId','==',id))));
+ await assertFails(getDocs(query(collection(operator,'capturas_encuesta'),where('tenantId','==','team-a'),where('surveyId','==',id))));
+ const imported={id:`${id}--kobo-5`,tenantId:'team-a',surveyId:id,source:'kobo',submittedAt:'2026-12-14',latitude:10.02,longitude:-73.98,collector:'encuestador_1'};
+ await assertSucceeds(setDoc(doc(admin,'capturas_encuesta',imported.id),imported));
+ await assertFails(setDoc(doc(operator,'capturas_encuesta',`${id}--kobo-6`),{...imported,id:`${id}--kobo-6`}));
+ await assertFails(setDoc(doc(admin,'capturas_encuesta',`${id}--kobo-7`),{...imported,id:`${id}--kobo-7`,receivedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(doc(admin,'encuestas',id),{definition:{...survey.definition,fieldControl:{...fieldControl,requireGps:false}},revision:2,updatedAt:'2026-12-15'}));
+ await assertSucceeds(setDoc(doc(reader,'respuestas_encuesta',`${id}--app-r2`),answer('reader','r2')));
+ await assertSucceeds(updateDoc(doc(admin,'encuestas',id),{definition:{...survey.definition,fieldControl:{...fieldControl,enabled:false}},revision:3,updatedAt:'2026-12-15'}));
+ await assertFails(setDoc(doc(admin,'capturas_encuesta',`${id}--kobo-8`),{...imported,id:`${id}--kobo-8`}));
+ await assertSucceeds(getDoc(doc(admin,'capturas_encuesta',key)));
+ await assertFails(deleteDoc(doc(operator,'capturas_encuesta',key)));
+ await assertSucceeds(deleteDoc(doc(admin,'capturas_encuesta',key)));
+});
 check('Calendar preferences bind an owner and selected Google account, and cannot store access tokens',async()=>{
  const id='team-a--calendar-check',admin=dbFor('admin'),row={id,tenantId:'team-a',ownerId:'admin',googleUid:'separate-google-account',calendarId:'secondary-calendar',updatedAt:'2026-11-17'};
  await assertSucceeds(setDoc(doc(admin,'workspace_conexiones',id),row));await assertSucceeds(updateDoc(doc(admin,'workspace_conexiones',id),{calendarId:'another-calendar'}));

@@ -3,15 +3,16 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {ChartColumn,ClipboardList,Plus,Trash2} from 'lucide-react';
 import type {Candidate,Tenant,UserProfile} from '../../types';
 import {subscribeToCollection} from '../../lib/firebase';
-import {candidateRole,operatesSurveys,supervisesSurveys} from '../../lib/surveyAccess';
+import {canReadSurveyResults,candidateRole,operatesSurveys,supervisesSurveys} from '../../lib/surveyAccess';
 import {usePageBack} from '../PageNavigation';
-import {deleteSurvey,newSurveyId,saveSurvey,subscribeSurveyResponses,subscribeSurveys,SURVEY_STATUS_LABELS,type StoredSurvey,type SurveyStatus} from '../../lib/surveyStore';
+import {deleteSurvey,newSurveyId,saveSurvey,subscribeSurveyCaptures,subscribeSurveyResponses,subscribeSurveys,SURVEY_STATUS_LABELS,type StoredCapture,type StoredSurvey,type SurveyStatus} from '../../lib/surveyStore';
 import {SURVEY_TEMPLATES} from '../../lib/surveyTemplates';
 import type {SurveyDefinition,SurveyResponse} from '../../lib/surveys';
 import {SurveyBuilder} from './SurveyBuilder';
 import {SurveyForm} from './SurveyForm';
 import {SurveyDashboard} from './SurveyDashboard';
 import {SurveyImportPanel,SurveySyncPanel} from './SurveyConnections';
+import {SurveyFieldControl} from './SurveyFieldControl';
 
 const SOURCE_LABELS:Record<StoredSurvey['source'],string>={app:'Creada en la app',kobo:'KoboToolbox','google-forms':'Google Forms',file:'Archivo'};
 type Screen={kind:'list'}|{kind:'new';definition:SurveyDefinition}|{kind:'detail';id:string;tab:'results'|'answer'|'edit'};
@@ -44,6 +45,16 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
     if(!surveyId)return;
     return subscribeSurveyResponses(tenantId,surveyId,data=>setSnapshot({id:surveyId,data}),error=>setSnapshot({id:surveyId,error}));
   },[tenantId,surveyId]);
+  // Puntos de captura (control de campo): solo administración y perfiles directivos con acceso a los resultados.
+  const captureSurveyId=current&&canManage&&canReadSurveyResults(user,current)?current.id:undefined;
+  const [captureSnapshot,setCaptureSnapshot]=useState<{id:string;data?:StoredCapture[];error?:string}|null>(null);
+  useEffect(()=>{
+    setCaptureSnapshot(null);
+    if(!captureSurveyId)return;
+    return subscribeSurveyCaptures(tenantId,captureSurveyId,data=>setCaptureSnapshot({id:captureSurveyId,data}),error=>setCaptureSnapshot({id:captureSurveyId,error}));
+  },[tenantId,captureSurveyId]);
+  const captures=captureSurveyId&&captureSnapshot?.id===captureSurveyId?captureSnapshot.data??null:null;
+  const capturesError=captureSurveyId&&captureSnapshot?.id===captureSurveyId?captureSnapshot.error:undefined;
   const back=()=>{setScreen({kind:'list'});setNotice('');};
   usePageBack('Encuestas y sondeos',back,screen.kind!=='list');
   const visible=useMemo(()=>surveys.filter(s=>(!global||!filter||s.tenantId===filter)&&(canOperate||s.status==='abierta')),[surveys,canOperate,global,filter]);
@@ -62,7 +73,7 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
     }else set.add(response.id);
     void update(survey,{excludedIds:[...set]},'Se actualizó la base del tablero.');
   };
-  const remove=(survey:StoredSurvey)=>{if(!window.confirm(`¿Eliminar «${survey.title}» y sus ${responses.length} respuestas guardadas en la plataforma? No se borra nada en Kobo ni en Google Forms.`))return;void run(async()=>{await deleteSurvey(survey,responses.map(r=>r.id));back();});};
+  const remove=(survey:StoredSurvey)=>{if(!window.confirm(`¿Eliminar «${survey.title}» y sus ${responses.length} respuestas guardadas en la plataforma? No se borra nada en Kobo ni en Google Forms.`))return;void run(async()=>{await deleteSurvey(survey,responses.map(r=>r.id),(captures||[]).map(c=>c.id));back();});};
 
   if(screen.kind==='new')return <div className="module-view"><div className="module-heading"><h2>Nueva encuesta</h2></div>
     <SurveyBuilder initial={screen.definition} busy={busy} onCancel={back} onSave={definition=>void createSurvey(definition)}/>{error&&<p className="compact-alert" role="alert">{error}</p>}</div>;
@@ -108,11 +119,14 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
           <React.Fragment key={user.uid+'-'+current.id}><SurveyDashboard survey={current} responses={responses} busy={busy}
             canFollowUp={canManage&&tenantId===current.tenantId} canEdit={editable} supervisor={supervisor}
             onToggleExcluded={response=>toggleExcluded(current,response)}/></React.Fragment>}
+        {responses&&canManage&&canReadSurveyResults(user,current)&&<React.Fragment key={'campo-'+current.id}><SurveyFieldControl survey={current} responses={responses}
+          captures={captures} capturesError={capturesError} canEdit={editable} busy={busy}
+          onSave={(fieldControl,text)=>void update(current,{definition:{...current.definition,fieldControl}},text)}/></React.Fragment>}
         {editable&&<SurveySyncPanel survey={current} canManage={supervisor}/>}
       </>}
       {tab==='answer'&&<React.Fragment key={current.id}><SurveyForm survey={current} onDone={setNotice}/></React.Fragment>}
       {tab==='edit'&&<><React.Fragment key={`${current.id}-${current.revision}`}><SurveyBuilder initial={current.definition} busy={busy} onCancel={()=>setScreen({kind:'detail',id:current.id,tab:'results'})} onSave={definition=>void update(current,{definition,title:definition.title},'Cambios guardados.')}/></React.Fragment>
-        {canManage&&<div className="module-actions"><button type="button" className="compact-button" disabled={busy||!responses} onClick={()=>remove(current)}><Trash2 size={16}/>Eliminar encuesta</button></div>}</>}
+        {canManage&&<div className="module-actions"><button type="button" className="compact-button" disabled={busy||!responses||(!!captureSurveyId&&!captures&&!capturesError)} onClick={()=>remove(current)}><Trash2 size={16}/>Eliminar encuesta</button></div>}</>}
     </div>;
   }
 

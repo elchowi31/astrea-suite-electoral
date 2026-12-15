@@ -1,7 +1,8 @@
 // Encuestas y sondeos: modelo común para encuestas creadas en la app,
 // formularios de KoboToolbox y formularios de Google.
 // Autoría funcional: Wilson José Arias.
-// Este archivo no importa otros módulos para que el servidor (api/) pueda usarlo tal cual.
+// Solo importa módulos sin dependencias de navegador, para que el servidor (api/) pueda usarlo tal cual.
+import {captureFromRecord,validateFieldControl,type CaptureFields,type FieldControl,type SurveyCapture} from './surveyFieldControl.js';
 
 export const SURVEY_QUESTION_TYPES = ['text', 'paragraph', 'integer', 'decimal', 'single', 'multiple', 'dropdown', 'date', 'rating', 'geopoint', 'note', 'calculated'] as const;
 export type SurveyQuestionType = typeof SURVEY_QUESTION_TYPES[number];
@@ -25,11 +26,17 @@ export type SurveySource = 'app' | 'kobo' | 'google-forms' | 'file';
 export type SurveyDefinition = {
   title: string; description: string; sections: SurveySection[]; questions: SurveyQuestion[];
   source: SurveySource; dedupeKeys?: string[]; checks?: SurveyCheck[]; externalId?: string; version?: string;
+  /** Control de campo (ubicación, horas y encuestador). Solo con él activo se guardan los puntos de captura. */
+  fieldControl?: FieldControl;
+  /** Metadatos de Kobo que dicen dónde y cuándo se tomó cada envío. */
+  captureFields?: CaptureFields;
 };
 export type SurveyAnswer = string | number | string[] | null;
 export type SurveyResponse = {
   id: string; submittedAt: string; answers: Record<string, SurveyAnswer>; source: SurveySource;
   externalId?: string; householdKey?: string; excluded?: boolean;
+  /** Punto, horas y encuestador. Se guarda aparte, en una colección de acceso restringido. */
+  capture?: SurveyCapture;
 };
 
 export const MAX_SURVEY_QUESTIONS = 200;
@@ -76,6 +83,7 @@ export function validateSurveyDefinition(survey: SurveyDefinition): string[] {
   for (const q of survey.questions) if (q.showIf && !names.has(q.showIf.question)) errors.push(`«${q.label}» depende de una pregunta que no existe.`);
   for (const key of survey.dedupeKeys || []) if (!names.has(key)) errors.push(`La clave de hogar «${key}» no es una pregunta de la encuesta.`);
   for (const check of survey.checks || []) for (const key of [check.equals, check.total, ...(check.sumOf || [])].filter(Boolean) as string[]) if (!names.has(key)) errors.push(`La regla «${check.label}» usa «${key}», que no es una pregunta.`);
+  if (survey.fieldControl?.enabled) errors.push(...validateFieldControl(survey.fieldControl, survey));
   return errors;
 }
 
@@ -143,6 +151,7 @@ export function koboContentToSurvey(content: KoboContent, fallbackTitle = 'Encue
   const sections: SurveySection[] = [], questions: SurveyQuestion[] = [];
   const stack: { name: string; label: string }[] = [];
   const skipped = new Set<string>();
+  const captureFields: CaptureFields = {};
   let conditionalNotes = 0;
   for (const row of content.survey || []) {
     const [rawType, inlineList] = String(row.type ?? '').trim().split(/\s+/);
@@ -155,8 +164,13 @@ export function koboContentToSurvey(content: KoboContent, fallbackTitle = 'Encue
       if (stack.length === 1) sections.push({ id: name, title: label || name });
       continue;
     }
-    if (type === 'end_group' || type === 'end' || type === 'end_repeat') { stack.pop(); continue; }
+    // «end group» llega como «end» + «group»; un «end» solo es la hora de fin del formulario.
+    if (type === 'end_group' || type === 'end_repeat' || (type === 'end' && /^(group|repeat)$/i.test(inlineList || ''))) { stack.pop(); continue; }
     if (!name) continue;
+    if (type === 'start' && !captureFields.start) captureFields.start = name;
+    if (type === 'end' && !captureFields.end) captureFields.end = name;
+    if (type === 'start-geopoint' && !captureFields.startPoint) captureFields.startPoint = name;
+    if (type === 'deviceid' && !captureFields.device) captureFields.device = name;
     const path = [...stack.map(group => group.name), name].join('/');
     const appearance = String(row.appearance ?? '');
     let questionType: SurveyQuestionType | undefined;
@@ -178,7 +192,7 @@ export function koboContentToSurvey(content: KoboContent, fallbackTitle = 'Encue
         break;
       }
       default:
-        if (!['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'simserial', 'subscriberid', 'email'].includes(type)) {
+        if (!['start', 'end', 'start-geopoint', 'background-geopoint', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'simserial', 'subscriberid', 'email'].includes(type)) {
           if (type) warnings.push(`El campo «${label || name}» (${type}) no se copia a la plataforma.`);
         }
         skipped.add(name);
@@ -213,6 +227,7 @@ export function koboContentToSurvey(content: KoboContent, fallbackTitle = 'Encue
       title: firstText(settings.form_title) || fallbackTitle, description: '', sections, questions, source: 'kobo',
       ...(dedupeKeys.length >= 2 ? { dedupeKeys } : {}), ...(checks.length ? { checks } : {}),
       ...(settings.version ? { version: String(settings.version) } : {}),
+      ...(Object.keys(captureFields).length ? { captureFields } : {}),
     },
     warnings,
   };
@@ -236,7 +251,16 @@ export function surveyToKoboContent(survey: SurveyDefinition): Required<Omit<Kob
       case 'paragraph': return { ...base, type: 'text', appearance: 'multiline' };
       case 'integer': case 'decimal': return { ...base, type: q.type, ...(bounds ? { constraint: bounds } : {}) };
       case 'date': return { ...base, type: 'date' };
-      case 'geopoint': return { ...base, type: 'geopoint' };
+      case 'geopoint': {
+        // Con control de campo la ubicación es obligatoria y KoboCollect la acepta sola al alcanzar la precisión pedida.
+        const control = survey.fieldControl?.enabled ? survey.fieldControl : undefined;
+        // La restricción rechaza un punto sin precisión, que es lo que deja el formulario web cuando se marca a mano en el mapa.
+        return { ...base, type: 'geopoint', ...(control ? {
+          required: true, parameters: `capture-accuracy=${Math.min(control.maxAccuracyMeters, 20)} warning-accuracy=${control.maxAccuracyMeters}`,
+          constraint: 'number(selected-at(., 3)) > 0',
+          constraint_message: ['Tome la ubicación con el GPS del teléfono en el sitio. No se acepta un punto marcado a mano en el mapa.'],
+        } : {}) };
+      }
       case 'note': return { ...base, type: 'note' };
       case 'rating': addList('escala_1_5', questionOptions(q)); return { ...base, type: 'select_one', select_from_list_name: 'escala_1_5' };
       case 'single': case 'dropdown': case 'multiple': {
@@ -247,6 +271,11 @@ export function surveyToKoboContent(survey: SurveyDefinition): Required<Omit<Kob
       default: return null;
     }
   };
+  // Marcas de tiempo y, con control de campo, el punto GPS que Kobo toma al abrir el formulario.
+  const used = new Set(survey.questions.map(q => q.name));
+  const metaName = (base: string) => { let name = base, i = 2; while (used.has(name)) name = `${base}_${i++}`; used.add(name); return name; };
+  rows.push({ type: 'start', name: metaName('inicio') }, { type: 'end', name: metaName('fin') });
+  if (survey.fieldControl?.enabled) rows.push({ type: 'start-geopoint', name: metaName('gps_inicio') }, { type: 'deviceid', name: metaName('dispositivo') });
   const sectionIds = new Set(survey.sections.map(s => s.id));
   const loose = survey.questions.filter(q => !q.section || !sectionIds.has(q.section));
   for (const q of loose) { const row = questionRow(q); if (row) rows.push(row); }
@@ -352,7 +381,9 @@ export async function toSurveyResponse(raw: Record<string, unknown>, survey: Sur
   }
   const householdKey = await householdKeyFor(survey, keyValues, options.hash);
   const submittedAt = options.submittedAt || parseKoboTime(raw._submission_time ?? raw.end ?? raw.fin) || new Date(0).toISOString();
-  return { id: externalId.slice(0, 120), externalId: externalId.slice(0, 120), submittedAt, answers, source: options.source, ...(householdKey ? { householdKey } : {}) };
+  // La app toma su propio punto al responder; para los demás orígenes se lee del envío.
+  const capture = options.source === 'app' ? undefined : await captureFromRecord(raw, survey, options.hash);
+  return { id: externalId.slice(0, 120), externalId: externalId.slice(0, 120), submittedAt, answers, source: options.source, ...(householdKey ? { householdKey } : {}), ...(capture ? { capture } : {}) };
 }
 
 function numericId(value: string): number {
