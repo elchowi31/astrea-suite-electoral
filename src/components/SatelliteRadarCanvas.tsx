@@ -54,7 +54,7 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
     const instance = map.current; if (!instance) return;
     const markers = L.layerGroup().addTo(instance);
     for (const point of points) {
-      const color = point.type === 'import' ? '#d97706' : point.type === 'leader' ? '#059669' : point.type==='member'?'#9333ea':'#2563eb';
+      const color = point.color || (point.type === 'import' ? '#d97706' : point.type === 'leader' ? '#059669' : point.type==='member'?'#9333ea':'#2563eb');
       const active = point.id === selectedId;
       const badge = markerLabels[point.id];
       const size = badge ? 32 : 20;

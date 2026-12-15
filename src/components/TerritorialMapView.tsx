@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bus, MapPin, Navigation, Route, Users, X, ArrowLeft, SlidersHorizontal, Layers } from 'lucide-react';
+import { Bus, MapPin, Navigation, Route, Users, X, ArrowLeft, SlidersHorizontal, Layers, ClipboardList } from 'lucide-react';
 import {createPortal} from 'react-dom';
 import {GeographicFeatureCard} from './GeographicFeatureCard';
 import {mapTeams,matchesMapTeam} from '../lib/mapTeams';
@@ -21,6 +21,7 @@ import {TeamLocationList} from './TeamLocationList';
 import {canEditElectoralData} from '../lib/electoralTeam';
 import {EMPTY_GEOGRAPHIC_FILTERS,geographicAttributes,geographicFilterOptions,matchesGeographicAttributes,geographicKml,type GeographicFilters} from '../lib/geographicAttributes';
 import {downloadText} from '../lib/statisticalData';
+import {canMapSurveys,SurveyMapPanel,SurveySubmissionCard,useSurveyMapLayer} from './surveys/SurveyMapLayer';
 
 interface Props {
   candidates?:Candidate[]; onExit?:()=>void;onUseRealData?:(draft?:GeographicImportDraft)=>void;initialImport?:GeographicImportDraft;onImportRestored?:()=>void;
@@ -43,7 +44,10 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],onExit,onUse
   const teams=useMemo(()=>teamLocations({viewer:administrator?currentUser:null,tenantId,leaders:scopedLeaders,vehicles:scopedVehicles,members,positions:live.positions,routes:tracking.routes,now:live.now}),[administrator,currentUser,tenantId,scopedLeaders,scopedVehicles,members,live.positions,tracking.routes,live.now]);
   const teamRows=useMemo(()=>mapTeams({viewer:currentUser,tenantId,leaders:scopedLeaders,members,positions:live.positions,teams,now:live.now}),[currentUser,tenantId,scopedLeaders,members,live.positions,teams,live.now]);
   const points = useMemo(() => [...(administrator?teamRows.flatMap(row=>row.point?[row.point]:[]):territoryPoints(scopedLeaders, scopedVehicles)),...importedPoints(shownLayers)], [administrator,teamRows,scopedLeaders, scopedVehicles,shownLayers]);
-  const [drawer,setDrawer]=useState<'filters'|'layers'|'teams'|'tools'|null>(initialImport?'layers':null);
+  const [drawer,setDrawer]=useState<'filters'|'layers'|'teams'|'tools'|'surveys'|null>(initialImport?'layers':null);
+  // Envíos de encuestas (Kobo y demás orígenes) como capa propia; no se mezclan con los filtros de equipos.
+  const surveyLayer=useSurveyMapLayer(tenantId,currentUser,canMapSurveys(currentUser,readOnly));
+  const [surveyPointId,setSurveyPointId]=useState('');
   const [candidate,setCandidate]=useState('all'),[leader,setLeader]=useState('all'),[source,setSource]=useState('all');
   const [businessFilters,setBusinessFilters]=useState<GeographicFilters>({...EMPTY_GEOGRAPHIC_FILTERS});
   const businessOptions=useMemo(()=>geographicFilterOptions(shownLayers),[shownLayers]);
@@ -81,17 +85,19 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],onExit,onUse
   const municipalities = [...new Set(points.map(item => item.municipality).filter(Boolean))].sort();
   const zones = [...new Set(points.filter(point => municipality === 'todos' || point.municipality === municipality).map(point => point.subtitle).filter(Boolean))].sort();
   const selected = filtered.find(point => point.id === selectedId);
+  const mapPoints=surveyLayer.points.length?[...filtered,...surveyLayer.points]:filtered;
+  const surveyPoint=surveyLayer.points.find(point=>point.id===surveyPointId);
   const selectedLayer=displayLayers.find(layer=>layer.id===featureRef?.layerId),selectedFeature=selectedLayer?.features.find(feature=>feature.id===featureRef?.featureId);
   const center = useMemo(() => focus || ASTREA_CENTER, [focus]);
   const firstFit=useRef(false);
   useEffect(()=>{if(!firstFit.current&&points.length){firstFit.current=true;setMapSelection({label:'Ubicaciones',coordinates:[...points],kind:'layer'});}},[points]);
   useEffect(()=>{const previous=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=previous;};},[]);
-  const selectFeature=(layerId:string,featureId:string)=>{setFeatureRef({layerId,featureId});setSelectedId('');setPicked(null);setDrawer(null);};
+  const selectFeature=(layerId:string,featureId:string)=>{setSurveyPointId('');setFeatureRef({layerId,featureId});setSelectedId('');setPicked(null);setDrawer(null);};
   const location = picked || selected || null;
   const records = [...scopedLeaders.map(item => ({ key: `leader-${item.id}`, id: item.id, type: 'leader' as const, name: item.fullName })),
     ...scopedVehicles.map(item => ({ key: `vehicle-${item.id}`, id: item.id, type: 'vehicle' as const, name: `${item.licensePlate} · ${item.driverName}` }))];
   const selectedRecord = records.find(item => item.key === recordId);
-  const selectPoint = (point: TerritoryPoint) => { setSelectedId(point.id);setFeatureRef(point.layerId&&point.featureId?{layerId:point.layerId,featureId:point.featureId}:null);setDrawer(null);setPicked(null);setFocus({...point});setRecordId(records.some(record=>record.key===point.id)?point.id:''); };
+  const selectPoint = (point: TerritoryPoint) => { if(point.type==='survey'){setSurveyPointId(point.id);setSelectedId('');setFeatureRef(null);setPicked(null);setDrawer(null);setFocus({latitude:point.latitude,longitude:point.longitude});return;} setSurveyPointId(''); setSelectedId(point.id);setFeatureRef(point.layerId&&point.featureId?{layerId:point.layerId,featureId:point.featureId}:null);setDrawer(null);setPicked(null);setFocus({...point});setRecordId(records.some(record=>record.key===point.id)?point.id:''); };
   const selectRecord = (key: string) => {
     setRecordId(key); setMessage('');
     // Conserve el punto nuevo que se está asignando; consultar otro registro nunca lo sustituye.
@@ -130,16 +136,17 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],onExit,onUse
       <button aria-expanded={drawer==='filters'} className={button} onClick={()=>setDrawer(drawer==='filters'?null:'filters')}><SlidersHorizontal size={15} className="mr-1 inline"/>Filtros</button>
       <button aria-expanded={drawer==='layers'} className={button} onClick={()=>setDrawer(drawer==='layers'?null:'layers')}><Layers size={15} className="mr-1 inline"/>Capas</button>
       {!!previewLayers.length&&<button className={button} onClick={()=>{setPreviewLayers([]);setMapSelection(null);}}>Quitar vista previa</button>}
+      {surveyLayer.enabled&&<button aria-expanded={drawer==='surveys'} className={button} onClick={()=>setDrawer(drawer==='surveys'?null:'surveys')}><ClipboardList size={15} className="mr-1 inline"/>Encuestas</button>}
       {administrator&&<button aria-expanded={drawer==='teams'} className={button} onClick={()=>setDrawer(drawer==='teams'?null:'teams')}><Users size={15} className="mr-1 inline"/>Equipos</button>}
       <button aria-expanded={drawer==='tools'} className={button} onClick={()=>setDrawer(drawer==='tools'?null:'tools')}><Route size={15} className="mr-1 inline"/>Rutas</button>
     </header>
     <main className="relative min-h-0 flex-1">
       <div ref={mapPanel} tabIndex={-1} aria-label="Mapa territorial" className="h-full focus:outline-none">
-        {view==='google'?<GoogleTerritorialMap fill center={center} points={filtered} route={route?.geometry||EMPTY_GEOMETRY} geographicLayers={displayLayers} fitCoordinates={mapSelection?.coordinates} pickedLocation={picked} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>
-          :<SatelliteRadarCanvas fill center={center} points={filtered} selectedId={selectedId} layer={view} route={route?.geometry||EMPTY_GEOMETRY} geographicLayers={displayLayers} fitCoordinates={mapSelection?.coordinates} pickedLocation={picked} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>}
+        {view==='google'?<GoogleTerritorialMap fill center={center} points={mapPoints} route={route?.geometry||EMPTY_GEOMETRY} geographicLayers={displayLayers} fitCoordinates={mapSelection?.coordinates} pickedLocation={picked} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>
+          :<SatelliteRadarCanvas fill center={center} points={mapPoints} selectedId={selectedId||surveyPointId} layer={view} route={route?.geometry||EMPTY_GEOMETRY} geographicLayers={displayLayers} fitCoordinates={mapSelection?.coordinates} pickedLocation={picked} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>}
       </div>
       <aside aria-label="Opciones del mapa" style={{display:drawer?undefined:'none'}} className="absolute bottom-3 left-3 top-3 z-[1100] flex w-[min(400px,calc(100%-24px))] flex-col overflow-hidden rounded-2xl border border-slate-600 bg-slate-950/95 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-700 p-3"><h3 className="font-bold">{drawer?({filters:'Qué mostrar',layers:'Capas y archivos',teams:'Equipos por aspirante',tools:'Rutas y ubicaciones'})[drawer]:'Capas y archivos'}</h3><button aria-label="Cerrar opciones" className="rounded-lg p-2 hover:bg-slate-800" onClick={()=>setDrawer(null)}><X size={18}/></button></div>
+        <div className="flex items-center justify-between border-b border-slate-700 p-3"><h3 className="font-bold">{drawer?({filters:'Qué mostrar',layers:'Capas y archivos',teams:'Equipos por aspirante',tools:'Rutas y ubicaciones',surveys:'Encuestas en el mapa'})[drawer]:'Capas y archivos'}</h3><button aria-label="Cerrar opciones" className="rounded-lg p-2 hover:bg-slate-800" onClick={()=>setDrawer(null)}><X size={18}/></button></div>
         <div className="min-h-0 space-y-4 overflow-auto overscroll-contain p-3">
           {(drawer==='filters'||drawer==='teams')&&<>
             <label className="block text-xs">Buscar<input aria-label="Buscar ubicación" className={'mt-1 '+input} value={search} onChange={e=>setSearch(e.target.value)} placeholder="Nombre, dato de la ficha, placa…"/></label>
@@ -162,6 +169,7 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],onExit,onUse
             {filteredTeams.map(row=><div key={row.kind+'-'+row.id} className="rounded-xl border border-slate-700 bg-slate-900 p-3"><p className="text-sm font-semibold">{row.name}</p><p className="mt-1 text-xs text-slate-400">{row.kind==='leader'?'Líder':row.kind==='vehicle'?'Vehículo':'Integrante'} · {candidates.find(c=>c.id===row.candidateId)?.fullName||'Sin aspirante asignado'}</p><p className="mt-2 text-xs text-cyan-200">{row.status}</p>{row.point?.capturedAt&&<p className="mt-1 text-[11px] text-slate-400">Último reporte: {new Date(row.point.capturedAt).toLocaleString('es-CO')}</p>}<button disabled={!row.point} className={button+' mt-2'} onClick={()=>{if(row.point){selectPoint(row.point);setMapSelection({label:row.name,coordinates:[row.point],kind:'team'});}}}>{row.point?'Ver en mapa':'Sin coordenadas'}</button></div>)}
             {!filteredTeams.length&&<p className="text-sm text-slate-400">No hay equipos que coincidan con los filtros.</p>}
           </>}
+          {drawer==='surveys'&&surveyLayer.enabled&&<SurveyMapPanel layer={surveyLayer} onSelect={selectPoint} onFit={(label,coordinates)=>{setMapSelection({label,coordinates:[...coordinates],kind:'layer'});setDrawer(null);}}/>}
           <div hidden={drawer!=='layers'}><GeographicImportPanel tenantId={tenantId} layers={geographicLayers} hidden={hiddenLayers} onToggle={id=>setHiddenLayers(previous=>{const next=new Set(previous);next.has(id)?next.delete(id):next.add(id);return next;})} onViewLayer={parts=>{viewLayer(parts);setDrawer(null);}} onPreviewLayer={parts=>{setPreviewLayers(parts);if(parts.length){viewLayer(parts);setMessage('Vista previa local del archivo · todavía no se ha guardado.');setDrawer(null);}}} onRoute={saved=>{viewRoute(saved);setDrawer(null);}} readOnly={readOnly} onUseRealData={onUseRealData} initialImport={initialImport} onImportRestored={onImportRestored} canSave={canEditElectoralData(currentUser.role)}/></div>
           {drawer==='tools'&&<><div className="flex flex-wrap gap-2"><button className={button} aria-pressed={placing} onClick={()=>{setPlacing(!placing);setDrawer(null);}}>Elegir ubicación en mapa</button>{administrator&&<button className={button} onClick={()=>void useGPS()}>Mi ubicación GPS</button>}{administrator&&onOpenTracking&&<button className={button} onClick={()=>onOpenTracking()}>Recorridos y seguimiento</button>}</div>
                 <section className={section}>
@@ -193,10 +201,11 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],onExit,onUse
         </div>
       </aside>
       {selectedFeature&&selectedLayer&&<div className="absolute bottom-3 right-3 top-20 z-[1200] w-[min(420px,calc(100%-24px))]"><GeographicFeatureCard key={selectedLayer.id+'-'+selectedFeature.id} layer={selectedLayer} feature={selectedFeature} readOnly={readOnly||previewLayers.some(layer=>layer.id===selectedLayer.id)||!canEditElectoralData(currentUser.role)} onClose={()=>{setFeatureRef(null);setSelectedId('');}}/></div>}
+      {surveyPoint&&!selectedFeature&&<div className="absolute bottom-3 right-3 top-20 z-[1200] w-[min(420px,calc(100%-24px))]"><SurveySubmissionCard layer={surveyLayer} point={surveyPoint} onSelect={selectPoint} onClose={()=>setSurveyPointId('')}/></div>}
       {selected&&selected.type!=='import'&&!drawer&&<article aria-label="Ficha del equipo" className="absolute bottom-12 right-3 z-[1100] w-[min(360px,calc(100%-24px))] rounded-xl border border-slate-600 bg-slate-900 p-4 shadow-2xl"><button aria-label="Cerrar ficha de equipo" className="float-right p-1" onClick={()=>setSelectedId('')}><X size={18}/></button><h3 className="pr-6 font-bold">{selected.name}</h3><p className="mt-1 text-xs text-slate-400">{selected.subtitle} · {selected.municipality}</p><p className="mt-2 text-sm text-cyan-200">{selected.status}</p>{selected.capturedAt&&<p className="mt-1 text-xs">Última actualización: {new Date(selected.capturedAt).toLocaleString('es-CO')}</p>}<div className="mt-3 flex gap-2"><button className={button} onClick={()=>{addStop(selected,selected.name);setDrawer('tools');}}>Añadir a ruta</button><a className={button} href={googleLocationUrl(selected)} target="_blank" rel="noreferrer">Google Maps</a></div></article>}
       {placing&&<div className="absolute left-1/2 top-3 z-[1050] flex max-w-[70%] -translate-x-1/2 items-center gap-2 rounded-xl bg-amber-950 p-3 text-xs text-amber-100">Toque el mapa para elegir una ubicación.<button className="underline" onClick={()=>setPlacing(false)}>Terminar</button></div>}
       {message&&<div role="status" className="absolute bottom-12 left-3 z-[1300] flex max-w-[calc(100%-24px)] items-center gap-3 rounded-xl border border-cyan-700 bg-slate-950 p-3 text-xs text-cyan-100">{message}<button aria-label="Cerrar mensaje" onClick={()=>setMessage('')}><X size={16}/></button></div>}
-      <div className="pointer-events-none absolute bottom-5 left-3 z-[1000] rounded-lg bg-slate-950/90 px-3 py-2 text-[11px] text-slate-300">{filtered.length} ubicaciones · <span className="text-amber-300">● Emprendimientos</span> · <span className="text-emerald-300">● Líderes</span> · <span className="text-purple-300">● Integrantes</span> · <span className="text-blue-300">● Vehículos</span></div>
+      <div className="pointer-events-none absolute bottom-5 left-3 z-[1000] rounded-lg bg-slate-950/90 px-3 py-2 text-[11px] text-slate-300">{filtered.length} ubicaciones · <span className="text-amber-300">● Emprendimientos</span> · <span className="text-emerald-300">● Líderes</span> · <span className="text-purple-300">● Integrantes</span> · <span className="text-blue-300">● Vehículos</span>{!!surveyLayer.points.length&&<> · <span className="text-rose-300">● Encuestas ({surveyLayer.points.length})</span></>}</div>
     </main>
   </div>,document.body);
 };

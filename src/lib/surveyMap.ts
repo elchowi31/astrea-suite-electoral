@@ -1,0 +1,109 @@
+// Envíos de encuestas (Kobo, app, Google Forms o archivo) como puntos del mapa de Ubicaciones.
+// Sin dependencias del navegador: la usan el mapa y las pruebas.
+import {CHANNELS, optionName} from './surveyAnalytics.js';
+import {isPersonalField, normalizeKeyText, questionOptions, type SurveyAnswer, type SurveyDefinition, type SurveyQuestion, type SurveyResponse} from './surveys.js';
+import type {Coordinate, TerritoryPoint} from './territorialMaps.js';
+
+export const SURVEY_POINT_COLOR = '#e11d48';
+const POINT_PREFIX = 'encuesta-';
+// Igual que el tablero gerencial: identificadores y datos del encuestador no se muestran.
+const HIDDEN_FIELD = /^(numero_hogar_vivienda|encuestador|id|uuid|id_.*|.*_id)$/i;
+const AREA = /^(municipio|localidad( barrio sector)?|barrio|vereda|comuna|corregimiento|zona|sector)$/;
+const dateTime = new Intl.DateTimeFormat('es-CO', {timeZone: 'America/Bogota', dateStyle: 'medium', timeStyle: 'short'});
+
+export type SurveyMapSource = {id: string; title: string; definition: SurveyDefinition};
+export type SurveyField = {name: string; label: string; value: string; section: string};
+
+/** Lee una respuesta de tipo «Ubicación GPS» ("lat lon", como la guarda la plataforma). */
+export function parseSurveyLocation(value: SurveyAnswer | undefined): Coordinate | null {
+  if (typeof value !== 'string') return null;
+  const [latitude, longitude] = value.trim().split(/[\s,]+/).map(Number);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+  // 0,0 es el valor que dejan algunos formularios cuando el GPS no respondió.
+  if (latitude === 0 && longitude === 0) return null;
+  return {latitude, longitude};
+}
+
+/** Preguntas de ubicación que pueden situar un envío en el mapa. */
+export function locationQuestions(definition: SurveyDefinition): SurveyQuestion[] {
+  return definition.questions.filter(q => q.type === 'geopoint' && !q.personal);
+}
+
+/** Preguntas de ubicación excluidas porque alguien las marcó como dato personal: no se guardan y no pueden ir al mapa. */
+export function hiddenLocationQuestions(definition: SurveyDefinition): SurveyQuestion[] {
+  return definition.questions.filter(q => q.type === 'geopoint' && q.personal);
+}
+
+export const surveyPointId = (surveyId: string, responseId: string) => `${POINT_PREFIX}${surveyId}--${responseId}`;
+export const isSurveyPoint = (point: Pick<TerritoryPoint, 'type'>) => point.type === 'survey';
+
+export function submissionTime(response: Pick<SurveyResponse, 'submittedAt'>): string {
+  const date = new Date(response.submittedAt);
+  // Las importaciones sin fecha llevan el instante cero como marcador.
+  return Number.isFinite(+date) && +date !== 0 ? dateTime.format(date) : 'Sin fecha de envío';
+}
+
+function areaOf(definition: SurveyDefinition, response: SurveyResponse): string {
+  for (const q of definition.questions) {
+    if (q.personal || !AREA.test(normalizeKeyText(q.name))) continue;
+    const value = response.answers[q.name];
+    if (value === null || value === undefined || Array.isArray(value)) continue;
+    const text = q.type === 'text' ? String(value).trim() : optionName(q, String(value));
+    if (text && text !== 'Sin opción válida') return text.slice(0, 90);
+  }
+  return '';
+}
+
+/**
+ * Convierte los envíos filtrados en puntos. Los envíos sin ubicación válida se cuentan aparte
+ * para que el mapa no oculte que existen.
+ */
+export function surveyMapPoints(survey: SurveyMapSource, responses: SurveyResponse[], locationField?: string) {
+  const field = locationField || locationQuestions(survey.definition)[0]?.name;
+  const points: TerritoryPoint[] = [];
+  let missing = 0;
+  for (const response of responses) {
+    const location = field ? parseSurveyLocation(response.answers[field]) : null;
+    if (!location) { missing++; continue; }
+    const area = areaOf(survey.definition, response);
+    const date = new Date(response.submittedAt);
+    points.push({
+      ...location, id: surveyPointId(survey.id, response.id), recordId: response.id, type: 'survey',
+      name: area ? `${survey.title} · ${area}` : survey.title,
+      subtitle: `${CHANNELS[response.source] || response.source} · ${submissionTime(response)}`,
+      municipality: area, status: survey.title, color: SURVEY_POINT_COLOR,
+      ...(Number.isFinite(+date) && +date !== 0 ? {capturedAt: date.toISOString()} : {}),
+    });
+  }
+  return {points, missing, field: field || ''};
+}
+
+function readable(q: SurveyQuestion, value: SurveyAnswer): string {
+  if (value === null || value === undefined) return '';
+  const name = (item: string) => {
+    if (!questionOptions(q).length) return item;
+    const label = optionName(q, item);
+    return label === 'Sin opción válida' ? item : label;
+  };
+  if (Array.isArray(value)) return value.map(item => name(String(item))).filter(Boolean).join(', ');
+  if (['single', 'dropdown', 'rating'].includes(q.type)) return name(String(value));
+  if (typeof value === 'number') return value.toLocaleString('es-CO', {maximumFractionDigits: 4});
+  return String(value).trim();
+}
+
+/** Datos enviados de un envío, en el orden del formulario. Nunca incluye datos personales ni avisos. */
+export function submissionFields(definition: SurveyDefinition, response: SurveyResponse): SurveyField[] {
+  const sections = new Map(definition.sections.map(section => [section.id, section.title]));
+  return definition.questions.flatMap(q => {
+    if (q.personal || q.type === 'note' || q.type === 'geopoint' || isPersonalField(q.name, q.label) || HIDDEN_FIELD.test(q.name)) return [];
+    const value = readable(q, response.answers[q.name]);
+    if (!value) return [];
+    const label = q.group && q.group !== q.label ? `${q.group} · ${q.label}` : q.label;
+    return [{name: q.name, label, value, section: (q.section && sections.get(q.section)) || ''}];
+  });
+}
+
+/** Envíos que comparten el mismo punto (la ubicación se guarda redondeada a unos 100 m). */
+export function pointsAtSameLocation(points: TerritoryPoint[], point: Coordinate): TerritoryPoint[] {
+  return points.filter(item => item.latitude === point.latitude && item.longitude === point.longitude);
+}
