@@ -54,6 +54,8 @@ Sirve para comprobar que cada encuesta se hizo en el sitio del estudio y no, por
 - *Muy rápida*: duró menos de 4 minutos.
 - *Seguidas*: empezó menos de 4 minutos después de la anterior del mismo encuestador.
 - *Traslado imposible*: más de 1 km desde la anterior a más de 80 km/h.
+- *Fuera del horario de campo*: empezó antes de las 6 a. m. o desde las 8 p. m., hora de Colombia, según el reloj del teléfono al abrir el formulario. El horario se ajusta; con 0 a 24 no se revisa.
+- *Fecha anotada distinta*: la fecha que el encuestador escribió en el formulario no es el día en que lo abrió. Se compara la única pregunta de tipo fecha, o la que se elija en el ajuste.
 
 Todos los umbrales y las zonas se ajustan en **Ajustar el control de campo**. El mapa muestra las encuestas con alerta en rojo y las demás en verde, con las zonas en amarillo. Las alertas indican qué revisar; no prueban por sí solas un fraude.
 

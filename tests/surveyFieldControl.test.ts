@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {koboContentToSurvey,surveyToKoboContent,toSurveyResponse,sha256Hex,type SurveyDefinition} from '../src/lib/surveys';
 import {
-  DEFAULT_FIELD_CONTROL,auditFieldWork,captureFromRecord,cleanCapture,distanceMeters,fieldControlOf,parseGeopoint,
+  DEFAULT_FIELD_CONTROL,auditFieldWork,captureFromRecord,cleanCapture,declaredDateQuestion,distanceMeters,fieldControlOf,localDayHour,parseGeopoint,
   validateFieldControl,zoneOutline,type FieldControl,type FieldRow,
 } from '../src/lib/surveyFieldControl';
 import {KOBO_PAVING_CONTENT,koboSubmission} from './fixtures/koboPavingForm';
@@ -124,4 +124,33 @@ test('a point marked by hand (Kobo accuracy 0, no submitter) is flagged even ins
   assert.deepEqual(by.m.flags,['punto_manual']);
   assert.deepEqual(by.g.flags,[]);
   assert.equal(audit.anonymous,1);
+});
+
+test('a survey started at night or with an annotated date that is not the real day is flagged, in Colombia time',()=>{
+  const dated={title:'P',sections:[],questions:[{name:'localidad',label:'Localidad',type:'text'},{name:'fecha',label:'Fecha de aplicación',type:'date'}]} as unknown as SurveyDefinition;
+  const cap=(startedAt:string,endedAt:string,accuracy?:number,latitude=10)=>({latitude,longitude:-74,...(accuracy?{accuracy}:{}),startedAt,endedAt,collector:'encuestador_2'});
+  const rows:FieldRow[]=[
+    // 23:25 del 14 en Colombia (04:25 UTC del 15), sin precisión y con una fecha anotada de días antes.
+    {id:'n1',submittedAt:'2026-12-15T04:40:00.000Z',answers:{localidad:'Barrio Ficticio',fecha:'2026-12-03'},capture:cap('2026-12-15T04:25:00.000Z','2026-12-15T04:37:00.000Z')},
+    // 23:25 del 14 con la fecha del 14: la fecha cuadra aunque en UTC ya sea el 15.
+    {id:'n2',submittedAt:'2026-12-16T04:40:00.000Z',answers:{localidad:'Barrio Ficticio',fecha:'2026-12-15'},capture:cap('2026-12-16T04:25:00.000Z','2026-12-16T04:37:00.000Z',8,10.001)},
+    // 10 a. m. con la fecha del mismo día: sin alertas.
+    {id:'d1',submittedAt:'2026-12-17T15:20:00.000Z',answers:{localidad:'Barrio Ficticio',fecha:'2026-12-17'},capture:cap('2026-12-17T15:00:00.000Z','2026-12-17T15:15:00.000Z',8,10.002)},
+  ];
+  const by=Object.fromEntries(auditFieldWork(rows,control,dated,()=>'kobo').rows.map(r=>[r.id,r]));
+  assert.deepEqual([...by.n1.flags].sort(),['fecha_distinta','fuera_de_horario','punto_manual']);
+  assert.equal(by.n1.declaredDate,'2026-12-03');
+  assert.deepEqual(by.n2.flags,['fuera_de_horario']);
+  assert.deepEqual(by.d1.flags,[]);
+  assert.deepEqual(localDayHour('2026-12-15T04:25:00.000Z'),{day:'2026-12-14',hour:23});
+  // Sin comparar la fecha ni horario (0 a 24), solo queda el punto sin precisión.
+  const off=auditFieldWork(rows.slice(0,1),{...control,dateQuestion:'',workFrom:0,workTo:24},dated,()=>'kobo');
+  assert.deepEqual(off.rows[0].flags,['punto_manual']);
+  // Con dos preguntas de fecha no se adivina cuál es la de aplicación.
+  const two={...dated,questions:[...dated.questions,{name:'nacimiento',label:'Nacimiento',type:'date'}]} as unknown as SurveyDefinition;
+  assert.equal(declaredDateQuestion(control,two),undefined);
+  assert.equal(declaredDateQuestion({...control,dateQuestion:'fecha'},two)?.name,'fecha');
+  assert.ok(validateFieldControl({...control,workFrom:20,workTo:6},dated).some(e=>e.includes('horario')));
+  assert.ok(validateFieldControl({...control,dateQuestion:'localidad'},dated).some(e=>e.includes('fecha')));
+  assert.deepEqual(validateFieldControl({...control,dateQuestion:'fecha'},dated),[]);
 });

@@ -29,6 +29,7 @@ function detail(row:AuditedRow){
   if(row.zoneDistance)parts.push(meters(row.zoneDistance)+' fuera de '+row.zone);
   if(row.samePoint)parts.push(row.samePoint+' encuestas en el mismo punto');
   if(row.minutes!==undefined)parts.push(Math.round(row.minutes*10)/10+' min de duración');
+  if(row.flags.includes('fecha_distinta')&&row.declaredDate)parts.push('anotó '+row.declaredDate);
   return parts.join(' · ');
 }
 
@@ -39,7 +40,8 @@ function Settings({survey,control,busy,onSave,picking,setPicking,zones,setZones}
   const [draft,setDraft]=useState<FieldControl>(control);
   const [errors,setErrors]=useState<string[]>([]),[locating,setLocating]=useState<number|null>(null);
   const zoneQuestions=survey.definition.questions.filter(q=>['single','dropdown','text'].includes(q.type)&&!q.personal);
-  const number=(key:'maxAccuracyMeters'|'samePointMeters'|'samePointMin'|'minMinutes'|'maxSpeedKmh',label:string,min:number,max:number,step=1)=>
+  const dateQuestions=survey.definition.questions.filter(q=>q.type==='date');
+  const number=(key:'maxAccuracyMeters'|'samePointMeters'|'samePointMin'|'minMinutes'|'maxSpeedKmh'|'workFrom'|'workTo',label:string,min:number,max:number,step=1)=>
     <label>{label}<input className="compact-input" type="number" min={min} max={max} step={step} value={draft[key]}
       onChange={e=>setDraft({...draft,[key]:Number(e.target.value)})}/></label>;
   const setZone=(index:number,patch:Partial<FieldZone>)=>setZones(zones.map((zone,i)=>i===index?{...zone,...patch}:zone));
@@ -72,7 +74,17 @@ function Settings({survey,control,busy,onSave,picking,setPicking,zones,setZones}
         {number('samePointMin','Encuestas en un mismo punto para alertar',2,50)}
         {number('minMinutes','Minutos mínimos por encuesta',0,120,0.5)}
         {number('maxSpeedKmh','Velocidad máxima entre encuestas (km/h)',10,300)}
+        {number('workFrom','Horario de campo: desde la hora (0-23)',0,23)}
+        {number('workTo','Horario de campo: hasta la hora (1-24)',1,24)}
+        <label>Pregunta con la fecha de la encuesta
+          <select className="compact-input" value={draft.dateQuestion===undefined?'*':draft.dateQuestion} onChange={e=>setDraft({...draft,dateQuestion:e.target.value==='*'?undefined:e.target.value})}>
+            <option value="*">{dateQuestions.length===1?`Detectar sola (${dateQuestions[0].label})`:'Detectar sola'}</option>
+            {dateQuestions.map(q=><option key={q.name} value={q.name}>{q.label}</option>)}
+            <option value="">No comparar la fecha</option>
+          </select>
+        </label>
       </div>
+      <p>El horario y el día se toman del reloj del teléfono al abrir el formulario, en hora de Colombia. Una encuesta iniciada fuera del horario, o con una fecha anotada distinta de ese día, queda marcada.</p>
       <fieldset><legend>Zonas del estudio</legend>
         <p>Cada zona es un círculo con centro y radio. Si elige la pregunta de localidad, cada encuesta se compara con la zona que tiene el mismo nombre que la respuesta; si no coincide ninguna, con la zona más cercana.</p>
         <label>Pregunta de localidad o barrio

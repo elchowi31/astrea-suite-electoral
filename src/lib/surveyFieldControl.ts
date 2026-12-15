@@ -31,12 +31,20 @@ export type FieldControl = {
   zones: FieldZone[];
   /** Pregunta que dice la localidad o barrio de la encuesta; su respuesta elige la zona que se compara. */
   zoneQuestion?: string;
+  /** Horario de campo en horas locales (desde, hasta). Una encuesta iniciada fuera de él se marca. 0 y 24 lo apagan. */
+  workFrom: number;
+  workTo: number;
+  /** Pregunta con la fecha que el encuestador declara. Sin elegir, se usa la única pregunta de fecha; vacía, no se compara. */
+  dateQuestion?: string;
+  /** Zona horaria del trabajo de campo, para la hora y el día locales. */
+  timeZone?: string;
 };
 
 export const DEFAULT_FIELD_CONTROL: FieldControl = {
   enabled: true, requireGps: true, maxAccuracyMeters: 50, samePointMeters: 20, samePointMin: 3,
-  minMinutes: 4, maxSpeedKmh: 80, zones: [],
+  minMinutes: 4, maxSpeedKmh: 80, zones: [], workFrom: 6, workTo: 20,
 };
+export const FIELD_TIME_ZONE = 'America/Bogota';
 export const CAPTURE_DECIMALS = 4;
 export const MAX_FIELD_ZONES = 60;
 
@@ -64,6 +72,9 @@ export function validateFieldControl(control: FieldControl, survey: SurveyDefini
     if (!within(zone.radiusMeters, 50, 50000)) errors.push(`${at}: el radio debe estar entre 50 y 50.000 metros.`);
   });
   if (control.zoneQuestion && !survey.questions.some(q => q.name === control.zoneQuestion)) errors.push('La pregunta de localidad elegida no existe en la encuesta.');
+  if (!Number.isInteger(control.workFrom) || !Number.isInteger(control.workTo) || !within(control.workFrom, 0, 23) || !within(control.workTo, 1, 24) || control.workFrom >= control.workTo)
+    errors.push('El horario de campo debe ir de una hora entera a otra mayor, entre 0 y 24.');
+  if (control.dateQuestion && !survey.questions.some(q => q.name === control.dateQuestion && q.type === 'date')) errors.push('La pregunta de fecha elegida no existe o no es de tipo fecha.');
   return errors;
 }
 
@@ -130,7 +141,8 @@ export function cleanCapture(capture: SurveyCapture | undefined): SurveyCapture 
 
 // ---------- Revisión ----------
 
-export type FieldFlag = 'sin_gps' | 'punto_manual' | 'baja_precision' | 'fuera_de_zona' | 'mismo_punto' | 'muy_rapida' | 'seguidas' | 'traslado_imposible';
+export type FieldFlag = 'sin_gps' | 'punto_manual' | 'baja_precision' | 'fuera_de_zona' | 'mismo_punto' | 'muy_rapida' | 'seguidas' | 'traslado_imposible'
+  | 'fuera_de_horario' | 'fecha_distinta';
 export const FIELD_FLAG_LABELS: Record<FieldFlag, string> = {
   sin_gps: 'Sin ubicación GPS',
   punto_manual: 'Punto marcado a mano (sin precisión de GPS)',
@@ -140,11 +152,15 @@ export const FIELD_FLAG_LABELS: Record<FieldFlag, string> = {
   muy_rapida: 'Duración muy corta',
   seguidas: 'Iniciada muy poco después de otra',
   traslado_imposible: 'Traslado imposible entre encuestas',
+  fuera_de_horario: 'Iniciada fuera del horario de campo',
+  fecha_distinta: 'La fecha anotada no es el día en que se tomó',
 };
 
 export type FieldRow = {id: string; submittedAt: string; answers: Record<string, SurveyAnswer>; capture?: SurveyCapture};
 export type AuditedRow = FieldRow & {
   flags: FieldFlag[]; collectorKey: string; zone?: string; zoneDistance?: number; samePoint?: number; minutes?: number;
+  /** Día y hora locales en que empezó, y la fecha que se anotó en el formulario. */
+  localStart?: string; declaredDate?: string;
 };
 export type CollectorSummary = {key: string; label: string; total: number; flagged: number; withGps: number};
 export type FieldAudit = {rows: AuditedRow[]; collectors: CollectorSummary[]; flagged: number; withGps: number; anonymous: number};
@@ -166,6 +182,25 @@ export function collectorLabel(key: string) {
   return 'Sin identificar';
 }
 
+/** Día (AAAA-MM-DD) y hora (0-23) locales de un instante. */
+export function localDayHour(iso: string, timeZone = FIELD_TIME_ZONE): {day: string; hour: number} | undefined {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return;
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23'})
+      .formatToParts(new Date(time)).map(part => [part.type, part.value]));
+    return {day: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) % 24};
+  } catch { return; }
+}
+
+/** La pregunta de fecha que se compara: la elegida o, sin elegir, la única de tipo fecha. */
+export function declaredDateQuestion(control: FieldControl, survey: SurveyDefinition): SurveyQuestion | undefined {
+  if (control.dateQuestion === '') return;
+  if (control.dateQuestion) return survey.questions.find(q => q.name === control.dateQuestion && q.type === 'date');
+  const dates = survey.questions.filter(q => q.type === 'date');
+  return dates.length === 1 ? dates[0] : undefined;
+}
+
 /** Elige la zona que corresponde a la localidad respondida, comparando por código o por texto de la opción. */
 function zoneFor(row: FieldRow, control: FieldControl, question?: SurveyQuestion): FieldZone | undefined {
   if (!question) return;
@@ -182,6 +217,8 @@ function zoneFor(row: FieldRow, control: FieldControl, question?: SurveyQuestion
  */
 export function auditFieldWork(rows: FieldRow[], control: FieldControl, survey: SurveyDefinition, source: (row: FieldRow) => string): FieldAudit {
   const question = control.zoneQuestion ? survey.questions.find(q => q.name === control.zoneQuestion) : undefined;
+  const dateQuestion = declaredDateQuestion(control, survey);
+  const workFrom = control.workFrom ?? DEFAULT_FIELD_CONTROL.workFrom, workTo = control.workTo ?? DEFAULT_FIELD_CONTROL.workTo;
   const audited: AuditedRow[] = rows.map(row => {
     const c = row.capture;
     const collectorKey = c?.collector ? `${source(row) === 'app' ? 'app' : 'kobo'}:${c.collector}` : c?.device ? `equipo:${c.device}` : '';
@@ -190,6 +227,14 @@ export function auditFieldWork(rows: FieldRow[], control: FieldControl, survey: 
     const started = Date.parse(c?.startedAt || ''), ended = Date.parse(c?.endedAt || '');
     const minutes = Number.isFinite(started) && Number.isFinite(ended) && ended >= started ? (ended - started) / 60000 : undefined;
     const result: AuditedRow = {...row, flags, collectorKey, ...(minutes !== undefined ? {minutes} : {})};
+    // La hora y el día salen del reloj del teléfono al abrir el formulario, no de lo que se anota.
+    const local = c?.startedAt ? localDayHour(c.startedAt, control.timeZone || FIELD_TIME_ZONE) : undefined;
+    if (local) {
+      result.localStart = c!.startedAt;
+      if ((workFrom > 0 || workTo < 24) && (local.hour < workFrom || local.hour >= workTo)) flags.push('fuera_de_horario');
+      const declared = dateQuestion ? String(row.answers[dateQuestion.name] ?? '').match(/^\d{4}-\d{2}-\d{2}/)?.[0] : undefined;
+      if (declared) { result.declaredDate = declared; if (declared !== local.day) flags.push('fecha_distinta'); }
+    }
     if (!point) { flags.push('sin_gps'); return result; }
     // Un GPS real siempre reporta su precisión. Sin ella (Kobo la guarda en 0) el punto se marcó a mano en el mapa
     // o se escribió, y no prueba que el encuestador estuviera allí.
