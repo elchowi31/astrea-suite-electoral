@@ -22,7 +22,10 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
  const ended=new Promise<void>(resolve=>{finish=resolve});
  const emit=(event:Record<string,unknown>)=>{if(!res.destroyed&&!res.writableEnded)res.write(JSON.stringify(event)+'\n');};
  const testId=config.verificationId;
- const progress=(step:VerificationStep)=>emit({type:'verification',step,messageId:store.state.testMessageId});
+ const progress=(step:VerificationStep)=>{
+  emit({type:'verification',step,messageId:store.state.testMessageId});
+  trace('heartbeat',{testStep:step,testMessageId:store.state.testMessageId});
+ };
  const retryCache=new Map<string,WAMessageContent>();
  let version:WAVersion|undefined,refreshed=false,delivered=false,finishTimer:ReturnType<typeof setTimeout>|undefined;
  const stop=(type:string,message:string,resetSession=false)=>{if(stopped)return;stopped=true;connected=false;outcome={type,message,...(resetSession?{resetSession:true}:{})};finish();};
@@ -158,7 +161,12 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
      if(testId&&(store.state.testMessageId||stopped||!connected))return;
      const result=await resolvePilotText(message,store.state.startedAt,testId?undefined:current.signalRepository?.lidMapping?.getPNForLID?.bind(current.signalRepository.lidMapping));
      const incoming=result.incoming;
-     if(testId&&(!incoming||incoming.unsupportedReply||!matchesTest(incoming.text,testId)))return;
+     if(testId&&(!incoming||incoming.unsupportedReply||!matchesTest(incoming.text,testId))){
+      if(incoming&&/^(prueba\s+)?astrea\s*$/i.test(incoming.text)){
+       emit({type:'activity',message:'Faltan las cuatro cifras. Envíe la frase completa que aparece junto al QR.'});
+      }
+      return;
+     }
      if(!incoming){
       const reasons={before_session:'El mensaje es anterior al inicio de esta recepción. Envíe uno nuevo.',invalid_timestamp:'La fecha del mensaje no es válida.',unsupported_content:'No se recibió contenido de usuario compatible. Envíe una frase de texto.',unresolved_sender:'WhatsApp no entregó un identificador válido de conversación privada.',own_or_missing_id:'Mensaje propio o sin identificador.',not_private:'Solo se atienden conversaciones privadas.'};
       // System and history packets are not messages from the user; do not flood the trace.
@@ -198,7 +206,7 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
    if(error instanceof AgentError)outcome={...outcome,type:'fatal',message:error.message};
    else if(outcome.type!=='fatal')outcome={type:'fatal',message:'El guardado de la sesión no terminó a tiempo. Los guardados anteriores se conservan; intente reanudar la recepción.'};
   }
-  trace('stopped',{detail:outcome.message,queued:store.state.inbox.length});await diagnostics.flush();
+  trace('stopped',{detail:outcome.message,queued:store.state.inbox.length,...(testId&&outcome.type==='complete'?{testComplete:true}:{})});await diagnostics.flush();
   await lease.release().catch(()=>{});
   // Rotate only after writes and lease release complete.
   emit(outcome);if(!res.writableEnded&&!res.destroyed)res.end();
