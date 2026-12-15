@@ -38,3 +38,7 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+
+/* Cursor de tooltip coherente con el tema oscuro (Recharts usa gris claro por defecto). */
+.recharts-rectangle.recharts-tooltip-cursor{fill:rgba(148,163,184,.12)}
+.recharts-curve.recharts-tooltip-cursor{stroke:#475569}

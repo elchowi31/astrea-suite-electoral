@@ -2,6 +2,7 @@ import {WorkspaceTools} from './WorkspaceTools';
 import {candidatePeople,filterElectoralBase,EMPTY_ELECTORAL_FILTERS,electoralNumber} from '../lib/electoralTeam';
 import { EditRecordButton } from './common/EditRecordButton';
 import { createRecordId } from '../lib/recordIds';
+import { CESAR_MUNICIPALITIES } from '../data/geography';
 import { FormSaveStatus, useFirestoreForm } from './FormSaveStatus';
 import React, { useState, useMemo } from 'react';
 import {
@@ -84,7 +85,7 @@ export const ElectoralHierarchyRollupView: React.FC<ElectoralHierarchyRollupView
   const [newVoterMun, setNewVoterMun] = useState(currentUser?.municipality || 'Astrea');
   const [newVoterSector, setNewVoterSector] = useState('');
   const [newVoterPollingStation, setNewVoterPollingStation] = useState('');
-  const [newVoterTable, setNewVoterTable] = useState<number>(1);
+  const [newVoterTable, setNewVoterTable] = useState<number>(0);
   const [newVoterLeaderId, setNewVoterLeaderId] = useState('');
   const [newVoterCandidateId, setNewVoterCandidateId] = useState('');
   const [newVoterSupportLevel, setNewVoterSupportLevel] = useState<1 | 2 | 3 | 4 | 5>(5);
@@ -128,6 +129,8 @@ export const ElectoralHierarchyRollupView: React.FC<ElectoralHierarchyRollupView
     });
     return Array.from(set);
   }, [allCandidates,allLeaders,allVoters,selectedDepartment]);
+  // Una organización nueva aún no tiene registros: el formulario ofrece el municipio del usuario y el catálogo del Cesar.
+  const voterMunicipalityOptions = useMemo(() => Array.from(new Set([...(currentUser?.municipality ? [currentUser.municipality] : []), ...municipalities, ...CESAR_MUNICIPALITIES])), [municipalities, currentUser?.municipality]);
 
   // Sector Breakdown (Veredas / Barrios)
   const sectorSummaries = useMemo<SectorVolumeSummary[]>(() => {
@@ -210,10 +213,9 @@ export const ElectoralHierarchyRollupView: React.FC<ElectoralHierarchyRollupView
   // Handle Submit New Voter
   const handleCreateVoter = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newVoterName.trim() || !newVoterDoc.trim() || !newVoterSector.trim() || !newVoterConsent) {
-      alert('Complete los datos obligatorios y confirme la autorización para el tratamiento de datos.');
-      return;
-    }
+    if (!newVoterName.trim() || !newVoterDoc.trim() || !newVoterSector.trim()) throw new Error('Complete nombre, documento y sector de la persona.');
+    if (!newVoterMun.trim()) throw new Error('Seleccione el municipio de la persona.');
+    if (!newVoterConsent) throw new Error('Confirme la autorización para el tratamiento de datos.');
 
     const assignedLeader = leaders.find(l => l.id === newVoterLeaderId);
     const assignedCandidate = candidates.find(c => c.id === newVoterCandidateId);
@@ -223,16 +225,16 @@ export const ElectoralHierarchyRollupView: React.FC<ElectoralHierarchyRollupView
       tenantId: currentUser?.tenantId || '',
       fullName: newVoterName.trim(),
       documentNumber: newVoterDoc.trim(),
-      phone: newVoterPhone.trim() || 'No registrada',
+      phone: newVoterPhone.trim(),
       department: assignedLeader?.department||assignedCandidate?.department||currentUser?.department||'',
       municipality: newVoterMun,
       sector: newVoterSector.trim(),
-      pollingStation: newVoterPollingStation.trim() || 'Puesto Cabecera Municipal',
-      tableNumber: Number(newVoterTable) || 1,
-      leaderId: newVoterLeaderId || (assignedLeader?.id || 'lider-general'),
-      leaderName: assignedLeader?.fullName || 'Líder Barrial Asignado',
-      candidateId: newVoterCandidateId || (assignedCandidate?.id || 'candidato-general'),
-      candidateName: assignedCandidate ? `${assignedCandidate.fullName} (${assignedCandidate.chamber})` : 'Candidato General',
+      pollingStation: newVoterPollingStation.trim(),
+      tableNumber: Number(newVoterTable) > 0 ? Math.round(Number(newVoterTable)) : 0,
+      leaderId: assignedLeader?.id || '',
+      leaderName: assignedLeader?.fullName || '',
+      candidateId: assignedCandidate?.id || '',
+      candidateName: assignedCandidate ? `${assignedCandidate.fullName} (${assignedCandidate.chamber})` : '',
       supportLevel: newVoterSupportLevel,
       requiresTransport: newVoterTransport,
       notes: newVoterNotes.trim(),
@@ -253,6 +255,7 @@ export const ElectoralHierarchyRollupView: React.FC<ElectoralHierarchyRollupView
     setNewVoterSector('');
     setNewVoterPollingStation('');
     setNewVoterNotes('');
+    setNewVoterTable(0);
     setNewVoterConsent(false);
   };
 
@@ -665,18 +668,18 @@ export const ElectoralHierarchyRollupView: React.FC<ElectoralHierarchyRollupView
                     </td>
 
                     <td className="p-3.5">
-                      <p className="text-xs text-slate-200">{voter.pollingStation}</p>
+                      <p className="text-xs text-slate-200">{voter.pollingStation || 'Puesto sin registrar'}</p>
                       <span className="text-[10px] px-2 py-0.5 bg-slate-800 border border-slate-700 rounded text-indigo-300 font-bold inline-block mt-0.5">
-                        Mesa #{voter.tableNumber}
+                        {voter.tableNumber > 0 ? `Mesa #${voter.tableNumber}` : 'Mesa sin registrar'}
                       </span>
                     </td>
 
                     <td className="p-3.5">
-                      <p className="font-medium text-slate-200">{voter.leaderName}</p>
+                      <p className={`font-medium ${voter.leaderName ? 'text-slate-200' : 'text-slate-500'}`}>{voter.leaderName || 'Sin líder asignado'}</p>
                     </td>
 
                     <td className="p-3.5">
-                      <p className="font-medium text-indigo-300">{voter.candidateName}</p>
+                      <p className={`font-medium ${voter.candidateName ? 'text-indigo-300' : 'text-slate-500'}`}>{voter.candidateName || 'Sin candidatura asignada'}</p>
                     </td>
 
                     <td className="p-3.5 text-center">
@@ -778,7 +781,7 @@ export const ElectoralHierarchyRollupView: React.FC<ElectoralHierarchyRollupView
                     onChange={(e) => setNewVoterMun(e.target.value)}
                     className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
                   >
-                    {municipalities.map(m => (
+                    {voterMunicipalityOptions.map(m => (
                       <option key={m} value={m}>{m}</option>
                     ))}
                   </select>
@@ -816,9 +819,10 @@ export const ElectoralHierarchyRollupView: React.FC<ElectoralHierarchyRollupView
                   <input
                     type="number"
                     min={1}
-                    max={100}
-                    value={newVoterTable}
-                    onChange={(e) => setNewVoterTable(Number(e.target.value))}
+                    max={999}
+                    placeholder="Sin registrar"
+                    value={newVoterTable || ''}
+                    onChange={(e) => setNewVoterTable(Number(e.target.value) || 0)}
                     className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
                   />
                 </div>

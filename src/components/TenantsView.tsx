@@ -126,7 +126,7 @@ export const TenantsView: React.FC<TenantsViewProps> = ({
 
   const handleCreateTenant = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!tenantName.trim()) return;
+    if (!tenantName.trim()) throw new Error('Escriba el nombre de la organización.');
 
     const newTenant: Tenant = {
       tenantId: generatedTenantId || `partido-${Date.now()}`,
@@ -155,7 +155,8 @@ export const TenantsView: React.FC<TenantsViewProps> = ({
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingTenant || !tenantName.trim()) return;
+    if (!editingTenant) throw new Error('Seleccione la organización que desea editar.');
+    if (!tenantName.trim()) throw new Error('Escriba el nombre de la organización.');
 
     const updated: Tenant = {
       ...editingTenant,
@@ -174,11 +175,7 @@ export const TenantsView: React.FC<TenantsViewProps> = ({
 
   const handleConfirmDelete = async () => {
     if (!tenantToDelete) return;
-    if (tenants.length <= 1) {
-      alert('Debe existir al menos un partido u organización activa en el sistema.');
-      setTenantToDelete(null);
-      return;
-    }
+    if (tenants.length <= 1) throw new Error('Debe existir al menos un partido u organización activa en el sistema.');
     if (onDeleteTenant) {
       await onDeleteTenant(tenantToDelete.tenantId);
     }
@@ -710,6 +707,7 @@ export const TenantsView: React.FC<TenantsViewProps> = ({
               </p>
             </div>
 
+            <FormSaveStatus saving={saving} error={saveError} />
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"

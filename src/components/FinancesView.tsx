@@ -361,7 +361,8 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
 
   const handleSaveDonor = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newDonorName.trim() || !newDonorDoc.trim() || !newDonorReceipt.trim() || !Number.isFinite(Number(newDonorAmount)) || Number(newDonorAmount) <= 0) return;
+    if (!newDonorName.trim() || !newDonorDoc.trim() || !newDonorReceipt.trim()) throw new Error('Complete nombre, documento y número de recibo del aporte.');
+    if (!Number.isFinite(Number(newDonorAmount)) || Number(newDonorAmount) <= 0) throw new Error('El valor del aporte debe ser mayor que cero.');
 
     const contribution: DonorContribution = {
       id: createRecordId(currentTenant.tenantId, generatedDonorDocId || 'aporte'),
