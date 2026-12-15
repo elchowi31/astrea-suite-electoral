@@ -8,8 +8,8 @@ import {dailyQuotaMessage} from '../lib/whatsappQuota.js';
 import {writeCheckpoint} from './firestoreCheckpoint.js';
 
 export type TabSession={id:string;key:string;resumeId:string};
-export type InboxItem={phone:string;senderKey?:string;quotedId?:string;jid:string;text:string;messageId:string;receivedAt?:number;sourceSentAt?:number;outgoingId?:string;unsupportedReply?:string;result?:{reply:string;requestId?:string}};
-export type SessionState={requests?:import('./whatsappRequestDelivery.js').RequestDeliveryState;version:1;receiptsVersion?:1;startedAt:number;resumeId?:string;creds:AuthenticationState['creds'];keys:Record<string,unknown>;conversations:Record<string,string>;inbox:InboxItem[];handled:string[];testMessageId?:string;testReplyId?:string;testSentAt?:number};
+export type InboxItem={phone:string;senderKey?:string;quotedId?:string;jid:string;text:string;messageId:string;receivedAt?:number;sourceSentAt?:number;outgoingId?:string;unsupportedReply?:string;result?:{reply:string;requestId?:string;requestIds?:string[]}};
+export type SessionState={requests?:import('./whatsappRequestDelivery.js').RequestDeliveryState;version:1;senderPhones?:Record<string,string>;receiptsVersion?:1;startedAt:number;resumeId?:string;creds:AuthenticationState['creds'];keys:Record<string,unknown>;conversations:Record<string,string>;inbox:InboxItem[];handled:string[];testMessageId?:string;testReplyId?:string;testSentAt?:number};
 export function validateTabSession(value:unknown):TabSession{
  const v=value as TabSession;
  if(!v||!/^\w{32}$/.test(v.id)||! /^[a-f0-9]{64}$/.test(v.key)||! /^[a-f0-9]{32}$/.test(v.resumeId))throw new AgentError('Actualice la plataforma para iniciar la conexión de WhatsApp.');

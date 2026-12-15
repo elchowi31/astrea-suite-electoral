@@ -35,7 +35,7 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
  const stop=(type:string,message:string,resetSession=false)=>{if(stopped)return;stopped=true;connected=false;outcome={type,message,...(resetSession?{resetSession:true}:{})};finish();};
  const incomplete=(message:string)=>stop('fatal',message+(config.resumeTrialIds?' Pulse «Retomar avisos de prueba» para volver a vincular.':requestTest?' Puede repetir la prueba de solicitudes.':testId?' Pulse «Probar con otro WhatsApp» para volver a vincular.':' Pulse «Generar QR» o «Generar código» para volver a vincular.'),true);
  const failed=(error:unknown)=>stop(error instanceof AgentError&&error.status===429?'retry':'fatal',error instanceof AgentError?error.message:'Se detuvo la recepción. Revise la conexión antes de continuar.');
- const intake=dependencies.intake||pilotIntake({...options,runId:options.session.id,conversations:store.state.conversations,saveCursor:store.save});
+ const intake=dependencies.intake||pilotIntake({...options,runId:options.session.id,conversations:store.state.conversations,senderPhones:store.state.senderPhones??={},saveCursor:store.save});
  const queue=(task:()=>Promise<void>)=>{work=work.then(task).catch(failed);};
  const diagnostics=(dependencies.createDiagnostics||createWhatsappDiagnostics)({...options,base});
  let diagnosticWarning=false,pairingTraced=false,beats=0;
@@ -120,19 +120,20 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
       catch(e){if(e instanceof AgentError&&e.status===400)item.result={reply:e.message};else throw e;}
      }
      const requestId=item.result.requestId;
-     if(!testId&&requestId&&requestId.startsWith('agent-'+options.uid+'-')&&!deliveries.tracks.some(r=>r.id===requestId)){
+     const requestIds=item.result.requestIds|| (requestId?[requestId]:[]);
+     for(const requestId of requestIds)if(!testId&&requestId&&requestId.startsWith('agent-'+options.uid+'-')&&!deliveries.tracks.some(r=>r.id===requestId)){
       const record=await readTrackedRequest(requestOptions,requestId);
       if(record&&record.whatsappUpdates?.[0]==='Pendiente')registerRequest(deliveries,requestId,record.resource,item.jid);
      }
      if(requestTest||requestId){
       item.outgoingId=nextId();
-      for(const row of deliveries.tracks)if(row.jid===item.jid&&!row.sent.length&&(requestTest||row.id===requestId))row.ids.Pendiente=item.outgoingId;
+      for(const row of deliveries.tracks)if(row.jid===item.jid&&!row.sent.length&&(requestTest||requestIds.includes(row.id)))row.ids.Pendiente=item.outgoingId;
      }
      await store.save();
      if(requestTest)publishRequests();
      trace('prepared',{detail:'Respuesta preparada; pendiente de envío.',reply:item.result.reply,queued:store.state.inbox.length});
     }
-    if(item.result.requestId){emit({type:'saved',requestId:item.result.requestId});trace('saved',{detail:'Solicitud confirmada y guardada en Firestore.',requestId:item.result.requestId});}
+    for(const requestId of item.result.requestIds||(item.result.requestId?[item.result.requestId]:[])){emit({type:'saved',requestId});trace('saved',{detail:'Solicitud confirmada y guardada en Firestore.',requestId});}
     if(testId){progress('stored');await options.checkActive();}
     if(stopped||!connected)break;
     try{

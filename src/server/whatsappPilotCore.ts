@@ -1,3 +1,5 @@
+import {whatsappLeader} from './whatsappLeader.js';
+import {whatsappCreated,whatsappRequestIds} from '../lib/whatsappIntake.js';
 import {astreaReplies,guidance,multipleRequests} from '../lib/astreaWhatsappPrompt.js';
 import {requestReference} from '../lib/requestReference.js';
 import {createHash,randomUUID} from 'node:crypto';
@@ -102,12 +104,19 @@ export function pilotLease(options:{base:string;token:string;phone:string;fetche
 }
 export const WHATSAPP_HELP=astreaReplies.ayuda;
 const normalizeCommand=(text:string)=>text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/[!¡?¿.,]+$/g,'');
-export function pilotIntake(options:{projectId:string;databaseId:string;token:string;uid:string;config:PilotConfig;runId:string;origin?:string;fetcher?:typeof fetch;checkActive:()=>Promise<void>;conversations?:Record<string,string>;saveCursor?:()=>Promise<void>}){
+export function pilotIntake(options:{projectId:string;databaseId:string;token:string;uid:string;config:PilotConfig;runId:string;origin?:string;fetcher?:typeof fetch;checkActive:()=>Promise<void>;conversations?:Record<string,string>;senderPhones?:Record<string,string>;saveCursor?:()=>Promise<void>}){
  const {config}=options;const conversations=options.conversations||{};
- return async(senderKey:string,messageId:string,text:string,verifiedPhone?:string)=>{
+ const identify=whatsappLeader({...options,tenantId:config.tenantId});
+ return async(senderKey:string,messageId:string,text:string,verifiedPhone?:string):Promise<{reply:string;requestId:string;requestIds?:string[]}>=>{
   await options.checkActive();
   if(!/^\d{8,15}$/.test(senderKey)&&!/^lid:[a-f0-9]{64}$/.test(senderKey))throw new AgentError('Identificador de conversación no válido.');
-  const phone=/^\d{8,15}$/.test(verifiedPhone||'')?verifiedPhone!:/^\d{8,15}$/.test(senderKey)?senderKey:'';
+  const suppliedPhone=/^\d{8,15}$/.test(verifiedPhone||'')?verifiedPhone!:/^\d{8,15}$/.test(senderKey)?senderKey:'';
+  if(suppliedPhone&&options.senderPhones&&options.senderPhones[senderKey]!==suppliedPhone){options.senderPhones[senderKey]=suppliedPhone;await options.saveCursor?.();}
+  const phone=suppliedPhone||options.senderPhones?.[senderKey]||'';
+  const verifiedNumber=phone;
+  const identity=await identify(verifiedNumber,messageId,text);
+  if(!identity.leader)return {reply:identity.reply!,requestId:''};
+  const senderLeader=identity.leader;text=identity.text||text;
   const command=normalizeCommand(text);
   const answer=guidance(command);
   if(answer)return {reply:answer,requestId:''};
@@ -122,20 +131,21 @@ export function pilotIntake(options:{projectId:string;databaseId:string;token:st
   const saveConversation=async()=>{conversations[senderKey]=conversationId;if(phone)conversations[phone]=conversationId;await options.saveCursor?.();};
   if(conversations[senderKey]!==conversationId||(phone&&conversations[phone]!==conversationId))await saveConversation();
   const senderNote=phone?`Remitente +${phone}`:`Remitente con identificador privado de WhatsApp; teléfono no compartido. Referencia ${senderKey.slice(-12)}`;
-  const backend=createAgentBackend({...options,notifyWhatsapp:true,tenantId:config.tenantId,leaderIds:[config.leaderId],eventIds:[config.eventId],requestNotes:`WHATSAPP · ${senderNote}. Registro recibido durante una sesión autorizada por ${options.uid}. Pendiente de revisión por coordinación.`});
+  const backend=createAgentBackend({...options,notifyWhatsapp:true,whatsappIntake:true,senderPhone:verifiedNumber,tenantId:config.tenantId,leaderIds:[senderLeader.id],eventIds:[config.eventId],requestNotes:`WHATSAPP · ${senderNote}. Solicitante: ${senderLeader.fullName}. Recibida por el canal de la organización. Pendiente de revisión por coordinación.`});
   const turn={conversationId,messageId,revision:0,action:'resume' as const};
   let current=await backend.turn(turn);
-  if(current.conversation.status==='submitted'&&statusQuery){
-   const id=current.conversation.requestId;
-   const currentStatus=await backend.requestStatus(id,conversationId);
-   return {reply:currentStatus?requestReference(id)+' · '+currentStatus+'\n'+astreaReplies[currentStatus]:astreaReplies.consulta,requestId:''};
+  if(current.conversation.revision&&current.conversation.draft.leaderId!==senderLeader.id){
+   conversationId=createHash('sha256').update(initial+':leader:'+senderLeader.id).digest('hex');await saveConversation();current=await backend.turn({...turn,conversationId});
   }
-  if(current.conversation.status==='submitted'&&command!=='nueva solicitud')return {reply:requestClosedReply(current.conversation.requestId),requestId:''};
+  if(current.conversation.status==='submitted'&&statusQuery){
+   const ids=whatsappRequestIds(current.conversation);
+   const statuses=await Promise.all(ids.map((id,index)=>backend.requestStatus(id,conversationId,index)));
+   return {reply:ids.map((id,index)=>statuses[index]?requestReference(id)+' · '+statuses[index]+'\n'+astreaReplies[statuses[index]!]:astreaReplies.consulta).join('\n\n'),requestId:''};
+  }
+  if(current.conversation.status==='submitted'&&command!=='nueva solicitud')return {reply:whatsappCreated(current.conversation,true),requestId:''};
   if(help)return {reply:WHATSAPP_HELP,requestId:''};
   if(current.conversation.status==='human'&&command!=='cancelar')return {reply:'Esta conversación está pausada para atención manual. Para reiniciar el formulario escriba «cancelar» y después «nueva solicitud». Aún no se ha enviado aviso a un coordinador.',requestId:''};
   if(statusQuery||command==='continuar')return {reply:current.reply||WHATSAPP_HELP,requestId:''};
-  if(['review','draft'].includes(current.conversation.status)&&/^(?:corregir|editar|quiero corregir|no,? son |cambiar cantidad)/.test(command))return {reply:astreaReplies.corregir,requestId:''};
-  if(!current.conversation.draft.resource&&multipleRequests(command))return {reply:astreaReplies.mixta,requestId:''};
   if(['submitted','cancelled'].includes(current.conversation.status)){
    if(command!=='nueva solicitud')return {reply:'Borrador cancelado. Escriba «nueva solicitud».',requestId:''};
    conversationId=createHash('sha256').update(`${initial}:${messageId}`).digest('hex');
@@ -144,11 +154,11 @@ export function pilotIntake(options:{projectId:string;databaseId:string;token:st
    text='hola';
   }
   if(!current.conversation.revision){
-   const patch:AgentDraft={leaderId:config.leaderId,eventId:config.eventId,municipality:config.municipality,unitCost:0,direction:'Ida'};
+   const patch:AgentDraft={leaderId:senderLeader.id,eventId:config.eventId,municipality:config.municipality,unitCost:0,direction:'Ida'};
    current=await backend.turn({...turn,conversationId,messageId:`init-${messageId}`,action:'edit',patch});
   }
   const result=await backend.turn({...turn,conversationId,revision:current.conversation.revision,action:command==='cancelar'?'cancel':'message',text});
-  return {reply:result.conversation.requestId?requestCreatedReply(result.conversation.requestId):result.reply,requestId:result.conversation.requestId};
+  return {reply:result.reply,requestId:result.conversation.requestId,...(result.conversation.status==='submitted'?{requestIds:whatsappRequestIds(result.conversation)}:{})};
  };
 }
 

@@ -1,3 +1,5 @@
+import {leaderWhatsapp} from '../lib/leaderWhatsapp.js';
+import {advanceWhatsapp,whatsappItems,whatsappRequestIds} from '../lib/whatsappIntake.js';
 import { AgentError, advanceAgent, agentRequest, validateAgentTurn, question, type AgentContext, type AgentConversation, type AgentTurn } from '../lib/requestAgent.js';
 
 import {dailyWriteLimit,dailyQuotaMessage} from '../lib/whatsappQuota.js';
@@ -19,7 +21,7 @@ function decode(v:Value):any{
   if('integerValue'in v)return Number(v.integerValue);if('doubleValue'in v)return v.doubleValue;
   if(v.mapValue)return decodeFields(v.mapValue.fields);if(v.arrayValue)return (v.arrayValue.values||[]).map(decode);return null;
 }
-export function createAgentBackend(options:{projectId:string;databaseId:string;token:string;uid:string;tenantId:string;origin?:string;fetcher?:typeof fetch;requestNotes?:string;leaderIds?:string[];eventIds?:string[];whatsappTestId?:string;notifyWhatsapp?:boolean}){
+export function createAgentBackend(options:{projectId:string;databaseId:string;token:string;uid:string;tenantId:string;origin?:string;fetcher?:typeof fetch;requestNotes?:string;leaderIds?:string[];eventIds?:string[];whatsappTestId?:string;notifyWhatsapp?:boolean;whatsappIntake?:boolean;senderPhone?:string}){
   const {uid,tenantId,token}=options;const request=options.fetcher||fetch;
   const root=`projects/${options.projectId}/databases/${options.databaseId}/documents`;
   const base=`${options.origin||'https://firestore.googleapis.com'}/v1/${root}`;
@@ -53,12 +55,12 @@ export function createAgentBackend(options:{projectId:string;databaseId:string;t
     const rows=await call(':runQuery',{structuredQuery:{from:[{collectionId}],where:{fieldFilter:{field:{fieldPath:'tenantId'},op:'EQUAL',value:{stringValue:tenantId}}},select:{fields:['id',label,'status','tenantId'].map(fieldPath=>({fieldPath}))},limit:500}});
     return (rows||[]).filter((r:any)=>r.document).map((r:any)=>decodeFields(r.document.fields)).filter((r:any)=>r.tenantId===tenantId&&r.id&&r[label]&&!['Cancelado','Finalizado'].includes(r.status)).map((r:any)=>({id:r.id,name:r[label]}));
   }
-  async function turn(input:AgentTurn){
+  async function turn(input:AgentTurn):Promise<{conversation:AgentConversation;context:AgentContext;reply:string;verified:boolean;duplicate?:boolean;requestIds?:string[]}>{
     validateAgentTurn(input);
     const [leaders,events]=await Promise.all([catalog('lideres','fullName',options.leaderIds),catalog('jornadas_operativas','name',options.eventIds)]);
     const context:AgentContext={uid,tenantId,leaders:options.leaderIds?leaders.filter(l=>options.leaderIds!.includes(l.id)):leaders,events:options.eventIds?events.filter(e=>options.eventIds!.includes(e.id)):events};
-    const makeRequest=(c:AgentConversation)=>{
-      const request=agentRequest(c);
+    const makeRequest=(c:AgentConversation,index=0)=>{
+      const request=agentRequest(options.whatsappIntake?{...c,draft:whatsappItems(c)[index],requestId:whatsappRequestIds(c)[index]}:c);
       if(options.whatsappTestId){
        if(!/^wa-test-[a-f0-9]{32}$/.test(options.whatsappTestId)||request.amount!==0||request.unitCost!==0||request.quantity!==1)throw new AgentError('Revise la solicitud de prueba.');
        request.whatsappTestId=options.whatsappTestId;
@@ -71,8 +73,11 @@ export function createAgentBackend(options:{projectId:string;databaseId:string;t
     async function verifySubmitted(conversation:AgentConversation){
       if(conversation.status!=='submitted')return;
       if(conversation.requestId!==`agent-${uid}-${conversation.id}`)throw new AgentError('El radicado no corresponde a la conversación.',409);
-      const record=await read(`solicitudes_recursos/${conversation.requestId}`);
-      if(!record||record.tenantId!==tenantId||record.createdBy!==uid)throw new AgentError('No se encontró la solicitud guardada. Se requiere revisión.',409);
+      const ids=options.whatsappIntake?whatsappRequestIds(conversation):[conversation.requestId];
+      for(const id of ids){
+       const record=await read(`solicitudes_recursos/${id}`);
+       if(!record||record.id!==id||record.tenantId!==tenantId||record.createdBy!==uid)throw new AgentError('No se encontró la solicitud guardada. Se requiere revisión.',409);
+      }
     }
     if(input.action==='resume'){
       const conversation=advanceAgent(await read(path) as AgentConversation|undefined,input,context);
@@ -92,23 +97,26 @@ export function createAgentBackend(options:{projectId:string;databaseId:string;t
         const saved=await read(path) as AgentConversation|undefined;
         if(!saved||saved.ownerUid!==uid||saved.tenantId!==tenantId)throw new AgentError('Conversación no disponible.',409);
         await verifySubmitted(saved);
-        return {conversation:saved,context,reply:saved.messages.at(-1)?.text||'',verified:true,duplicate:true};
+        return {conversation:saved,context,reply:saved.messages.at(-1)?.text||'',verified:true,duplicate:true,...(options.whatsappIntake&&saved.status==='submitted'?{requestIds:whatsappRequestIds(saved)}:{})};
       }
-      const conversation=advanceAgent(previous,input,context);
-      const writes:any[]=[];
+      const conversation=options.whatsappIntake?advanceWhatsapp(previous,input,context):advanceAgent(previous,input,context);
+      const writes:any[]=[];const verifiedPaths=new Set<string>();
       const write=(p:string,data:Record<string,any>,currentDocument:Record<string,unknown>)=>writes.push({update:{name:`${root}/${p}`,fields:encodeFields(data)},currentDocument});
       if(conversation.status==='submitted'){
-        const record=makeRequest(conversation);
+        for(let index=0;index<(options.whatsappIntake?whatsappItems(conversation).length:1);index++){
+        const record=makeRequest(conversation,index);
         const leaderPath=`lideres/${record.leaderId}`,leader=await snapshot(leaderPath);
         if(leader.data?.tenantId!==tenantId)throw new AgentError('El responsable ya no está disponible.');
-        writes.push({verify:`${root}/${leaderPath}`,currentDocument:leader.precondition});
+        if(options.senderPhone&&(leader.data?.recordKind==='whatsapp-operator'||leader.data?.active===false||['Inactivo','Bloqueado','Retirado'].includes(leader.data?.status)||leaderWhatsapp(leader.data?.phone)!==options.senderPhone))throw new AgentError('El WhatsApp del líder cambió o su registro ya no está habilitado. Coordinación debe revisar la ficha.',409);
+        if(!verifiedPaths.has(leaderPath)){writes.push({verify:`${root}/${leaderPath}`,currentDocument:leader.precondition});verifiedPaths.add(leaderPath);}
         if(record.eventId){
           const eventPath=`jornadas_operativas/${record.eventId}`,event=await snapshot(eventPath);
           if(event.data?.tenantId!==tenantId||['Cancelado','Finalizado'].includes(event.data.status))throw new AgentError('La jornada ya no está activa.');
-          writes.push({verify:`${root}/${eventPath}`,currentDocument:event.precondition});
+          if(!verifiedPaths.has(eventPath)){writes.push({verify:`${root}/${eventPath}`,currentDocument:event.precondition});verifiedPaths.add(eventPath);}
         }
         write(`solicitudes_recursos/${record.id}`,record,{exists:false});
         write(`auditoria/${record.id}`,{id:record.id,tenantId,actorId:uid,entity:'solicitudes_recursos',entityId:record.id,action:'create',metadata:{source:'request-agent',conversationId:conversation.id},createdAt:record.createdAt},{exists:false});
+       }
       }
       write(path,conversation,current.precondition);
       write(receiptPath,{messageId:input.messageId,revision:conversation.revision,createdAt:conversation.updatedAt,tenantId,ownerUid:uid},{exists:false});
@@ -131,15 +139,17 @@ export function createAgentBackend(options:{projectId:string;databaseId:string;t
       const saved=await read(path) as AgentConversation|undefined;
       if(!saved||saved.revision<conversation.revision)throw new AgentError('No se pudo verificar el guardado. Reintente el mismo mensaje.',503);
       if(conversation.status==='submitted'){
-        const savedRequest=await read(`solicitudes_recursos/${conversation.requestId}`),expected=makeRequest(conversation);
-        if(!savedRequest||Object.entries(expected).some(([k,v])=>JSON.stringify(savedRequest[k])!==JSON.stringify(v)))throw new AgentError('El guardado requiere revisión. No se confirma la solicitud.',503);
+        for(let index=0;index<(options.whatsappIntake?whatsappItems(conversation).length:1);index++){
+         const expected=makeRequest(conversation,index),savedRequest=await read(`solicitudes_recursos/${expected.id}`);
+         if(!savedRequest||Object.entries(expected).some(([k,v])=>JSON.stringify(savedRequest[k])!==JSON.stringify(v)))throw new AgentError('El guardado requiere revisión. No se confirma la solicitud.',503);
+        }
       }
-      return {conversation:saved,context,reply:saved.messages.at(-1)?.text||'',verified:true};
+      return {conversation:saved,context,reply:saved.messages.at(-1)?.text||'',verified:true,...(options.whatsappIntake&&saved.status==='submitted'?{requestIds:whatsappRequestIds(saved)}:{})};
     }
     throw new AgentError('La conversación cambió. Reintente el mismo mensaje.',409);
   }
-  async function requestStatus(id:string,conversationId:string):Promise<'Pendiente'|'Aprobada'|'Rechazada'|'Entregada'|undefined>{
-    if(id!=='agent-'+uid+'-'+conversationId||!/^[\w-]{8,100}$/.test(conversationId))return;
+  async function requestStatus(id:string,conversationId:string,index=0):Promise<'Pendiente'|'Aprobada'|'Rechazada'|'Entregada'|undefined>{
+    if(!Number.isInteger(index)||index<0||index>=8||id!=='agent-'+uid+'-'+conversationId+(index?'-'+(index+1):'')||!/^[\w-]{8,100}$/.test(conversationId))return;
     try{
      const row=await read('solicitudes_recursos/'+id);
      if(row?.id===id&&row.tenantId===tenantId&&row.createdBy===uid&&!row.whatsappTestId&&['Pendiente','Aprobada','Rechazada','Entregada'].includes(row.status))return row.status;
