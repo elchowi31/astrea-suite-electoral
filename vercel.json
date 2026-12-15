@@ -8,6 +8,7 @@
     {"source":"/api/whatsapp/pilot","destination":"/api/whatsapp-pilot"},
     {"source":"/api/whatsapp/cloud","destination":"/api/whatsapp-cloud"},
     {"source":"/api/integrations/sorteapp/reward-entries","destination":"/api/sorteapp-rewards"},
+    {"source":"/instalar","destination":"/instalar.html"},
     {
       "source": "/api/:path*",
       "destination": "/api/index"
@@ -61,7 +62,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-eval' blob: https://*.googleapis.com https://*.gstatic.com https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.gstatic.com https://*.google.com https://router.project-osrm.org https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com; frame-src https://*.google.com https://*.firebaseapp.com; font-src 'self' data: https://fonts.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-eval' blob: https://*.googleapis.com https://*.gstatic.com https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; connect-src 'self' https://api.github.com https://*.googleapis.com https://*.gstatic.com https://*.google.com https://router.project-osrm.org https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com; frame-src https://*.google.com https://*.firebaseapp.com; font-src 'self' data: https://fonts.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
         }
       ]
     }

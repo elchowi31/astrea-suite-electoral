@@ -24,10 +24,15 @@ export default defineConfig(() => {
     },
     build: {
       rollupOptions: {
+        // /instalar es una página pública y liviana, separada de la app principal.
+        input: { main: path.resolve(__dirname, 'index.html'), instalar: path.resolve(__dirname, 'instalar.html') },
         output: {
           manualChunks(id) {
+            if (id.includes('commonjsHelpers')) return 'cjs-helpers';
             if (!id.includes('node_modules')) return undefined;
             if (id.includes('/xlsx/')) return 'spreadsheet-import';
+            // La página /instalar solo necesita el generador de QR, sin React ni el resto de la app.
+            if (id.includes('/qrcode/') || id.includes('/dijkstrajs/')) return 'qrcode';
             if (id.includes('firebase')) return 'firebase';
             if (id.includes('recharts')) return 'charts';
             if (id.includes('@vis.gl/react-google-maps')) return 'maps';

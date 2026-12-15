@@ -1,0 +1,157 @@
+name: Publicar app Android
+# Compila, firma y publica el APK como versión de GitHub. La página /instalar siempre apunta a la más reciente.
+# La firma vive en secretos del repositorio (scripts/android-ci-secrets.ps1 los carga desde el equipo que la guarda).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'android/**'
+      - 'public/**'
+      - 'resources/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'capacitor.config.ts'
+      - 'vite.config.ts'
+      - 'buildOfflineApp.ts'
+      - 'firebase-applet-config.json'
+      - 'scripts/setup-android.mjs'
+      - '.github/workflows/android-release.yml'
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'capacitor.config.ts'
+      - 'scripts/setup-android.mjs'
+      - '.github/workflows/android-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # Huella SHA-256 del certificado con que se firmaron las versiones 1.x. Si cambia, los celulares no podrían actualizar.
+  EXPECTED_CERT_SHA256: 7a152cecbf2f551b90aa4cdb94e967926ec19b71ebafc227711b87501f119b96
+jobs:
+  # En un PR solo se comprueba que Android compile (sin firma ni publicación).
+  verify:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:android
+      - name: Compilar APK de prueba
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon --console=plain
+  publish:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Revisar la firma configurada
+        id: signing
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Falta la firma de Android en los secretos del repositorio. Ejecute scripts/android-ci-secrets.ps1 en el equipo que guarda la firma. No se publicó ninguna versión."
+            echo "### No se publicó la app: falta la firma. Ejecute \`scripts/android-ci-secrets.ps1\` una vez." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.signing.outputs.ready == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - if: steps.signing.outputs.ready == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: npm
+      - if: steps.signing.outputs.ready == 'true'
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - if: steps.signing.outputs.ready == 'true'
+        run: npm ci --no-audit --no-fund
+      - name: Compilar la web para Android
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          VITE_GOOGLE_MAPS_PLATFORM_KEY: ${{ secrets.VITE_GOOGLE_MAPS_PLATFORM_KEY }}
+          VITE_GOOGLE_MAPS_MAP_ID: ${{ secrets.VITE_GOOGLE_MAPS_MAP_ID }}
+          VITE_SATELLITE_TILE_URL: ${{ secrets.VITE_SATELLITE_TILE_URL }}
+          VITE_STREET_TILE_URL: ${{ secrets.VITE_STREET_TILE_URL }}
+        run: npm run build:android
+      - name: Compilar y firmar el APK
+        if: steps.signing.outputs.ready == 'true'
+        id: build
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/astrea-release.jks"
+          printf '%s' "$KEYSTORE" | base64 -d > "$keystore"
+          {
+            echo "storeFile=$keystore"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > android/keystore.properties
+          # La 1.3.3 usó versionCode 15; cada publicación automática sube el número.
+          code=$((100 + RUN_NUMBER))
+          name="1.4.$RUN_NUMBER"
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --console=plain -PastreaVersionCode="$code" -PastreaVersionName="$name"
+          rm -f keystore.properties "$keystore"
+          echo "version=$name" >> "$GITHUB_OUTPUT"
+      - name: Verificar firma
+        if: steps.signing.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$tools/apksigner" verify --print-certs "$apk" | tee "$RUNNER_TEMP/certs.txt"
+          if ! grep -qi "certificate SHA-256 digest: $EXPECTED_CERT_SHA256" "$RUNNER_TEMP/certs.txt"; then
+            echo "::error::El APK no está firmado con la clave de las versiones anteriores; los celulares no podrían actualizar. Revise los secretos de firma."
+            exit 1
+          fi
+          mkdir -p release
+          cp "$apk" release/Astrea-Suite-release.apk
+          (cd release && sha256sum Astrea-Suite-release.apk > Astrea-Suite-release.apk.sha256)
+      - name: Publicar versión
+        if: steps.signing.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          notes="Publicación automática desde ${GITHUB_SHA::7}. Instálela desde https://astrea-suite-electoral.vercel.app/instalar"
+          gh release create "v$VERSION" release/Astrea-Suite-release.apk release/Astrea-Suite-release.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Astrea Suite Electoral $VERSION" --notes "$notes" --latest
+          echo "### Publicada Astrea $VERSION" >> "$GITHUB_STEP_SUMMARY"
+          echo "Página de instalación: https://astrea-suite-electoral.vercel.app/instalar" >> "$GITHUB_STEP_SUMMARY"

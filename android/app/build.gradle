@@ -11,8 +11,9 @@ android {
         applicationId "co.proyectosconenergia.astrea"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 15
-        versionName "1.3.3"
+        // La publicación automática (.github/workflows/android-release.yml) entrega versiones mayores con -PastreaVersionCode.
+        versionCode((project.findProperty('astreaVersionCode') ?: '15') as Integer)
+        versionName((project.findProperty('astreaVersionName') ?: '1.3.3') as String)
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
