@@ -2,10 +2,10 @@ export type VerificationStep='received'|'stored'|'sent'|'delivered';
 export type WhatsappVerification={id:string;phrase:string;messageId?:string;step?:VerificationStep};
 // The digits only select an isolated message. They never authenticate a user.
 export const testPhrase=(id:string)=>'Astrea '+String(parseInt(id.slice(-8),16)%10000).padStart(4,'0');
-export function testChatUrl(phone:string,id:string){
+export function testChatUrl(phone:string,id:string,requests=false){
  const number=phone.replace(/[+\s()-]/g,'');
  if(!/^\d{8,15}$/.test(number)||!/^wa-test-[a-f0-9]{32}$/.test(id))return '';
- return 'https://wa.me/'+number+'?text='+encodeURIComponent(testPhrase(id));
+ return 'https://wa.me/'+number+'?text='+encodeURIComponent(testPhrase(id)+(requests?' transporte comida publicidad':''));
 }
 export function matchesTest(text:string,id:string){
  if(!/^wa-test-[a-f0-9]{32}$/.test(id))return false;

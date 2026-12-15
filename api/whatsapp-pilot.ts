@@ -33,7 +33,8 @@ export default async function handler(req:IncomingMessage,res:ServerResponse){
   };
   await checkActive();
   const session=validateTabSession(body.session);
-  if(config.verificationId && (process.env.VERCEL_ENV!=='production'||config.verificationId!=='wa-test-'+session.resumeId)){
+  const test=config.requestTestId||config.verificationId;
+  if(test && (process.env.VERCEL_ENV!=='production'||test!=='wa-test-'+session.resumeId)){
    throw new AgentError('Inicie la prueba desde la aplicación de Astrea en producción.',403);
   }
   const pairingMode=body.pairingMode??'code';if(pairingMode!=='qr'&&pairingMode!=='code')throw new AgentError('Elija vinculación por QR o código.');

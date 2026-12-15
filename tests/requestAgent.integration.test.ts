@@ -8,6 +8,8 @@ import {createAgentBackend} from '../src/server/requestAgent';
 import type {AgentTurn} from '../src/lib/requestAgent';
 import {pilotIntake,pilotLease,resolvePilotText} from '../src/server/whatsappPilotCore';
 import {loadWhatsappSession} from '../src/server/whatsappSessionStore';
+import {newDeliveryState,requestTrial,readTrackedRequest} from '../src/server/whatsappRequestDelivery';
+import {trialPhrase} from '../src/lib/whatsappRequests';
 const enabled=process.env.ASTREA_AGENT_EMULATOR==='true';
 test('Agent REST API: Firestore transactions, rules, reload, deduplication and tenant isolation',{skip:!enabled,timeout:120000},async t=>{
  assert.equal(process.env.GCLOUD_PROJECT,'demo-astrea');
@@ -300,6 +302,30 @@ test('Agent REST API: Firestore transactions, rules, reload, deduplication and t
     assert.notEqual(checkpoint.state.conversations[incoming.senderKey],conversationId);
     assert.equal(checkpoint.state.conversations[incoming.senderKey],checkpoint.state.conversations['573008888888']);
    }finally{clearTimeout(timer!);unsubscribe();}
+  });
+  await t.test('WhatsApp confirms three isolated zero-value resources and survives replay of the same confirmation',async()=>{
+   const origin='http://127.0.0.1:8088',base=origin+'/v1/projects/demo-astrea/databases/(default)/documents';
+   const config={tenantId,leaderId:'agent-leader',eventId:'agent-event',phone:'573000000000',municipality:'Astrea',requestTestId:'wa-test-'+'c'.repeat(32)};
+   const opts={...a,origin,base,projectId:'demo-astrea',databaseId:'(default)',config};
+   const state=newDeliveryState();
+   const item={jid:'100123@lid',phone:'',text:trialPhrase(config.requestTestId),messageId:'a'.repeat(64)};
+   await requestTrial(opts,state,item);
+   assert.equal(state.tracks.length,0);
+   const checkpoint=structuredClone(state);
+   const confirmation={...item,text:'confirmar',messageId:'b'.repeat(64)};
+   const reply=await requestTrial(opts,state,confirmation);
+   assert.equal(state.tracks.length,3);
+   const replay=await requestTrial(opts,checkpoint,confirmation);
+   assert.equal(reply.reply,replay.reply);
+   assert.equal(new Set(state.tracks.map(t=>t.id)).size,3);
+   for(const tracked of state.tracks){
+    const row=await readTrackedRequest(opts,tracked.id);
+    assert.equal(row?.whatsappTestId,config.requestTestId);
+    assert.equal(row?.amount,0);
+    assert.equal(row?.status,'Pendiente');
+    assert.deepEqual(row?.whatsappUpdates,['Pendiente']);
+    assert.ok(reply.reply.includes(requestReference(tracked.id)));
+   }
   });
   await t.test('draft and receipt reads respect profile revocation, tenant changes and admin claims',async()=>{
    const db=env.authenticatedContext(a.uid,{email:'agent@test.invalid'}).firestore();

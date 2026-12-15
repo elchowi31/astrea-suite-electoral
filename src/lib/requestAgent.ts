@@ -1,3 +1,4 @@
+import {astreaDescription,astreaReplies} from './astreaWhatsappPrompt.js';
 import { requestReference } from './requestReference.js';
 import { RESOURCE_CATALOG, TRANSPORT_RESOURCE, validateRequest, type ResourceRequest } from './operations.js';
 
@@ -56,21 +57,21 @@ export function missingField(d:AgentDraft):keyof AgentDraft|undefined {
 }
 export function question(d:AgentDraft,c:AgentContext):string {
   switch(missingField(d)){
-    case 'resource':return '¿Qué necesita? Puede escribir «Necesito 20 almuerzos», «Transporte para 8 personas» o elegir un recurso en la ficha.';
+    case 'resource':return astreaReplies.faltante;
     case 'quantity':return '¿Qué cantidad necesita? Escriba solo el número.';
     case 'municipality':return '¿En qué municipio se necesita el recurso?';
-    case 'description':return d.resource===TRANSPORT_RESOURCE?'Indique origen, destino, fecha y hora de recogida, y si necesita regreso. Incluya cualquier ayuda de movilidad que deba prever coordinación.':['Alimentación','Refrigerios e hidratación'].includes(d.resource||'')?'Indique lugar, fecha y hora de entrega, y cualquier requisito de alimentación.':d.resource==='Combustible'?'Indique el tipo de combustible, vehículo o equipo, lugar y fecha en que se necesita.':'Describa el recurso, el lugar y la fecha en que lo necesita para el evento.';
+    case 'description':return astreaDescription(d.resource||'');
     case 'leaderId':return c.leaders.length?`Seleccione el responsable en la ficha o escriba su nombre exacto: ${c.leaders.slice(0,12).map(l=>l.name).join('; ')}.`:'No hay líderes disponibles. Registre primero al responsable en la plataforma.';
     case 'eventId':return c.events.length?`Seleccione la jornada en la ficha o escriba su nombre exacto: ${c.events.slice(0,12).map(e=>e.name).join('; ')}.`:'No hay jornadas activas. Cree una jornada antes de solicitar transporte.';
     case 'unitCost':return '¿Cuál es el costo unitario estimado en pesos? Escriba 0 si aún no tiene cotización.';
-    default:return `Revise antes de guardar:\n${d.resource}: ${d.quantity}\nMunicipio: ${d.municipality}\nResponsable: ${c.leaders.find(l=>l.id===d.leaderId)?.name||''}\nJornada: ${c.events.find(e=>e.id===d.eventId)?.name||'Operación general'}\nDescripción: ${d.description}\nSentido: ${d.direction||'Ida'}\nCosto unitario: ${d.unitCost} COP · total estimado: ${Math.round(d.quantity!*d.unitCost!)} COP\nSi todo está correcto, responde «sí, confirmo» o pulsa «Confirmar y guardar». La petición quedará pendiente de revisión por coordinación.`;
+    default:return `Revise antes de guardar:\n${d.resource}: ${d.quantity}\nMunicipio: ${d.municipality}\nResponsable: ${c.leaders.find(l=>l.id===d.leaderId)?.name||''}\nJornada: ${c.events.find(e=>e.id===d.eventId)?.name||'Operación general'}\nDescripción: ${d.description}${d.resource===TRANSPORT_RESOURCE?'\nSentido de viaje · '+(d.direction||'Ida'):''}\nCosto unitario: ${d.unitCost} COP · total estimado: ${Math.round(d.quantity!*d.unitCost!)} COP\nSi todo está correcto, responde «sí, confirmo» o pulsa «Confirmar y guardar». La petición quedará pendiente de revisión por coordinación.`;
   }
 }
 export function parseMessage(text:string,d:AgentDraft,c:AgentContext):AgentDraft {
   const n=normalize(text),next={...d},field=missingField(d);
   if(field==='resource'){
     const exact=RESOURCE_CATALOG.find(r=>normalize(r.name)===n);
-    const resource=exact?.name||(/almuerzo|desayuno|cena|comida|alimentacion|raciones/.test(n)?'Alimentación':/refrigerio|merienda|hidratacion|agua/.test(n)?'Refrigerios e hidratación':/transporte|pasajero|cupos/.test(n)?TRANSPORT_RESOURCE:/combustible|gasolina|diesel|acpm|galones/.test(n)?'Combustible':/uniforme/.test(n)?'Uniformes del equipo':/camiseta/.test(n)?'Camisetas para asistentes':/sonido|tarima/.test(n)?'Sonido, tarima y evento':/sillas|mesas|mobiliario/.test(n)?'Sede y mobiliario':/montaje|avanzada/.test(n)?'Avanzada y montaje':/senalizacion|impresos/.test(n)?'Impresos y señalización':undefined);
+    const resource=exact?.name||(/almuerzo|desayuno|cena|comida|alimentacion|raciones/.test(n)?'Alimentación':/refrigerio|merienda|hidratacion|agua/.test(n)?'Refrigerios e hidratación':/transporte|pasajero|cupos/.test(n)?TRANSPORT_RESOURCE:/\b(?:publicidad|publicitario|publicitaria|publicitarios|publicitarias|anuncios?|pauta|vallas?|pendones?)\b/.test(n)?'Publicidad y medios':/combustible|gasolina|diesel|acpm|galones/.test(n)?'Combustible':/uniforme/.test(n)?'Uniformes del equipo':/camiseta/.test(n)?'Camisetas para asistentes':/sonido|tarima/.test(n)?'Sonido, tarima y evento':/sillas|mesas|mobiliario/.test(n)?'Sede y mobiliario':/montaje|avanzada/.test(n)?'Avanzada y montaje':/senalizacion|impresos/.test(n)?'Impresos y señalización':undefined);
     if(resource){next.resource=resource;const q=n.match(/\b(\d+(?:[.,]\d+)?)\b/);if(q)next.quantity=Number(q[1].replace(',','.'));}
   }else if(field==='quantity'||field==='unitCost'){
     if(!/^\d+(?:[.,]\d+)?$/.test(n))throw new AgentError('Escriba un número sin separadores de miles, por ejemplo 15000.');

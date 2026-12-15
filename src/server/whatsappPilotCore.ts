@@ -1,3 +1,5 @@
+import {astreaReplies,guidance,multipleRequests} from '../lib/astreaWhatsappPrompt.js';
+import {requestReference} from '../lib/requestReference.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {AgentError,requestCreatedReply,requestClosedReply,type AgentDraft} from '../lib/requestAgent.js';
 import {canonicalSender} from '../../integrations/claude-kit/astrea-adapter.js';
@@ -5,11 +7,15 @@ import {createAgentBackend,decodeFields,encodeFields} from './requestAgent.js';
 import {writeCheckpoint} from './firestoreCheckpoint.js';
 
 export const PILOT_SECONDS=240;
-export type PilotConfig={phone:string;tenantId:string;leaderId:string;eventId:string;municipality:string;verificationId?:string};
+export type PilotConfig={phone:string;tenantId:string;leaderId:string;eventId:string;municipality:string;verificationId?:string;requestTestId?:string};
 export function validatePilotConfig(body:Record<string,unknown>):PilotConfig{
  const phone=String(body.phone||'').replace(/[+\s()-]/g,'');
  if(!/^\d{8,15}$/.test(phone))throw new AgentError('Incluya el indicativo del país y el número de WhatsApp.');
  const result:PilotConfig={phone,tenantId:String(body.tenantId||''),leaderId:String(body.leaderId||''),eventId:String(body.eventId||''),municipality:String(body.municipality||'').trim()};
+ if(body.requestTestId!==undefined){
+  if(body.verificationId!==undefined||typeof body.requestTestId!=='string'||!/^wa-test-[a-f0-9]{32}$/.test(body.requestTestId))throw new AgentError('La prueba de solicitudes no es válida.');
+  result.requestTestId=body.requestTestId;
+ }
  if(body.verificationId!==undefined){
   if(typeof body.verificationId!=='string'||!/^wa-test-[a-f0-9]{32}$/.test(body.verificationId))throw new AgentError('La prueba no tiene un identificador válido.');
   result.verificationId=body.verificationId;
@@ -82,7 +88,7 @@ export function pilotLease(options:{base:string;token:string;phone:string;fetche
   }
  };
 }
-export const WHATSAPP_HELP='Hola, soy el asistente de solicitudes de Astrea.\nPuedo ayudarle con transporte, alimentación, refrigerios, combustible y otros recursos para eventos.\nEjemplos: «Transporte para 3 personas», «Necesito 5 almuerzos», «Necesito 10 refrigerios».\nLe preguntaré los datos faltantes y mostraré un resumen. Solo se registra la solicitud cuando escriba «confirmar».\nComandos: «estado», «continuar», «cancelar» y «nueva solicitud». Cada conversación es independiente.';
+export const WHATSAPP_HELP=astreaReplies.ayuda;
 const normalizeCommand=(text:string)=>text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim().replace(/[!¡?¿.,]+$/g,'');
 export function pilotIntake(options:{projectId:string;databaseId:string;token:string;uid:string;config:PilotConfig;runId:string;origin?:string;fetcher?:typeof fetch;checkActive:()=>Promise<void>;conversations?:Record<string,string>;saveCursor?:()=>Promise<void>}){
  const {config}=options;const conversations=options.conversations||{};
@@ -91,6 +97,9 @@ export function pilotIntake(options:{projectId:string;databaseId:string;token:st
   if(!/^\d{8,15}$/.test(senderKey)&&!/^lid:[a-f0-9]{64}$/.test(senderKey))throw new AgentError('Identificador de conversación no válido.');
   const phone=/^\d{8,15}$/.test(verifiedPhone||'')?verifiedPhone!:/^\d{8,15}$/.test(senderKey)?senderKey:'';
   const command=normalizeCommand(text);
+  const answer=guidance(command);
+  if(answer)return {reply:answer,requestId:''};
+  const statusQuery=/^(?:estado|mi estado|ver estado|estado de mi solicitud|como va mi solicitud|esta aprobada|ya fue aprobada|esta aprobado)$/.test(command);
   const help=/^(hola|buenas|buenos dias|buenas tardes|buenas noches|ayuda|menu|opciones|formulario)$/.test(command);
   if(help&&!conversations[senderKey]&&!(phone&&conversations[phone]))return {reply:WHATSAPP_HELP,requestId:''};
   if(/^(?:quiero (?:llenar|responder|hacer) (?:una? )?)?(encuesta|cuestionario)$/.test(command))return {reply:'Este canal dispone del formulario de solicitudes de recursos por chat. Las encuestas independientes todavía no están habilitadas aquí.\n'+WHATSAPP_HELP,requestId:''};
@@ -101,13 +110,20 @@ export function pilotIntake(options:{projectId:string;databaseId:string;token:st
   const saveConversation=async()=>{conversations[senderKey]=conversationId;if(phone)conversations[phone]=conversationId;await options.saveCursor?.();};
   if(conversations[senderKey]!==conversationId||(phone&&conversations[phone]!==conversationId))await saveConversation();
   const senderNote=phone?`Remitente +${phone}`:`Remitente con identificador privado de WhatsApp; teléfono no compartido. Referencia ${senderKey.slice(-12)}`;
-  const backend=createAgentBackend({...options,tenantId:config.tenantId,leaderIds:[config.leaderId],eventIds:[config.eventId],requestNotes:`WHATSAPP · ${senderNote}. Registro recibido durante una sesión autorizada por ${options.uid}. Pendiente de revisión por coordinación.`});
+  const backend=createAgentBackend({...options,notifyWhatsapp:true,tenantId:config.tenantId,leaderIds:[config.leaderId],eventIds:[config.eventId],requestNotes:`WHATSAPP · ${senderNote}. Registro recibido durante una sesión autorizada por ${options.uid}. Pendiente de revisión por coordinación.`});
   const turn={conversationId,messageId,revision:0,action:'resume' as const};
   let current=await backend.turn(turn);
+  if(current.conversation.status==='submitted'&&statusQuery){
+   const id=current.conversation.requestId;
+   const currentStatus=await backend.requestStatus(id,conversationId);
+   return {reply:currentStatus?requestReference(id)+' · '+currentStatus+'\n'+astreaReplies[currentStatus]:astreaReplies.consulta,requestId:''};
+  }
   if(current.conversation.status==='submitted'&&command!=='nueva solicitud')return {reply:requestClosedReply(current.conversation.requestId),requestId:''};
   if(help)return {reply:WHATSAPP_HELP,requestId:''};
   if(current.conversation.status==='human'&&command!=='cancelar')return {reply:'Esta conversación está pausada para atención manual. Para reiniciar el formulario escriba «cancelar» y después «nueva solicitud». Aún no se ha enviado aviso a un coordinador.',requestId:''};
-  if(['estado','continuar'].includes(command))return {reply:(current.reply||WHATSAPP_HELP)+(current.conversation.requestId?`\nRadicado: ${current.conversation.requestId}`:''),requestId:current.conversation.requestId};
+  if(statusQuery||command==='continuar')return {reply:current.reply||WHATSAPP_HELP,requestId:''};
+  if(['review','draft'].includes(current.conversation.status)&&/^(?:corregir|editar|quiero corregir|no,? son |cambiar cantidad)/.test(command))return {reply:astreaReplies.corregir,requestId:''};
+  if(!current.conversation.draft.resource&&multipleRequests(command))return {reply:astreaReplies.mixta,requestId:''};
   if(['submitted','cancelled'].includes(current.conversation.status)){
    if(command!=='nueva solicitud')return {reply:'Borrador cancelado. Escriba «nueva solicitud».',requestId:''};
    conversationId=createHash('sha256').update(`${initial}:${messageId}`).digest('hex');

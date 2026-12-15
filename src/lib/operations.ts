@@ -25,6 +25,8 @@ export interface OperationalEvent {
   expectedAttendance: number; status: 'Planificado' | 'En curso' | 'Finalizado' | 'Cancelado'; notes: string; createdBy: string; createdAt: string;
 }
 export interface ResourceRequest {
+  whatsappTestId?:string;
+  whatsappUpdates?:ResourceRequest['status'][];
   id: string; tenantId: string; eventId: string; leaderId: string; candidateId: string; municipality: string;
   resource: string; description: string; quantity: number; unitCost: number; amount: number;
   status: 'Pendiente' | 'Aprobada' | 'Rechazada' | 'Entregada'; notes: string; createdBy: string; createdAt: string;

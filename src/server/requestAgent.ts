@@ -18,7 +18,7 @@ function decode(v:Value):any{
   if('integerValue'in v)return Number(v.integerValue);if('doubleValue'in v)return v.doubleValue;
   if(v.mapValue)return decodeFields(v.mapValue.fields);if(v.arrayValue)return (v.arrayValue.values||[]).map(decode);return null;
 }
-export function createAgentBackend(options:{projectId:string;databaseId:string;token:string;uid:string;tenantId:string;origin?:string;fetcher?:typeof fetch;requestNotes?:string;leaderIds?:string[];eventIds?:string[]}){
+export function createAgentBackend(options:{projectId:string;databaseId:string;token:string;uid:string;tenantId:string;origin?:string;fetcher?:typeof fetch;requestNotes?:string;leaderIds?:string[];eventIds?:string[];whatsappTestId?:string;notifyWhatsapp?:boolean}){
   const {uid,tenantId,token}=options;const request=options.fetcher||fetch;
   const root=`projects/${options.projectId}/databases/${options.databaseId}/documents`;
   const base=`${options.origin||'https://firestore.googleapis.com'}/v1/${root}`;
@@ -55,7 +55,16 @@ export function createAgentBackend(options:{projectId:string;databaseId:string;t
     validateAgentTurn(input);
     const [leaders,events]=await Promise.all([catalog('lideres','fullName',options.leaderIds),catalog('jornadas_operativas','name',options.eventIds)]);
     const context:AgentContext={uid,tenantId,leaders:options.leaderIds?leaders.filter(l=>options.leaderIds!.includes(l.id)):leaders,events:options.eventIds?events.filter(e=>options.eventIds!.includes(e.id)):events};
-    const makeRequest=(c:AgentConversation)=>({...agentRequest(c),...(options.requestNotes?{notes:options.requestNotes}:{})});
+    const makeRequest=(c:AgentConversation)=>{
+      const request=agentRequest(c);
+      if(options.whatsappTestId){
+       if(!/^wa-test-[a-f0-9]{32}$/.test(options.whatsappTestId)||request.amount!==0||request.unitCost!==0||request.quantity!==1)throw new AgentError('Revise la solicitud de prueba.');
+       request.whatsappTestId=options.whatsappTestId;
+       request.description='PRUEBA · '+request.resource+' · Sin despacho ni gasto';
+      }
+      if(options.notifyWhatsapp)request.whatsappUpdates=['Pendiente'];
+      return {...request,...(options.requestNotes?{notes:options.requestNotes}:{})};
+    };
     const path=`usuarios/${uid}/agent_conversations/${input.conversationId}`;
     async function verifySubmitted(conversation:AgentConversation){
       if(conversation.status!=='submitted')return;
@@ -127,5 +136,12 @@ export function createAgentBackend(options:{projectId:string;databaseId:string;t
     }
     throw new AgentError('La conversación cambió. Reintente el mismo mensaje.',409);
   }
-  return {turn};
+  async function requestStatus(id:string,conversationId:string):Promise<'Pendiente'|'Aprobada'|'Rechazada'|'Entregada'|undefined>{
+    if(id!=='agent-'+uid+'-'+conversationId||!/^[\w-]{8,100}$/.test(conversationId))return;
+    try{
+     const row=await read('solicitudes_recursos/'+id);
+     if(row?.id===id&&row.tenantId===tenantId&&row.createdBy===uid&&!row.whatsappTestId&&['Pendiente','Aprobada','Rechazada','Entregada'].includes(row.status))return row.status;
+    }catch{/* Do not guess a previous status when the server cannot confirm it. */}
+  }
+  return {turn,requestStatus};
 }

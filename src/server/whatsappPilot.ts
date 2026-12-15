@@ -8,6 +8,7 @@ import {hasPairedWhatsappIdentity,whatsappVersion} from './whatsappPairing.js';
 import {verifyWhatsappTurn} from './whatsappVerification.js';
 import {matchesTest,type VerificationStep} from '../lib/whatsappVerification.js';
 import {AgentError} from '../lib/requestAgent.js';
+import {acceptsTest,createStatusPoller,newDeliveryState,readTrackedRequest,recordAcknowledgement,registerRequest,requestTrial,snapshotRequests} from './whatsappRequestDelivery.js';
 
 // Each invocation is bounded; only the user's open tab can renew it.
 export async function runWhatsappPilot(options:{projectId:string;databaseId:string;token:string;uid:string;config:PilotConfig;session:TabSession;pairingMode?:'qr'|'code';res:ServerResponse;checkActive:()=>Promise<void>},dependencies:{makeSocket?:typeof makeWASocket;loadSession?:typeof loadWhatsappSession;lease?:typeof pilotLease;segmentMs?:number;createDiagnostics?:typeof createWhatsappDiagnostics;intake?:ReturnType<typeof pilotIntake>;verify?:typeof verifyWhatsappTurn;version?:typeof whatsappVersion}={}){
@@ -22,6 +23,9 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
  const ended=new Promise<void>(resolve=>{finish=resolve});
  const emit=(event:Record<string,unknown>)=>{if(!res.destroyed&&!res.writableEnded)res.write(JSON.stringify(event)+'\n');};
  const testId=config.verificationId;
+ const requestTest=config.requestTestId;
+ const deliveries=store.state.requests??=newDeliveryState();
+ const requestOptions={...options,base};
  const progress=(step:VerificationStep)=>{
   emit({type:'verification',step,messageId:store.state.testMessageId});
   trace('heartbeat',{testStep:step,testMessageId:store.state.testMessageId});
@@ -29,7 +33,7 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
  const retryCache=new Map<string,WAMessageContent>();
  let version:WAVersion|undefined,refreshed=false,delivered=false,finishTimer:ReturnType<typeof setTimeout>|undefined;
  const stop=(type:string,message:string,resetSession=false)=>{if(stopped)return;stopped=true;connected=false;outcome={type,message,...(resetSession?{resetSession:true}:{})};finish();};
- const incomplete=(message:string)=>stop('fatal',message+(testId?' Pulse «Probar con otro WhatsApp» para volver a vincular.':' Pulse «Generar QR» o «Generar código» para volver a vincular.'),true);
+ const incomplete=(message:string)=>stop('fatal',message+(requestTest?' Puede repetir la prueba de solicitudes.':testId?' Pulse «Probar con otro WhatsApp» para volver a vincular.':' Pulse «Generar QR» o «Generar código» para volver a vincular.'),true);
  const failed=(error:unknown)=>stop('fatal',error instanceof AgentError?error.message:'Se detuvo la recepción. Revise la conexión antes de continuar.');
  const intake=dependencies.intake||pilotIntake({...options,runId:options.session.id,conversations:store.state.conversations,saveCursor:store.save});
  const queue=(task:()=>Promise<void>)=>{work=work.then(task).catch(failed);};
@@ -41,13 +45,53 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
  emit({type:'starting',message:hasPairedWhatsappIdentity(store.auth.creds)?'Recuperando la vinculación…':'Preparando la vinculación…'});
  const onClose=()=>{if(hasPairedWhatsappIdentity(store.auth.creds))stop('renew','La pestaña perdió la conexión.');else incomplete('La conexión se interrumpió antes de completar la vinculación.');};res.on('close',onClose);
  const deadline=setTimeout(()=>{if(hasPairedWhatsappIdentity(store.auth.creds))stop('renew','Renovando la conexión sin desvincular WhatsApp…');else incomplete('Terminó el tiempo de este intento sin completar la vinculación.');},dependencies.segmentMs||PILOT_SECONDS*1000);
- const heartbeat=setInterval(()=>{emit({type:'heartbeat',connected});if(connected&&!stopped){if(++beats%3===0)trace('heartbeat');queue(drain);}},10000);
+ const nextId=()=>generateMessageIDV2(socket?.user?.id);
+ const publishRequests=()=>{
+  if(!requestTest)return;
+  const requests=snapshotRequests(deliveries);
+  emit({type:'requests',requests});
+  trace('heartbeat',{requests});
+  if(deliveries.tracks.length===3&&deliveries.tracks.every(row=>row.sent.includes('Rechazada')&&row.delivered.includes('Rechazada'))){
+   clearTimeout(finishTimer);
+   finishTimer=setTimeout(()=>stop('complete','Prueba cerrada. WhatsApp confirmó los tres avisos de cierre.'),2500);
+  }
+ };
+ const poll=createStatusPoller(requestOptions,deliveries,{
+  active:()=>!!socket&&connected&&!stopped,
+  check:options.checkActive,save:store.save,publish:publishRequests,newId:nextId,
+  send:async(jid,text,id)=>{
+   const sent=await socket!.sendMessage(jid,{text},{messageId:id});
+   if(sent?.key?.id!==id)throw new Error('No send confirmation');
+   if(sent.message){retryCache.set(id,sent.message);if(retryCache.size>30)retryCache.delete(retryCache.keys().next().value!);}
+   trace('replied',{detail:'Aviso de estado enviado al chat de origen.',reply:text,queued:store.state.inbox.length});
+  }
+ });
+ let checking=false;
+ const heartbeat=setInterval(()=>{
+  emit({type:'heartbeat',connected});
+  if(!connected||stopped)return;
+  if(++beats%3===0)trace('heartbeat');
+  if(checking)return;
+  checking=true;
+  queue(async()=>{
+   try{
+    await drain();
+    if(!testId&&deliveries.tracks.length)try{await poll();}catch(e){
+     if(e instanceof AgentError&&[401,403,409].includes(e.status))throw e;
+     emit({type:'activity',message:'Se reintentará la consulta o el aviso de estado.'});
+    }
+   }finally{checking=false;}
+  });
+ },10000);
  const endTest=()=>{
   if(!testId||!store.state.testSentAt||stopped)return;
   clearTimeout(finishTimer);
   finishTimer=setTimeout(()=>stop('complete',delivered?'WhatsApp confirmó la entrega. Revise la respuesta en el segundo celular.':'Respuesta enviada. Compruebe la entrega en el segundo celular.'),delivered?2500:Math.max(0,store.state.testSentAt+45000-Date.now()));
  };
  function acknowledge(id?:string|null){
+  if(id&&!stopped&&recordAcknowledgement(deliveries,id)){
+   queue(async()=>{await store.save();publishRequests();});
+  }
   if(!testId||!id||id!==store.state.testReplyId||stopped||delivered)return;
   delivered=true;
   if(store.state.testSentAt){progress('delivered');endTest();}
@@ -62,25 +106,39 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
     if(blockedChats.has(item.senderKey||item.phone)){store.state.inbox.push(store.state.inbox.shift()!);continue;}
     const processingStartedAt=Date.now();
     // Fresh intake checks access itself. Prepared replies still recheck revocation.
-    if(testId||item.result||item.unsupportedReply)await options.checkActive();
+    if(testId||requestTest||item.result||item.unsupportedReply)await options.checkActive();
     if(await store.wasHandled(item.messageId)){store.state.inbox.shift();await store.save();continue;}
     if(!item.result){
      if(testId){
       if(item.messageId!==store.state.testMessageId||!matchesTest(item.text,testId))throw new AgentError('El mensaje no corresponde a esta prueba.');
       item.result=await (dependencies.verify||verifyWhatsappTurn)({base,uid:options.uid,token:options.token,tenantId:config.tenantId,id:testId,messageId:item.messageId,text:item.text});
       store.state.testReplyId=generateMessageIDV2(socket.user?.id);
+     }else if(requestTest){
+      item.result=await requestTrial(requestOptions,deliveries,item);
      }else{
       try{item.result=item.unsupportedReply?{reply:item.unsupportedReply}:await intake(item.senderKey||item.phone,item.messageId,item.text,item.phone);}
       catch(e){if(e instanceof AgentError&&e.status===400)item.result={reply:e.message};else throw e;}
      }
+     const requestId=item.result.requestId;
+     if(!testId&&requestId&&requestId.startsWith('agent-'+options.uid+'-')&&!deliveries.tracks.some(r=>r.id===requestId)){
+      const record=await readTrackedRequest(requestOptions,requestId);
+      if(record&&record.whatsappUpdates?.[0]==='Pendiente')registerRequest(deliveries,requestId,record.resource,item.jid);
+     }
+     if(requestTest||requestId){
+      item.outgoingId=nextId();
+      for(const row of deliveries.tracks)if(row.jid===item.jid&&!row.sent.length&&(requestTest||row.id===requestId))row.ids.Pendiente=item.outgoingId;
+     }
      await store.save();
+     if(requestTest)publishRequests();
      trace('prepared',{detail:'Respuesta preparada; pendiente de envío.',reply:item.result.reply,queued:store.state.inbox.length});
     }
     if(item.result.requestId){emit({type:'saved',requestId:item.result.requestId});trace('saved',{detail:'Solicitud confirmada y guardada en Firestore.',requestId:item.result.requestId});}
     if(testId){progress('stored');await options.checkActive();}
     if(stopped||!connected)break;
     try{
-     const reply=await socket.sendMessage(item.jid,{text:item.result.reply},testId?{messageId:store.state.testReplyId}:undefined);
+     const outgoingId=testId?store.state.testReplyId:item.outgoingId;
+     const reply=await socket.sendMessage(item.jid,{text:item.result.reply},outgoingId?{messageId:outgoingId}:undefined);
+     if(item.outgoingId&&reply?.key?.id!==item.outgoingId&&requestTest)throw new Error('No send confirmation');
      if(testId&&(!reply?.key?.id||reply.key.id!==store.state.testReplyId))throw new Error('No send confirmation');
      if(reply?.key?.id&&reply.message){
       retryCache.set(reply.key.id,reply.message);
@@ -89,12 +147,16 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
     }
     catch{trace('pending_reply',{detail:'WhatsApp no confirmó el envío; se reintentará.',queued:store.state.inbox.length});emit({type:'notice',message:'Una respuesta sigue pendiente de entrega. Se reintentará al recuperar la conexión.'});blockedChats.add(item.senderKey||item.phone);store.state.inbox.push(store.state.inbox.shift()!);await store.save();continue;}
     const replySentAt=Date.now();
+    if(item.outgoingId){
+     for(const row of deliveries.tracks)if(row.ids.Pendiente===item.outgoingId&&!row.sent.length)row.sent.push('Pendiente');
+     await store.save();publishRequests();
+    }
     if(testId)store.state.testSentAt=replySentAt;
     await store.markHandled(item.messageId);
     store.state.inbox.shift();await store.save();
     if(testId){progress('sent');if(delivered)progress('delivered');endTest();}
     trace('replied',{detail:'Respuesta enviada a WhatsApp. La lectura en el teléfono aún no está confirmada.',reply:item.result.reply,senderHint:item.phone?item.phone.slice(-4):'',conversationHint:(item.senderKey||item.phone).slice(-12),queued:store.state.inbox.length,processingMs:replySentAt-processingStartedAt,...(item.receivedAt?{responseMs:Math.max(0,replySentAt-item.receivedAt)}:{})});
-    emit({type:'activity',message:item.result.requestId?'Solicitud creada y respuesta de cierre enviada con su número de requisición.':'Mensaje recibido y respuesta enviada.'});
+    emit({type:'activity',message:requestTest&&deliveries.phase==='saved'?'Tres solicitudes guardadas. Esperando cambios de estado.':item.result.requestId?'Solicitud creada y respuesta de cierre enviada con su número de requisición.':'Mensaje recibido y respuesta enviada.'});
    }
   }finally{processing=false;}
  }
@@ -127,7 +189,8 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
    if(update.connection==='open'){
     const phone=current.user?.id?.split('@')[0].split(':')[0];
     if(phone!==config.phone){stop('fatal','La cuenta vinculada no coincide con el número indicado.',true);return;}
-    connected=true;trace('connected',{detail:testId?'Esperando únicamente la frase de prueba.':'Vinculación activa; esperando mensajes privados nuevos.'});emit({type:'connected',message:testId?'WhatsApp conectado · prueba activa':'WhatsApp conectado · recepción activa'});
+    connected=true;trace('connected',{detail:requestTest?'Prueba de solicitudes y avisos de estado.':testId?'Esperando únicamente la frase de prueba.':'Vinculación activa; esperando mensajes privados nuevos.'});emit({type:'connected',message:requestTest?'WhatsApp conectado · prueba de solicitudes':testId?'WhatsApp conectado · prueba activa':'WhatsApp conectado · recepción activa'});
+    if(requestTest)publishRequests();
     if(testId&&store.state.testSentAt){progress('sent');endTest();}else queue(drain);
    }
    if(update.connection==='close'){
@@ -159,8 +222,9 @@ export async function runWhatsappPilot(options:{projectId:string;databaseId:stri
     const receivedAt=Date.now();
     queue(async()=>{
      if(testId&&(store.state.testMessageId||stopped||!connected))return;
-     const result=await resolvePilotText(message,store.state.startedAt,testId?undefined:current.signalRepository?.lidMapping?.getPNForLID?.bind(current.signalRepository.lidMapping));
+     const result=await resolvePilotText(message,store.state.startedAt,testId||requestTest?undefined:current.signalRepository?.lidMapping?.getPNForLID?.bind(current.signalRepository.lidMapping));
      const incoming=result.incoming;
+     if(requestTest&&(!connected||stopped||!incoming||incoming.unsupportedReply||!acceptsTest(deliveries,incoming,requestTest)))return;
      if(testId&&(!incoming||incoming.unsupportedReply||!matchesTest(incoming.text,testId))){
       if(incoming&&/^(prueba\s+)?astrea\s*$/i.test(incoming.text)){
        emit({type:'activity',message:'Faltan las cuatro cifras. Envíe la frase completa que aparece junto al QR.'});

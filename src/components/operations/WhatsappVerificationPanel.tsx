@@ -5,11 +5,12 @@ import {testChatUrl,verifiedTest} from '../../lib/whatsappVerification';
 import {WhatsappQr} from './WhatsappQr';
 import {useOperations} from './OperationsContext';
 import {useWhatsappConnection} from './WhatsappConnectionContext';
+import {WhatsappTrialPanel} from './WhatsappTrialPanel';
 import {secondary} from './OperationsUI';
 
 export function WhatsappVerificationPanel(){
  const {user,tenant,readOnly}=useOperations();
- const {verify,verification:run,connected,running,busy,config,stop}=useWhatsappConnection();
+ const {verify,verification:run,trial,connected,running,busy,config,stop}=useWhatsappConnection();
  const [snapshot,setSnapshot]=useState<{id:string;reply:string;time:string}|null>(null);
  const [warning,setWarning]=useState('');
  const {id,messageId,step}=run||{};
@@ -42,11 +43,14 @@ export function WhatsappVerificationPanel(){
   return()=>{active=false;off();offReceipt();};
  },[uid,tenantId,readOnly,user?.role,id,messageId]);
  if(readOnly||user?.role!=='AdminGlobal'||(running&&!run))return null;
+ if(run&&trial)return <WhatsappTrialPanel run={run} trial={trial}/>;
  const sent=step==='sent'||step==='delivered';
  return <section aria-label="Prueba de WhatsApp en Astrea" className="min-w-0 space-y-2 rounded-xl border border-teal-700/70 bg-teal-950/20 p-3 text-sm">
   <h3 className="font-semibold">Prueba de extremo a extremo · {tenant.name}</h3>
   <p>Solo se procesa la frase indicada, una vez. La prueba guarda el mensaje y la respuesta como borrador en Firestore, sin generar solicitudes. El vínculo de prueba no se reanuda automáticamente.</p>
   {!running&&<button type="button" className={secondary} disabled={busy} onClick={()=>void verify()}>Probar con otro WhatsApp</button>}
+  {!running&&<button type="button" className={secondary} disabled={busy} onClick={()=>void verify(true)}>Probar las tres solicitudes</button>}
+  {!running&&<p className="text-xs">Transporte, comida y publicidad. Al confirmar en el celular se crean tres registros de prueba de $0, separados de los indicadores. Los cambios de estado se envían al mismo chat.</p>}
   {run&&showChat&&<div ref={prompt} className="grid items-center gap-3 sm:grid-cols-[1fr_192px]" role="status">
    <div className="space-y-2">
     <h4 className="font-semibold text-teal-200">Ahora use el segundo celular</h4>
