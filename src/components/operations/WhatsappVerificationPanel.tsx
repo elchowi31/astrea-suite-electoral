@@ -1,7 +1,8 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {doc,onSnapshot} from 'firebase/firestore';
 import {db} from '../../lib/firebase';
-import {verifiedTest} from '../../lib/whatsappVerification';
+import {testChatUrl,verifiedTest} from '../../lib/whatsappVerification';
+import {WhatsappQr} from './WhatsappQr';
 import {useOperations} from './OperationsContext';
 import {useWhatsappConnection} from './WhatsappConnectionContext';
 import {secondary} from './OperationsUI';
@@ -12,6 +13,14 @@ export function WhatsappVerificationPanel(){
  const [snapshot,setSnapshot]=useState<{id:string;reply:string;time:string}|null>(null);
  const [warning,setWarning]=useState('');
  const {id,messageId,step}=run||{};
+ const prompt=useRef<HTMLDivElement>(null);
+ const showChat=!!(run&&running&&connected&&!step);
+ const chatUrl=showChat&&id?testChatUrl(config.phone,id):'';
+ useEffect(()=>{
+  if(!showChat&&!step)return;
+  const frame=requestAnimationFrame(()=>prompt.current?.scrollIntoView({block:'nearest',behavior:'instant'}));
+  return()=>cancelAnimationFrame(frame);
+ },[showChat,step]);
  const uid=user?.uid,tenantId=tenant.tenantId;
  useEffect(()=>{
   setSnapshot(null);setWarning('');
@@ -38,11 +47,16 @@ export function WhatsappVerificationPanel(){
   <h3 className="font-semibold">Prueba de extremo a extremo · {tenant.name}</h3>
   <p>Solo se procesa la frase indicada, una vez. La prueba guarda el mensaje y la respuesta como borrador en Firestore, sin generar solicitudes. El vínculo de prueba no se reanuda automáticamente.</p>
   {!running&&<button type="button" className={secondary} disabled={busy} onClick={()=>void verify()}>Probar con otro WhatsApp</button>}
-  {run&&running&&connected&&!step&&<div className="space-y-2" role="status">
-   <p>Desde su segundo WhatsApp, envíe este texto al número terminado en {config.phone.slice(-4)}. Mantenga esta pestaña abierta.</p>
-   <strong className="block select-all break-words rounded-lg bg-slate-950 p-3 text-lg text-teal-200">{run.phrase}</strong>
+  {run&&showChat&&<div ref={prompt} className="grid items-center gap-3 sm:grid-cols-[1fr_192px]" role="status">
+   <div className="space-y-2">
+    <h4 className="font-semibold text-teal-200">Ahora use el segundo celular</h4>
+    <p>Escanee este QR con la cámara normal. Abra el chat del número terminado en {config.phone.replace(/\D/g,'').slice(-4)} y pulse Enviar.</p>
+    <p>También puede escribir este mensaje completo en WhatsApp.</p>
+    <strong className="block select-all rounded-lg bg-slate-950 p-3 text-xl tracking-wide text-teal-200">{run.phrase}</strong>
+   </div>
+   {chatUrl&&<WhatsappQr value={chatUrl} chat/>}
   </div>}
-  {run&&step&&<div aria-live="polite" className="space-y-1">
+  {run&&step&&<div ref={prompt} aria-live="polite" className="space-y-1">
    <p>Mensaje recibido · referencia {run.id.slice(-6).toUpperCase()}</p>
    <p>{step==='received'?'Comprobando Firestore…':'Astrea verificó el borrador y su recibo en Firestore.'}</p>
    {snapshot&&snapshot.id===run.id&&<><p className="text-emerald-300">Lectura en vivo confirmada · {snapshot.time}</p><p className="break-words">{snapshot.reply}</p></>}

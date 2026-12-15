@@ -6,11 +6,7 @@ import {useOperations} from './OperationsContext';
 import {useWhatsappConnection} from './WhatsappConnectionContext';
 import {localDataEnabled} from '../../lib/deviceStorage';
 import {button,input,secondary,Field} from './OperationsUI';
-function WhatsappQr({value}:{value:string}){
- const [image,setImage]=useState(''),[error,setError]=useState('');
- useEffect(()=>{let active=true;setImage('');setError('');void import('qrcode').then(module=>module.toDataURL(value,{width:280,margin:4,errorCorrectionLevel:'M',color:{dark:'#000000',light:'#ffffff'}})).then(url=>{if(active)setImage(url);}).catch(()=>{if(active)setError('No se pudo dibujar el QR. Puede solicitar un código numérico.');});return()=>{active=false;};},[value]);
- return image?<img src={image} width={280} height={280} alt="QR para vincular el receptor de WhatsApp" className="whatsapp-qr"/>:<p role={error?'alert':'status'}>{error||'Preparando la imagen del QR…'}</p>;
-}
+import {WhatsappQr} from './WhatsappQr';
 export function WhatsappPilotPanel({onSwitchAccount,onUseRealData}:{onSwitchAccount?:()=>void;onUseRealData?:()=>void}){
  const {user,readOnly,events,requests}=useOperations(),wa=useWhatsappConnection();const [open,setOpen]=useState(true),[actionError,setActionError]=useState('');const codePanel=useRef<HTMLDivElement|null>(null);
  const hasPairing=!!(wa.code||wa.qr);

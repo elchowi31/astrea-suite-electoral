@@ -1,8 +1,9 @@
 import {decodeFields,encodeFields} from './requestAgent.js';
 import {writeCheckpoint} from './firestoreCheckpoint.js';
+import type {VerificationStep} from '../lib/whatsappVerification.js';
 
 export type DiagnosticStage='starting'|'pairing'|'paired'|'connected'|'heartbeat'|'received'|'ignored'|'prepared'|'replied'|'saved'|'duplicate'|'pending_reply'|'stopped';
-export type DiagnosticDetails={detail?:string;senderHint?:string;text?:string;reply?:string;requestId?:string;queued?:number;recoveredHandled?:number;conversationHint?:string;responseMs?:number;processingMs?:number};
+export type DiagnosticDetails={detail?:string;senderHint?:string;text?:string;reply?:string;requestId?:string;queued?:number;recoveredHandled?:number;conversationHint?:string;responseMs?:number;processingMs?:number;testStep?:VerificationStep;testMessageId?:string;testComplete?:boolean};
 /** An operator-visible trace, scoped to the authenticated owner and organization.
  * It never stores credentials, encryption keys, full phone numbers or history sync. */
 export function createWhatsappDiagnostics(options:{base:string;token:string;uid:string;config:{tenantId:string;eventId:string;phone:string};session:{id:string};fetcher?:typeof fetch}){
@@ -19,6 +20,12 @@ export function createWhatsappDiagnostics(options:{base:string;token:string;uid:
    record=previous?.sessionId===options.session.id?previous:{tenantId:options.config.tenantId,eventId:options.config.eventId,sessionId:options.session.id,receiverHint:options.config.phone.slice(-4),received:0,replied:0,saved:0,ignored:0,history:[],createdAt:new Date().toISOString()};
   }
   delete record.lastText;delete record.lastReply;
+  // Only the digest used as the Firestore receipt ID. No chat address, test phrase or session key.
+  if(details.testStep&&details.testMessageId&&/^[a-f0-9]{64}$/.test(details.testMessageId)){
+   record.testStep=details.testStep;
+   record.testMessageId=details.testMessageId;
+  }
+  if(stage==='stopped'&&details.testComplete&&record.testMessageId)record.testComplete=true;
   record.history=(record.history||[]).map(({text,reply,...entry}:Record<string,unknown>)=>entry);
   const at=new Date().toISOString();
   if(stage==='heartbeat'){record.lastHeartbeatAt=at;}else{
