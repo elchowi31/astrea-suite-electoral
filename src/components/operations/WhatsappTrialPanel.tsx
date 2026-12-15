@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {doc,getDocFromServer,onSnapshot} from 'firebase/firestore';
+import {dailyQuotaMessage,dailyWriteLimit} from '../../lib/whatsappQuota';
 import {db} from '../../lib/firebase';
 import type {ResourceRequest} from '../../lib/operations';
 import {changeRequest} from '../../lib/operationsStore';
@@ -63,7 +64,8 @@ export function WhatsappTrialPanel({run,trial}:{run:WhatsappVerification;trial:T
        fresh.whatsappUpdates?.join('|')!==[...(d.whatsappUpdates||[]),status].join('|'))throw error;
     }
    }));
-   if(results.some(x=>x.status==='rejected'))setError('Algún registro cambió o no se pudo verificar. Revise los estados antes de reintentar.');
+   if(results.some(x=>x.status==='rejected'&&dailyWriteLimit(x.reason)))setError(dailyQuotaMessage);
+   else if(results.some(x=>x.status==='rejected'))setError('Algún registro cambió o no se pudo verificar. Revise los estados antes de reintentar.');
   }finally{setPending(false);}
  };
  return <section aria-label="Validación de solicitudes de WhatsApp" className="min-w-0 space-y-3 rounded-xl border border-teal-700 bg-teal-950/20 p-3 text-sm">

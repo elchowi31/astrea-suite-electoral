@@ -1,5 +1,6 @@
 import { AgentError, advanceAgent, agentRequest, validateAgentTurn, question, type AgentContext, type AgentConversation, type AgentTurn } from '../lib/requestAgent.js';
 
+import {dailyWriteLimit,dailyQuotaMessage} from '../lib/whatsappQuota.js';
 type Value = {timestampValue?:string;stringValue?:string;booleanValue?:boolean;integerValue?:string;doubleValue?:number;nullValue?:null;mapValue?:{fields:Record<string,Value>};arrayValue?:{values?:Value[]}};
 export function encodeFields(data:Record<string,any>):Record<string,Value>{return Object.fromEntries(Object.entries(data).map(([k,v])=>[k,encode(v)]));}
 function encode(v:any):Value{
@@ -27,6 +28,7 @@ export function createAgentBackend(options:{projectId:string;databaseId:string;t
     if(res.status===404&&method==='GET')return null;
     if(!res.ok){
       const error=await res.json().catch(()=>null);
+      if(res.status===429&&dailyWriteLimit(error?.error?.message))throw new AgentError(dailyQuotaMessage,507);
       if(res.status===409||res.status===412||(res.status===400&&['FAILED_PRECONDITION','ABORTED','ALREADY_EXISTS'].includes(error?.error?.status)))throw new AgentError('La conversación cambió. Recargue y vuelva a intentar.',409);
       if(res.status===403){
         const stage=path===':commit'?'guardado atómico':path.includes('/receipts/')?'lectura de recibo':path.includes('/agent_conversations/')?'lectura de borrador':'lectura de catálogo';

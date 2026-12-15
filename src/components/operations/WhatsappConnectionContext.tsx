@@ -1,5 +1,6 @@
 import React,{createContext,useContext,useEffect,useRef,useState} from 'react';
 import {doc,onSnapshot} from 'firebase/firestore';
+import {dailyQuotaMessage,dailyWriteLimit} from '../../lib/whatsappQuota';
 import {authenticatedFetch,db} from '../../lib/firebase';
 import {defaultWhatsappConfig,loadWhatsappConfig,saveWhatsappConfig,type WhatsappConfig as Config} from '../../lib/whatsappSetup';
 import {localDataEnabled} from '../../lib/deviceStorage';
@@ -66,7 +67,7 @@ export function WhatsappConnectionProvider({children}:{children:React.ReactNode}
   if(controller.current||preparing.current||busy||readOnly||user?.role!=='AdminGlobal')return;
   const current=generation.current;preparing.current=true;setBusy(true);setError('');
   try{const verified=await saveWhatsappConfig(db,user,tenant.tenantId,input);if(!mounted.current||current!==generation.current)return;setConfig(verified);setStatus('Configuración guardada.');return verified;}
-  catch(e){if(mounted.current&&current===generation.current){setError(e instanceof Error?e.message:'No se pudo guardar la configuración.');setStatus('Configuración sin confirmar.');}}
+  catch(e){if(mounted.current&&current===generation.current){setError(dailyWriteLimit(e)?dailyQuotaMessage:e instanceof Error?e.message:'No se pudo guardar la configuración.');setStatus('Configuración sin confirmar.');}}
   finally{if(mounted.current&&current===generation.current){preparing.current=false;setBusy(false);}}
  }
  async function start(input:Config,mode:PairingMode='qr'){const verified=await save(input);if(verified)await connect(verified,mode);}
