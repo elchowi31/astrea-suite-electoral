@@ -1,4 +1,8 @@
 import {AgentError} from '../src/lib/requestAgent';
+import {createCipheriv,randomBytes} from 'node:crypto';
+import {BufferJSON} from '@whiskeysockets/baileys';
+import {dailyWriteLimit,dailyQuotaMessage} from '../src/lib/whatsappQuota';
+import {pilotLease} from '../src/server/whatsappPilotCore';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
@@ -19,6 +23,47 @@ test('encrypted session restores binary keys and rejects tampering, wrong owner 
  assert.throws(()=>openSession(sealed,session.key,'another:scope'));
  const changed=Buffer.from(sealed,'base64');changed[20]^=1;assert.throws(()=>openSession(changed.toString('base64'),session.key,'operator:scope'));
  assert.throws(()=>validateTabSession({id:'../other',key:session.key}));
+});
+test('compact WhatsApp snapshots keep the original format readable, encrypted and bounded',()=>{
+ const original=state(),aad='scope';
+ original.conversations.contact='logistics'.repeat(1200);
+ const plain=Buffer.from(JSON.stringify(original,BufferJSON.replacer));
+ const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',Buffer.from(session.key,'hex'),iv);
+ cipher.setAAD(Buffer.from(aad));
+ const previous=Buffer.concat([iv,cipher.update(plain),cipher.final(),cipher.getAuthTag()]).toString('base64');
+ const compact=sealSession(original,session.key,aad);
+ assert.ok(compact.length<previous.length/2);
+ for(const blob of [previous,compact]){
+  const restored=openSession(blob,session.key,aad);
+  assert.equal(restored.conversations.contact,original.conversations.contact);
+  assert.deepEqual(restored.creds.noiseKey,original.creds.noiseKey);
+  assert.ok(!blob.includes('logistics'));
+  assert.throws(()=>openSession(blob,session.key,'other scope'));
+ }
+ original.conversations.contact='a'.repeat(650001);
+ assert.throws(()=>sealSession(original,session.key,aad),/capacidad/);
+});
+test('daily write exhaustion stops before pairing, with no retry storm or raw provider details',async()=>{
+ const detail="Quota exceeded for quota metric 'Free daily write units per project (free tier database)' for consumer 'synthetic'.";
+ assert.ok(dailyWriteLimit(new Error(detail)));
+ assert.ok(!dailyWriteLimit('Quota exceeded for requests per second.'));
+ assert.ok(!dailyWriteLimit('Free daily read units per project'));
+ let attempts=0;
+ const fetcher:typeof fetch=async(url,init)=>{
+  if(init?.method!=='POST')return new Response('{}',{status:404});
+  attempts++;
+  return Response.json({error:{message:detail}},{status:429});
+ };
+ const args={fetcher,token:'synthetic',base:'https://firestore.test/documents',phone:config.phone,uid:'admin',session,config};
+ const daily=(err:any)=>err.status===507&&err.message===dailyQuotaMessage&&!err.message.includes('synthetic');
+ await assert.rejects(pilotLease(args).acquire(),daily);
+ await assert.rejects(loadWhatsappSession(args),daily);
+ assert.equal(attempts,2);
+ let connections=0;const events:any[]=[];
+ await runWhatsappTab({body:{},signal:new AbortController().signal,request:async()=>{
+  connections++;return Response.json({error:dailyQuotaMessage},{status:507});
+ },onEvent:e=>events.push(e),wait:async()=>{throw Error('unexpected retry');}});
+ assert.equal(connections,1);assert.equal(events.at(-1).type,'fatal');assert.equal(events.at(-1).message,dailyQuotaMessage);
 });
 test('Firestore checkpoint survives a new invocation, serializes writes and refuses stale overwrites',async()=>{
  let doc:any=null,revision=0,fail=false;const writes:string[]=[];
@@ -194,6 +239,20 @@ test('permission failures stay visible, queued callers do not flood writes, and 
  const restored=await loadWhatsappSession(fixture.options);
  assert.equal(Object.keys(restored.state.conversations).length,20);
  assert.equal(restored.state.conversations['contact-19'],'draft-19');
+});
+test('a second Firestore 429 delays the same encrypted checkpoint without losing the connection',async()=>{
+ const fixture=checkpointFixture(),attempts:string[]=[];
+ const store=await loadWhatsappSession({...fixture.options,fetcher:async(url,init)=>{
+  if(init?.method==='POST'&&attempts.length<2){
+   attempts.push(String(init.body));
+   return new Response('{}',{status:429});
+  }
+  if(init?.method==='POST'&&attempts.length===2)attempts.push(String(init.body));
+  return fixture.fetcher(url,init);
+ }});
+ assert.deepEqual(attempts,[attempts[0],attempts[0],attempts[0]]);
+ await store.flush();
+ assert.equal(fixture.posts,1);
 });
 test('rapid key changes coalesce into a checkpoint with all values and no plaintext secrets',async()=>{
  const fixture=checkpointFixture(),store=await loadWhatsappSession(fixture.options),before=fixture.posts;

@@ -5,6 +5,16 @@ import {createHash,randomUUID} from 'node:crypto';
 // drafts, validation, idempotency and operational requests.
 export type KitBinding={uid:string;tenantId:string;conversationId:string;getIdToken():Promise<string>;setConversationId(id:string):Promise<void>};
 type Message={key:{id?:string|null;fromMe?:boolean|null;remoteJid?:string|null;senderPn?:string|null};message?:{conversation?:string|null;extendedTextMessage?:{text?:string|null}}};
+export function kitTurnClient(baseUrl:string,binding:KitBinding,fetcher:typeof fetch=fetch){
+  const url=new URL('/api/agent/turn',baseUrl);
+  if(url.protocol!=='https:')throw new Error('Astrea requiere HTTPS.');
+  return async (body:Record<string,unknown>)=>{
+    const response=await fetcher(url,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:`Bearer ${await binding.getIdToken()}`},body:JSON.stringify({...body,tenantId:binding.tenantId}),signal:AbortSignal.timeout(30000)});
+    const result=await response.json();
+    if(!response.ok||!result.success)throw new Error(`Astrea rechazó la operación (${response.status}).`);
+    return result;
+  };
+}
 export function canonicalSender(jid:string,senderPn?:string|null):string|null{
   // Unlike the original kit, never interpret an opaque LID as a phone number.
   const source=jid.endsWith('@s.whatsapp.net')?jid:jid.endsWith('@lid')&&senderPn?.endsWith('@s.whatsapp.net')?senderPn:null;
@@ -27,10 +37,7 @@ export function createKitAstreaHandler(options:{
     if(!text?.trim())return 'ignored';
     const binding=await options.resolveBinding(phone);if(!binding)return 'unbound';
     if(await options.paused(phone))return 'paused';
-    async function api(body:Record<string,unknown>){
-      const response=await (options.fetcher||fetch)(new URL('/api/agent/turn',url),{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${await binding!.getIdToken()}`},body:JSON.stringify({...body,tenantId:binding!.tenantId}),signal:AbortSignal.timeout(30000)});
-      const result=await response.json();if(!response.ok||!result.success)throw new Error(`Astrea rechazó la operación (${response.status}).`);return result;
-    }
+    const api=kitTurnClient(url.origin,binding,options.fetcher);
     const messageId=createHash('sha256').update(`${jid}:${msg.key.id}`).digest('hex');
     let conversationId=binding.conversationId;
     let current=await api({conversationId,messageId,revision:0,action:'resume'});
