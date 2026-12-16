@@ -49,3 +49,23 @@ export function keepCorrections(previous: Record<string, SurveyAnswer> | undefin
   }
   return next;
 }
+
+const sameSpot = (a: SurveyAnswer | undefined, b: SurveyAnswer | undefined) => {
+  const parse = (value: SurveyAnswer | undefined) => typeof value === 'string' ? value.trim().split(/[\s,]+/).slice(0, 2).map(Number) : [];
+  const [x, y] = [parse(a), parse(b)];
+  return x.length === 2 && y.length === 2 && x.every(Number.isFinite) && Math.abs(x[0] - y[0]) < 5e-4 && Math.abs(x[1] - y[1]) < 5e-4;
+};
+
+/**
+ * Cambios para mover un envío a otra ubicación. Se corrige la pregunta que dibuja el mapa y, además,
+ * cualquier otra pregunta de ubicación del mismo envío que marcaba el mismo lugar, para que ninguna
+ * vista siga mostrando el punto viejo. Las ubicaciones distintas (por ejemplo, otro sitio visitado) no se tocan.
+ */
+export function relocationEdits(definition: SurveyDefinition, answers: Record<string, SurveyAnswer>, field: string, latitude: number, longitude: number) {
+  const value = `${latitude} ${longitude}`;
+  const edits: Record<string, string> = {[field]: value};
+  for (const q of editableQuestions(definition)) {
+    if (q.type === 'geopoint' && q.name !== field && sameSpot(answers[q.name], answers[field])) edits[q.name] = value;
+  }
+  return edits;
+}

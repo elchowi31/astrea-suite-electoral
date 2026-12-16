@@ -5,7 +5,7 @@ import {ChevronLeft, ChevronRight, ClipboardList, X} from 'lucide-react';
 import type {Tenant, UserProfile} from '../../types';
 import {operatesSurveys} from '../../lib/surveyAccess';
 import {SURVEY_STATUS_LABELS, canCorrectSurvey, saveSurveyCorrection, subscribeSurveyResponses, subscribeSurveys, type StoredSurvey} from '../../lib/surveyStore';
-import {applyCorrections, correctedFields, editableQuestions} from '../../lib/surveyCorrections';
+import {applyCorrections, correctedFields, editableQuestions, relocationEdits} from '../../lib/surveyCorrections';
 import {questionOptions, type SurveyAnswer, type SurveyQuestion, type SurveyResponse, type SurveySource} from '../../lib/surveys';
 import {ALL_SEGMENTS, CHANNELS, analyzeSurvey, displayLabel, prepareSurvey, type Segments} from '../../lib/surveyAnalytics';
 import {ALL_SURVEYS, MAX_COMBINED_SURVEYS, combineSurveyPoints, hiddenLocationQuestions, locationQuestions, pointsAtSameLocation, submissionFields, submissionTime, surveyMapPoints} from '../../lib/surveyMap';
@@ -210,7 +210,8 @@ export function SurveySubmissionCard({layer, point, onSelect, onClose, placing =
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
-  useEffect(() => { setEditing(false); setDraft({}); setNotice(''); onPlacing?.(false); }, [point.id]);
+  const [moveAll, setMoveAll] = useState(false);
+  useEffect(() => { setEditing(false); setDraft({}); setNotice(''); setMoveAll(false); onPlacing?.(false); }, [point.id]);
   const allowed = !!survey && !!response && response.source !== 'app' && canCorrectSurvey(layer.user, survey);
   const save = async (edits: Record<string, unknown>) => {
     if (!survey || !response) return;
@@ -221,6 +222,34 @@ export function SurveySubmissionCard({layer, point, onSelect, onClose, placing =
       await saveSurveyCorrection(survey, response.id, result.answers);
       setEditing(false); setDraft({}); onPlacing?.(false);
       setNotice('Corrección guardada en Firestore. Una nueva sincronización con Kobo no la reemplaza.');
+    } catch (error) { setNotice((error as Error).message); } finally { setSaving(false); }
+  };
+  // Otros envíos dibujados en el mismo punto. Si alguno es el mismo envío llegado por otra vía (Kobo y archivo),
+  // se mueve siempre junto con este para que no quede una copia en el lugar anterior.
+  const neighbours = useMemo(() => pointsAtSameLocation(layer.points, point).filter(item => item.id !== point.id)
+    .map(item => ({point: item, entry: layer.entryFor(item.id)}))
+    .filter((item): item is {point: TerritoryPoint; entry: NonNullable<ReturnType<typeof layer.entryFor>>} => !!item.entry && item.entry.response.source !== 'app' && canCorrectSurvey(layer.user, item.entry.survey)),
+  [layer, point]);
+  const twins = neighbours.filter(item => !!response && item.entry.survey.id === survey?.id && item.entry.response.externalId === response.externalId);
+  const others = neighbours.filter(item => !twins.includes(item));
+  const relocate = async (target: Coordinate) => {
+    if (!survey || !response || !entry) return;
+    setSaving(true); setNotice('');
+    try {
+      const moving = [entry, ...twins.map(item => item.entry), ...(moveAll ? others.map(item => item.entry) : [])];
+      let moved = 0;
+      for (const item of moving) {
+        if (!item.field) continue;
+        const result = applyCorrections(item.survey.definition, item.response.answers, relocationEdits(item.survey.definition, item.response.answers, item.field, target.latitude, target.longitude));
+        if (!result.changed.length) continue;
+        await saveSurveyCorrection(item.survey, item.response.id, result.answers);
+        moved++;
+      }
+      onPlacing?.(false); setMoveAll(false);
+      const left = moveAll ? 0 : others.length;
+      setNotice(!moved ? 'El envío ya estaba en ese lugar.' : `Ubicación corregida${moved > 1 ? ` en ${moved} envíos` : ''}. El punto ya no aparece en el lugar anterior.`
+        + (left ? ` En ese lugar siguen ${left === 1 ? 'otro envío distinto' : `otros ${left} envíos distintos`}; ábralos para moverlos si también están mal ubicados.` : '')
+        + ' El cambio queda solo en la plataforma: Kobo conserva el dato original.');
     } catch (error) { setNotice((error as Error).message); } finally { setSaving(false); }
   };
   const groups = useMemo(() => {
@@ -258,8 +287,10 @@ export function SurveySubmissionCard({layer, point, onSelect, onClose, placing =
         {allowed && entry.field && <div className="mt-3 space-y-2 rounded-lg border border-slate-700 p-2">
           {!placing ? <button className={button} disabled={saving} onClick={() => { setNotice(''); onPlacing?.(true); }}>Corregir ubicación en el mapa</button> : <>
             <p className="text-amber-200">{picked ? `Nueva ubicación: ${picked.latitude.toFixed(3)}, ${picked.longitude.toFixed(3)}` : 'Toque en el mapa el lugar correcto del envío.'}</p>
+            {others.length > 0 && <label className="flex items-start gap-2 text-slate-300"><input type="checkbox" className="mt-0.5" checked={moveAll} onChange={event => setMoveAll(event.target.checked)}/>
+              <span>Mover también {others.length === 1 ? 'el otro envío' : `los otros ${others.length} envíos`} de este mismo punto. Si no lo marca, solo se mueve este y los demás siguen en el lugar actual.</span></label>}
             <div className="flex flex-wrap gap-2">
-              <button className={button} disabled={!picked || saving} onClick={() => picked && void save({[entry.field]: `${picked.latitude} ${picked.longitude}`})}>Guardar ubicación</button>
+              <button className={button} disabled={!picked || saving} onClick={() => picked && void relocate(picked)}>Guardar ubicación</button>
               <button className={button} disabled={saving} onClick={() => onPlacing?.(false)}>Cancelar</button>
             </div></>}
         </div>}
