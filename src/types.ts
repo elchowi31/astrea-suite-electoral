@@ -271,6 +271,10 @@ export interface Leader {
   veredaOrBarrio?: string;
   assignedCandidateId?: string;
   parentPoliticalChief?: string; // Jefe político asignado
+  /** Coordinador: dirige un grupo de líderes. Sin valor equivale a «Líder». */
+  teamRole?: 'Líder' | 'Coordinador';
+  /** Coordinador a cargo de este líder (id en `lideres`). */
+  coordinatorId?: string;
   voteTarget: number;
   votesCommitted: number;
   activistsCount: number;

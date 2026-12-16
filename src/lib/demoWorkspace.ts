@@ -1,3 +1,4 @@
+import { isCoordinator, validateLeaderTeam } from './leaderTeam';
 import {verifySavedRecord} from './saveVerification';
 import { doc, runTransaction } from 'firebase/firestore';
 import { auth, db } from './firebase';
@@ -53,6 +54,10 @@ export function patchDemoBundle(raw:DemoBundle,collection:string,id:string,patch
   if(original)for(const key of Object.keys(patch)){if(['locationSource','locationCapturedAt'].includes(key))continue;if(canonicalStoredValue(row[key])!==canonicalStoredValue((original as Record<string,unknown>)[key]))throw new Error('Este campo cambió en otra ventana. Cierre y vuelva a abrir la edición.');}
   const next=apply(row,patch);
   for(const field of EDIT_FIELDS[collection]||[])if(field.reference&&next[field.key]&&!demoRows(bundle,field.reference).some(item=>item.id===next[field.key]))throw new Error(`Seleccione una opción válida en ${field.label}.`);
+  if(collection==='lideres'){
+    const teamError=validateLeaderTeam(next,demoRows(bundle,'lideres'));if(teamError)throw new Error(teamError);
+    if(!isCoordinator(next)&&isCoordinator(row)&&demoRows(bundle,'lideres').some(item=>item.coordinatorId===id))throw new Error('Este coordinador tiene líderes a cargo. Reasígnelos antes de cambiar su rol.');
+  }
   if(collection==='jornadas_operativas')validateEvent(next);
   if(collection==='solicitudes_recursos'){
     next.amount=Math.round(next.quantity*next.unitCost);validateRequest(next);
@@ -142,6 +147,7 @@ export function realRecordFromDemo(collection:string,source:any,patch:Record<str
   if(collection==='gastos'){row.status='Pendiente';delete row.requestId;}
   if(collection==='aportes'){if(/demo|fictici/i.test(row.donorDocument||''))throw new Error('Ingrese el documento real del aportante.');row.cneStatus='Pendiente Soporte';}
   if(collection==='comites_coordinaciones')row.committees=[];
+  if(collection==='lideres'){if(row.teamRole==='Coordinador'&&row.coordinatorId)throw new Error('Un coordinador no tiene coordinador a cargo. Deje ese campo vacío.');if(row.teamRole!=='Coordinador')row.teamRole='Líder';}
   return {...row,id,createdBy:uid,createdAt:now,updatedBy:uid,updatedAt:now};
 }
 /** Creates one reviewed record and marks its template in the same atomic transaction. */
@@ -155,7 +161,7 @@ export async function promoteDemoRecord(tenantId:string,collection:string,source
     if(!source)throw new Error('El registro ya no existe.');if(source._realRecordId)throw new Error('Esta ficha ya se registró. Edítela desde «Usar datos reales».');
     for(const key of Object.keys(patch))if(!['locationSource','locationCapturedAt'].includes(key)&&canonicalStoredValue(source[key])!==canonicalStoredValue(original[key]))throw new Error('El registro cambió. Abra de nuevo la edición.');
     const row=realRecordFromDemo(collection,source,patch,id,uid,consent,now);
-    for(const field of EDIT_FIELDS[collection]||[])if(field.reference&&row[field.key]){const linked=(await tx.get(doc(db,field.reference,row[field.key]))).data();if(linked?.tenantId!==tenantId)throw new Error(`Seleccione una opción real de esta organización en ${field.label}.`);}
+    for(const field of EDIT_FIELDS[collection]||[])if(field.reference&&row[field.key]){const linked=(await tx.get(doc(db,field.reference,row[field.key]))).data();if(linked?.tenantId!==tenantId)throw new Error(`Seleccione una opción real de esta organización en ${field.label}.`);if(field.key==='coordinatorId'&&linked?.teamRole!=='Coordinador')throw new Error('Seleccione un coordinador real registrado como «Coordinador».');}
     if(collection==='votantes_rasos'){if(row.leaderId)row.leaderName=(await tx.get(doc(db,'lideres',row.leaderId))).data()?.fullName||'';if(row.candidateId)row.candidateName=(await tx.get(doc(db,'candidatos',row.candidateId))).data()?.fullName||'';}
     setDemoRows(bundle,collection,rows.map(item=>item.id===sourceId?{...apply(source,patch),_realRecordId:id,_promotedAt:now}:item));assertBounded(bundle);
     tx.set(doc(db,collection,id),omitUndefined(row));tx.set(ref,omitUndefined(bundle));

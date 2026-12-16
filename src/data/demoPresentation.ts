@@ -17,7 +17,13 @@ const person = (value: string, index: number) => generated(value) ? samplePerson
 /** Upgrades legacy display names without replacing names the user has already edited. */
 export function prepareDemoPresentation(bundle: DemoBundle): DemoBundle {
   const candidates = bundle.candidates.map((row,i)=>({...row,fullName:person(row.fullName,5000+i)}));
-  const leaders = bundle.leaders.map((row,i)=>({...row,fullName:person(row.fullName,i)}));
+  const coordinatorByMunicipality = new Map<string,string>();
+  for (const row of bundle.leaders) if (row.teamRole === 'Coordinador' || (row.teamRole === undefined && !coordinatorByMunicipality.has(row.municipality))) { if (!coordinatorByMunicipality.has(row.municipality)) coordinatorByMunicipality.set(row.municipality,row.id); }
+  /** Fichas anteriores sin rol: el primer líder de cada municipio coordina a los demás. */
+  const withTeam = (row: DemoBundle['leaders'][number]) => row.teamRole !== undefined ? row : coordinatorByMunicipality.get(row.municipality) === row.id
+    ? {...row,teamRole:'Coordinador' as const}
+    : {...row,teamRole:'Líder' as const,...(coordinatorByMunicipality.get(row.municipality)&&row.coordinatorId===undefined?{coordinatorId:coordinatorByMunicipality.get(row.municipality)}:{})};
+  const leaders = bundle.leaders.map((row,i)=>({...withTeam(row),fullName:person(row.fullName,i)}));
   const name = (id:string,rows:{id:string;fullName:string}[],fallback:string) => rows.find(row=>row.id===id)?.fullName||fallback;
   return {...bundle,candidates,leaders,...(bundle.operations?{operations:{...bundle.operations,registrations:demoRegistrations(bundle)}}:{}),
     voters:bundle.voters.map((row,i)=>({...row,fullName:person(row.fullName,1000+i),leaderName:name(row.leaderId,leaders,row.leaderName),candidateName:name(row.candidateId,candidates,row.candidateName)})),
