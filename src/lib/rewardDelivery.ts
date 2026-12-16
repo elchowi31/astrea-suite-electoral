@@ -1,12 +1,19 @@
 /** Shared contract for free-draw delivery. No Firebase or electoral dependencies. */
 export type RewardLocation={latitude:number;longitude:number;accuracyMeters:number;capturedAt:string;source:'device_geolocation';confirmedForDelivery:true};
 export type RewardDelivery={
- address:{countryCode:'CO';department:string;municipality:string;line1:string;neighborhood?:string;instructions?:string};
+ /** Optional when the person shares a confirmed device location instead of typing an address. */
+ address?:{countryCode:'CO';department:string;municipality:string;line1:string;neighborhood?:string;instructions?:string};
  consent:{accepted:true;purpose:'reward_delivery';policyVersion:string;acceptedAt:string;scopes:('address'|'location')[]};
  location?:RewardLocation;
 };
 export function deliveryAddress(delivery?:RewardDelivery){
- return delivery?[delivery.address.line1,delivery.address.neighborhood,delivery.address.municipality,delivery.address.department,'Colombia'].filter(Boolean).join(', '):'';
+ const address=delivery?.address;
+ return address?[address.line1,address.neighborhood,address.municipality,address.department,'Colombia'].filter(Boolean).join(', '):'';
+}
+/** Short text for lists and map cards: the written address, or the shared location when there is none. */
+export function deliveryLabel(delivery?:RewardDelivery){
+ if(!delivery)return '';
+ return deliveryAddress(delivery)||(delivery.location?`Ubicación compartida con el botón (precisión ~${Math.round(delivery.location.accuracyMeters)} m)`:'');
 }
 export function deliveryMapsUrl(delivery:RewardDelivery){
  const destination=delivery.location?`${delivery.location.latitude},${delivery.location.longitude}`:deliveryAddress(delivery);

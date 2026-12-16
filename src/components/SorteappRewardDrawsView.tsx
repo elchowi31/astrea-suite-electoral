@@ -1,4 +1,5 @@
 import {DeliveryDetails,RewardDeliveryPanel} from './RewardDeliveryPanel';
+import {RewardDrawsMap} from './RewardDrawsMap';
 import type {RewardDelivery} from '../lib/rewardDelivery';
 import React,{useEffect,useMemo,useState} from 'react';
 import {collection,limit,onSnapshot,orderBy,query,where} from 'firebase/firestore';
@@ -37,6 +38,7 @@ export function SorteappRewardDrawsView({user,tenantId}:{user:UserProfile;tenant
   </header>
   <aside className="flex gap-3 rounded-xl border border-slate-700 bg-slate-900/70 p-4 text-sm text-slate-300"><ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300"/><p>Astrea solo recibe participantes de sorteos internos gratuitos. El aviso debe acreditar que la persona aceptó el uso de sus datos para inscribirse y gestionar ese sorteo.</p></aside>
   {error&&<p role="alert" className="rounded-xl border border-amber-800 bg-slate-900 p-4 text-sm text-amber-200">{error}</p>}
+  {!error&&<RewardDrawsMap tenantId={tenantId} draws={draws}/>}
   <div className="grid gap-4 lg:grid-cols-[minmax(16rem,0.8fr)_minmax(0,1.8fr)]">
    <section className="rounded-2xl border border-slate-700 bg-slate-900 p-4 sm:p-5"><label className="block text-sm font-semibold">Sorteo<select aria-label="Seleccionar sorteo gratuito" className="mt-2 min-h-11 w-full rounded-xl border border-slate-600 bg-slate-950 px-3 text-sm text-white" disabled={busy||!draws.length} value={selectedId} onChange={event=>setSelectedId(event.target.value)}><option value="">{busy?'Cargando sorteos…':'Seleccione un sorteo'}</option>{draws.map(item=><option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
     {busy&&<p className="mt-4 flex items-center gap-2 text-xs text-slate-400"><RefreshCw className="h-3.5 w-3.5 animate-spin"/>Actualizando…</p>}

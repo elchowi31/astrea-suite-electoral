@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {captureRewardLocation,deliveryMapsUrl,type RewardDelivery} from '../src/lib/rewardDelivery.ts';
+import {captureRewardLocation,deliveryLabel,deliveryMapsUrl,type RewardDelivery} from '../src/lib/rewardDelivery.ts';
 test('one-shot geolocation requires consent, requests a fresh fix and never starts tracking',async()=>{
  let calls=0;const geolocation={getCurrentPosition:(success:PositionCallback,_error:PositionErrorCallback,options:PositionOptions)=>{calls++;assert.deepEqual(options,{enableHighAccuracy:true,timeout:15000,maximumAge:0});success({coords:{latitude:9.5,longitude:-74,accuracy:20}} as GeolocationPosition);}};
  await assert.rejects(captureRewardLocation({consented:false,geolocation}),/Autorice/);assert.equal(calls,0);
@@ -14,4 +14,8 @@ test('Google directions use own coordinates or an encoded manual address without
  const delivery:RewardDelivery={address:{countryCode:'CO',department:'Cesar',municipality:'Astrea',line1:'Calle 1 # 2 & 3'},consent:{accepted:true,purpose:'reward_delivery',policyVersion:'1',acceptedAt:new Date().toISOString(),scopes:['address']}};
  const address=new URL(deliveryMapsUrl(delivery));assert.equal(address.searchParams.get('api'),'1');assert.equal(address.searchParams.get('destination'),'Calle 1 # 2 & 3, Astrea, Cesar, Colombia');
  delivery.location={latitude:0,longitude:0,accuracyMeters:0,capturedAt:new Date().toISOString(),source:'device_geolocation',confirmedForDelivery:true};assert.equal(new URL(deliveryMapsUrl(delivery)).searchParams.get('destination'),'0,0');
+});
+test('a delivery shared only with the button has a readable label and directions to its coordinates',()=>{
+ const delivery:RewardDelivery={consent:{accepted:true,purpose:'reward_delivery',policyVersion:'1',acceptedAt:new Date().toISOString(),scopes:['location']},location:{latitude:9.5,longitude:-73.9,accuracyMeters:14.4,capturedAt:new Date().toISOString(),source:'device_geolocation',confirmedForDelivery:true}};
+ assert.match(deliveryLabel(delivery),/14 m/);assert.equal(new URL(deliveryMapsUrl(delivery)).searchParams.get('destination'),'9.5,-73.9');
 });
