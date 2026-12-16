@@ -11,6 +11,17 @@ Complementa [ENCUESTAS-Y-KOBO.md](ENCUESTAS-Y-KOBO.md).
 
 La ficha no muestra datos personales (no se guardan) ni identificadores del encuestador. La ubicación es la guardada en la plataforma, redondeada a unos 100 metros. Los envíos sin ubicación se cuentan aparte.
 
+## Corregir un envío
+
+- En la ficha del punto, **Corregir ubicación en el mapa** permite tocar el lugar correcto y guardarlo (se redondea a unos 100 m, como las demás).
+- **Corregir datos del envío** abre las preguntas que la plataforma guarda, con las mismas opciones del formulario. Nombres, documentos y teléfonos no se guardan en la plataforma; se corrigen en Kobo.
+- Las preguntas corregidas quedan anotadas en `answers._correcciones`. Al volver a sincronizar con Kobo, Google Forms o un archivo se conserva el valor corregido; la recepción automática de Kobo nunca sobrescribe un envío ya guardado.
+- Pueden corregir los administradores de la organización y el administrador global (en encuestas que no son de Kobo, también quien creó la encuesta). Las respuestas dadas en la app no se corrigen desde aquí.
+
+## Encuestas de otra organización
+
+El mapa muestra las encuestas de la organización activa. Si el administrador global tiene encuestas en otras organizaciones, el panel lo indica y ofrece **Ver en el mapa**, que cambia a esa organización sin salir de Ubicaciones.
+
 ## Ubicación que llega desde Kobo
 
 - Sirven las preguntas `geopoint` y la ubicación automática `start-geopoint`, que Kobo toma al abrir el formulario sin que el encuestador haga nada.

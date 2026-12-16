@@ -1,9 +1,10 @@
 // Persistencia de encuestas y respuestas en Firestore (colecciones `encuestas` y `respuestas_encuesta`).
-import {collection,doc,onSnapshot,query,runTransaction,setDoc,where,writeBatch,deleteDoc,or,and} from 'firebase/firestore';
+import {collection,doc,getDocs,onSnapshot,query,runTransaction,setDoc,where,writeBatch,deleteDoc,or,and} from 'firebase/firestore';
 import type {UserProfile} from '../types';
 import {candidateRole,canReadSurveyResults,operatesSurveys,supervisesSurveys} from './surveyAccess';
 import {auth,db} from './firebase';
 import {requireOnlineMutation} from './offlineMutations';
+import {keepCorrections} from './surveyCorrections';
 import {applySavedPrivacy,type SurveyAnswer,type SurveyDefinition,type SurveyResponse,type SurveySource} from './surveys';
 
 export type SurveyStatus='borrador'|'abierta'|'cerrada';
@@ -92,6 +93,10 @@ export async function saveImportedResponses(survey:StoredSurvey,responses:Survey
   requireOnlineMutation('La importación necesita conexión a internet.');
   if(!auth.currentUser)throw new Error('Inicie sesión antes de importar.');
   const now=new Date().toISOString();
+  // Las correcciones hechas a mano en la plataforma no se pierden al volver a sincronizar.
+  const previous=new Map<string,Record<string,SurveyAnswer>>();
+  const existing=await getDocs(query(collection(db,'respuestas_encuesta'),where('tenantId','==',survey.tenantId),where('surveyId','==',survey.id)));
+  for(const item of existing.docs){const data=item.data() as StoredSurveyResponse;if(data.answers)previous.set(item.id,data.answers);}
   let saved=0;
   for(let start=0;start<responses.length;start+=400){
     const batch=writeBatch(db);
@@ -99,7 +104,8 @@ export async function saveImportedResponses(survey:StoredSurvey,responses:Survey
       // La clasificación de datos personales guardada en la plataforma manda sobre la del origen.
       const response=applySavedPrivacy(survey.definition,incoming);
       const externalId=response.externalId||response.id;
-      const record:StoredSurveyResponse=clean({id:responseDocId(survey.id,response.source,externalId),tenantId:survey.tenantId,surveyId:survey.id,source:response.source,externalId,submittedAt:response.submittedAt,answers:response.answers,...(response.householdKey?{householdKey:response.householdKey}:{}),createdAt:now});
+      const id=responseDocId(survey.id,response.source,externalId);
+      const record:StoredSurveyResponse=clean({id,tenantId:survey.tenantId,surveyId:survey.id,source:response.source,externalId,submittedAt:response.submittedAt,answers:keepCorrections(previous.get(id),response.answers),...(response.householdKey?{householdKey:response.householdKey}:{}),createdAt:now});
       batch.set(doc(db,'respuestas_encuesta',record.id),record);
     }
     await batch.commit();
@@ -107,4 +113,27 @@ export async function saveImportedResponses(survey:StoredSurvey,responses:Survey
     onProgress?.(saved);
   }
   return saved;
+}
+
+/** Guarda una corrección hecha a mano sobre un envío ya importado (Kobo, Google Forms o archivo). */
+export async function saveSurveyCorrection(survey:StoredSurvey,responseId:string,answers:Record<string,SurveyAnswer>){
+  requireOnlineMutation('Corregir un envío necesita conexión a internet.');
+  if(!auth.currentUser)throw new Error('Inicie sesión antes de corregir.');
+  if(!responseId.startsWith(`${survey.id}--`))throw new Error('El envío no pertenece a esta encuesta.');
+  const ref=doc(db,'respuestas_encuesta',responseId);
+  await runTransaction(db,async transaction=>{
+    const current=await transaction.get(ref);
+    if(!current.exists())throw new Error('El envío ya no existe. Vuelva a sincronizar la encuesta.');
+    const data=current.data() as StoredSurveyResponse;
+    if(data.tenantId!==survey.tenantId||data.surveyId!==survey.id)throw new Error('El envío no pertenece a esta encuesta.');
+    if(data.source==='app')throw new Error('Las respuestas dadas en la app las corrige quien respondió, desde un nuevo envío.');
+    transaction.update(ref,{answers:clean(answers)});
+  });
+}
+
+/** Quién puede corregir: igual que las reglas de Firestore (Kobo, solo administradores; lo demás, también su dueño). */
+export function canCorrectSurvey(user:Pick<UserProfile,'role'|'uid'|'tenantId'>,survey:StoredSurvey){
+  if(user.role==='AdminGlobal')return true;
+  if(user.tenantId!==survey.tenantId)return false;
+  return user.role==='AdminTenant'||(operatesSurveys(user.role)&&survey.ownerId===user.uid&&survey.source!=='kobo');
 }

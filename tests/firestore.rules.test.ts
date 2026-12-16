@@ -117,6 +117,10 @@ check('Survey owners access results and readers can only answer open surveys',as
  const imported={id:`${id}--kobo-17`,tenantId:'team-a',surveyId:id,source:'kobo',externalId:'17',submittedAt:'2026-12-14',answers:{q1:4},householdKey:'abc',createdAt:'2026-12-14'};
  await assertSucceeds(setDoc(doc(operator,'respuestas_encuesta',imported.id),imported));
  await assertSucceeds(setDoc(doc(operator,'respuestas_encuesta',imported.id),{...imported,answers:{q1:3}}));
+ // Corrección manual desde el mapa: solo cambian las respuestas y queda la lista de preguntas corregidas.
+ await assertSucceeds(updateDoc(doc(admin,'respuestas_encuesta',imported.id),{answers:{q1:2,_correcciones:['q1']}}));
+ await assertFails(updateDoc(doc(reader,'respuestas_encuesta',imported.id),{answers:{q1:1,_correcciones:['q1']}}));
+ await assertFails(updateDoc(doc(admin,'respuestas_encuesta',imported.id),{answers:{q1:2},corregidoPor:'admin'}));
  await assertFails(setDoc(doc(reader,'respuestas_encuesta',`${id}--kobo-18`),{...imported,id:`${id}--kobo-18`}));
  await assertFails(setDoc(doc(operator,'respuestas_encuesta','team-a--enc-otra--kobo-1'),{...imported,id:'team-a--enc-otra--kobo-1'}));
  await assertSucceeds(updateDoc(doc(admin,'encuestas',id),{status:'cerrada',revision:3,updatedAt:'2026-12-15'}));
