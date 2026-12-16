@@ -2,10 +2,11 @@
 // y su ficha enseña los datos enviados. Reutiliza la depuración y los filtros del tablero gerencial.
 import React, {useEffect, useMemo, useState} from 'react';
 import {ChevronLeft, ChevronRight, ClipboardList, X} from 'lucide-react';
-import type {UserProfile} from '../../types';
+import type {Tenant, UserProfile} from '../../types';
 import {operatesSurveys} from '../../lib/surveyAccess';
-import {SURVEY_STATUS_LABELS, subscribeSurveyResponses, subscribeSurveys, type StoredSurvey} from '../../lib/surveyStore';
-import type {SurveyResponse, SurveySource} from '../../lib/surveys';
+import {SURVEY_STATUS_LABELS, canCorrectSurvey, saveSurveyCorrection, subscribeSurveyResponses, subscribeSurveys, type StoredSurvey} from '../../lib/surveyStore';
+import {applyCorrections, correctedFields, editableQuestions} from '../../lib/surveyCorrections';
+import {questionOptions, type SurveyAnswer, type SurveyQuestion, type SurveyResponse, type SurveySource} from '../../lib/surveys';
 import {ALL_SEGMENTS, CHANNELS, analyzeSurvey, displayLabel, prepareSurvey, type Segments} from '../../lib/surveyAnalytics';
 import {ALL_SURVEYS, MAX_COMBINED_SURVEYS, combineSurveyPoints, hiddenLocationQuestions, locationQuestions, pointsAtSameLocation, submissionFields, submissionTime, surveyMapPoints} from '../../lib/surveyMap';
 import {googleLocationUrl, type Coordinate, type TerritoryPoint} from '../../lib/territorialMaps';
@@ -82,14 +83,16 @@ export function useSurveyMapLayer(tenantId: string, user: UserProfile, enabled: 
   const flagged = useMemo(() => new Set(results.flatMap(item => [...item.base.flagged].map(id => item.survey.id + '|' + id))), [results]);
   const channels = [...new Set(results.flatMap(item => item.base.channels))];
   return {
-    enabled, surveys, survey, surveyId, setSurveyId, all, selected, truncated: all && surveys.length > MAX_COMBINED_SURVEYS,
+    enabled, user, surveys, elsewhere: allSurveys.filter(item => item.tenantId !== tenantId), survey, surveyId, setSurveyId, all, selected, truncated: all && surveys.length > MAX_COMBINED_SURVEYS,
     loading: selected.length > results.length, error: listError || Object.values(errors)[0] || '',
     base: single?.base ?? null, analysis: single?.analysis ?? null, channels, filters, setFilters,
     locationField: located.field, setLocationField, visible, setVisible, located, legend: combined.legend,
     entryFor: (pointId: string) => {
       const entry = combined.entries.get(pointId);
       const owner = entry && surveysById.get(entry.surveyId);
-      return entry && owner ? {survey: owner, response: entry.response, flagged: flagged.has(owner.id + '|' + entry.response.id)} : undefined;
+      if (!entry || !owner) return undefined;
+      const field = (!all && located.field) || locationQuestions(owner.definition)[0]?.name || '';
+      return {survey: owner, response: entry.response, field, flagged: flagged.has(owner.id + '|' + entry.response.id)};
     },
     points: enabled && visible ? combined.points : [],
   };
@@ -97,7 +100,7 @@ export function useSurveyMapLayer(tenantId: string, user: UserProfile, enabled: 
 
 export type SurveyMapLayer = ReturnType<typeof useSurveyMapLayer>;
 
-type PanelProps = {layer: SurveyMapLayer; onSelect: (point: TerritoryPoint) => void; onFit: (label: string, coordinates: Coordinate[]) => void};
+type PanelProps = {layer: SurveyMapLayer; onSelect: (point: TerritoryPoint) => void; onFit: (label: string, coordinates: Coordinate[]) => void; tenants?: Tenant[]; onSelectTenant?: (tenant: Tenant) => void};
 
 /** En modo de datos de prueba la capa no lee Firestore: se explica cómo verla en lugar de ocultar el botón. */
 export function SurveyMapDemoNotice({onUseRealData}: {onUseRealData?: () => void}) {
@@ -107,7 +110,7 @@ export function SurveyMapDemoNotice({onUseRealData}: {onUseRealData?: () => void
   </div>;
 }
 
-export function SurveyMapPanel({layer, onSelect, onFit}: PanelProps) {
+export function SurveyMapPanel({layer, onSelect, onFit, tenants = [], onSelectTenant}: PanelProps) {
   const {survey, base, analysis, filters, setFilters, located, all} = layer;
   const [field, setField] = useState('');
   useEffect(() => setField(''), [layer.surveyId]);
@@ -135,6 +138,7 @@ export function SurveyMapPanel({layer, onSelect, onFit}: PanelProps) {
       </select>
     </label>
     {!layer.surveys.length && !layer.error && <p className="text-xs text-slate-400">No hay encuestas disponibles para su perfil en esta organización. Se crean o se traen desde Kobo y Google Forms en Análisis › Encuestas y sondeos.</p>}
+    {layer.elsewhere.length > 0 && <OtherOrganizations surveys={layer.elsewhere} tenants={tenants} onSelectTenant={onSelectTenant} empty={!layer.surveys.length}/>}
     {layer.truncated && <p className="text-xs text-amber-200">Se muestran las {MAX_COMBINED_SURVEYS} encuestas modificadas más recientemente. Elija una encuesta para ver cualquiera de las demás.</p>}
     {shown && <>
       {layer.loading && <p role="status" className="text-xs">Cargando envíos…</p>}
@@ -193,11 +197,32 @@ export function SurveyMapPanel({layer, onSelect, onFit}: PanelProps) {
   </div>;
 }
 
-type CardProps = {layer: SurveyMapLayer; point: TerritoryPoint; onSelect: (point: TerritoryPoint) => void; onClose: () => void};
+type CardProps = {
+  layer: SurveyMapLayer; point: TerritoryPoint; onSelect: (point: TerritoryPoint) => void; onClose: () => void;
+  /** Corrección de ubicación: el mapa entrega el punto tocado mientras `placing` está activo. */
+  placing?: boolean; onPlacing?: (active: boolean) => void; picked?: Coordinate | null;
+};
 
-export function SurveySubmissionCard({layer, point, onSelect, onClose}: CardProps) {
+export function SurveySubmissionCard({layer, point, onSelect, onClose, placing = false, onPlacing, picked}: CardProps) {
   const entry = layer.entryFor(point.id);
   const survey = entry?.survey, response = entry?.response;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Record<string, unknown>>({});
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState('');
+  useEffect(() => { setEditing(false); setDraft({}); setNotice(''); onPlacing?.(false); }, [point.id]);
+  const allowed = !!survey && !!response && response.source !== 'app' && canCorrectSurvey(layer.user, survey);
+  const save = async (edits: Record<string, unknown>) => {
+    if (!survey || !response) return;
+    setSaving(true); setNotice('');
+    try {
+      const result = applyCorrections(survey.definition, response.answers, edits);
+      if (!result.changed.length) { setNotice('No hay cambios para guardar.'); return; }
+      await saveSurveyCorrection(survey, response.id, result.answers);
+      setEditing(false); setDraft({}); onPlacing?.(false);
+      setNotice('Corrección guardada en Firestore. Una nueva sincronización con Kobo no la reemplaza.');
+    } catch (error) { setNotice((error as Error).message); } finally { setSaving(false); }
+  };
   const groups = useMemo(() => {
     const result: {title: string; fields: ReturnType<typeof submissionFields>}[] = [];
     for (const item of survey && response ? submissionFields(survey.definition, response) : []) {
@@ -229,7 +254,22 @@ export function SurveySubmissionCard({layer, point, onSelect, onClose}: CardProp
       </div>}
       {flagged && <p className="rounded-lg border border-amber-700 p-2 text-xs text-amber-200">Este envío tiene una inconsistencia en los totales declarados. Revíselo en el tablero gerencial.</p>}
       <div className="text-xs"><p className="font-mono text-rose-200">{point.latitude}, {point.longitude}</p><p className="mt-1 text-[11px] text-slate-400">Ubicación aproximada (unos 100 m).</p>
-        <a className={button + ' mt-2 inline-block'} href={googleLocationUrl(point)} target="_blank" rel="noreferrer">Ver en Google Maps ↗</a></div>
+        <a className={button + ' mt-2 inline-block'} href={googleLocationUrl(point)} target="_blank" rel="noreferrer">Ver en Google Maps ↗</a>
+        {allowed && entry.field && <div className="mt-3 space-y-2 rounded-lg border border-slate-700 p-2">
+          {!placing ? <button className={button} disabled={saving} onClick={() => { setNotice(''); onPlacing?.(true); }}>Corregir ubicación en el mapa</button> : <>
+            <p className="text-amber-200">{picked ? `Nueva ubicación: ${picked.latitude.toFixed(3)}, ${picked.longitude.toFixed(3)}` : 'Toque en el mapa el lugar correcto del envío.'}</p>
+            <div className="flex flex-wrap gap-2">
+              <button className={button} disabled={!picked || saving} onClick={() => picked && void save({[entry.field]: `${picked.latitude} ${picked.longitude}`})}>Guardar ubicación</button>
+              <button className={button} disabled={saving} onClick={() => onPlacing?.(false)}>Cancelar</button>
+            </div></>}
+        </div>}
+      </div>
+      {correctedFields(response.answers).length > 0 && <p className="text-[11px] text-cyan-200">Corregido a mano en la plataforma: {correctedFields(response.answers).map(name => { const q = survey.definition.questions.find(item => item.name === name); return q ? displayLabel(q) : name; }).join(', ')}.</p>}
+      {notice && <p role="status" className="rounded-lg border border-cyan-800 p-2 text-xs text-cyan-100">{notice}</p>}
+      {allowed && !editing && <button className={button} onClick={() => { setEditing(true); setNotice(''); }}>Corregir datos del envío</button>}
+      {editing && <CorrectionForm survey={survey} answers={response.answers} draft={draft} setDraft={setDraft} saving={saving}
+        onCancel={() => { setEditing(false); setDraft({}); }} onSave={() => void save(draft)}/>}
+      {!allowed && response.source !== 'app' && <p className="text-[11px] text-slate-500">Solo los administradores de la organización (o quien creó la encuesta, si no es de Kobo) pueden corregir este envío.</p>}
       {groups.length ? groups.map((group, index) => <section key={index}>
         {group.title && <h4 className="text-[11px] font-semibold uppercase tracking-wider text-rose-300">{group.title}</h4>}
         <dl className="divide-y divide-slate-800">{group.fields.map(item => <div key={item.name} className="py-2.5"><dt className="break-words text-xs text-slate-400">{item.label}</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-100">{item.value}</dd></div>)}</dl>
@@ -237,4 +277,52 @@ export function SurveySubmissionCard({layer, point, onSelect, onClose}: CardProp
       <p className="text-[11px] text-slate-500">Los datos personales (nombre, documento, teléfono, firma, dirección) no se guardan en la plataforma y no aparecen aquí.</p>
     </div>
   </article>;
+}
+
+type FormProps = {survey: StoredSurvey; answers: Record<string, SurveyAnswer>; draft: Record<string, unknown>; setDraft: (value: Record<string, unknown>) => void; saving: boolean; onCancel: () => void; onSave: () => void};
+
+/** Formulario de corrección: una casilla por pregunta guardada, con las mismas opciones del formulario. */
+function CorrectionForm({survey, answers, draft, setDraft, saving, onCancel, onSave}: FormProps) {
+  const questions = editableQuestions(survey.definition).filter(q => q.type !== 'geopoint');
+  const valueOf = (q: SurveyQuestion) => q.name in draft ? draft[q.name] : answers[q.name];
+  const set = (name: string, value: unknown) => setDraft({...draft, [name]: value});
+  return <form className="space-y-3 rounded-xl border border-cyan-900 p-3" onSubmit={event => { event.preventDefault(); onSave(); }}>
+    <p className="text-xs font-semibold text-cyan-200">Corregir datos del envío</p>
+    {questions.map(q => {
+      const value = valueOf(q);
+      const options = questionOptions(q);
+      const label = displayLabel(q);
+      if (q.type === 'multiple') {
+        const selected = Array.isArray(value) ? value.map(String) : [];
+        return <fieldset key={q.name} className="text-xs"><legend className="text-slate-400">{label}</legend>
+          {options.map(option => <label key={option.value} className="flex items-start gap-2 py-0.5"><input type="checkbox" className="mt-0.5" checked={selected.includes(option.value)}
+            onChange={() => set(q.name, selected.includes(option.value) ? selected.filter(item => item !== option.value) : [...selected, option.value])}/>{option.label}</label>)}
+        </fieldset>;
+      }
+      const text = value === null || value === undefined ? '' : String(value);
+      return <label key={q.name} className="block text-xs text-slate-400">{label}
+        {options.length ? <select className={'mt-1 ' + input} value={text} onChange={event => set(q.name, event.target.value)}>
+          <option value="">Sin respuesta</option>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+        : q.type === 'paragraph' ? <textarea className={'mt-1 ' + input} rows={3} value={text} onChange={event => set(q.name, event.target.value)}/>
+        : <input className={'mt-1 ' + input} value={text} type={q.type === 'integer' || q.type === 'decimal' ? 'number' : q.type === 'date' ? 'date' : 'text'}
+            step={q.type === 'decimal' ? 'any' : undefined} onChange={event => set(q.name, event.target.value)}/>}
+      </label>;
+    })}
+    <p className="text-[11px] text-slate-500">Los nombres, documentos y teléfonos no se guardan en la plataforma por protección de datos; esos se corrigen en Kobo. Lo que corrija aquí se conserva aunque vuelva a sincronizar.</p>
+    <div className="flex flex-wrap gap-2"><button type="submit" className={button} disabled={saving || !Object.keys(draft).length}>{saving ? 'Guardando…' : 'Guardar corrección'}</button>
+      <button type="button" className={button} disabled={saving} onClick={onCancel}>Cancelar</button></div>
+  </form>;
+}
+
+/** El administrador global ve en Análisis encuestas de todas las organizaciones; el mapa muestra solo las de la organización activa. */
+function OtherOrganizations({surveys, tenants, onSelectTenant, empty}: {surveys: StoredSurvey[]; tenants: Tenant[]; onSelectTenant?: (tenant: Tenant) => void; empty: boolean}) {
+  const groups = [...new Set(surveys.map(item => item.tenantId))].map(id => ({id, tenant: tenants.find(item => item.tenantId === id), items: surveys.filter(item => item.tenantId === id)}));
+  return <div className="space-y-2 rounded-lg border border-cyan-800 bg-cyan-950/30 p-3 text-xs text-cyan-100">
+    <p>{empty ? 'Las encuestas que ve en Análisis pertenecen a otra organización.' : 'También hay encuestas en otras organizaciones.'} El mapa muestra las de la organización activa; cambie de organización para verlas aquí.</p>
+    {groups.map(group => <div key={group.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-slate-950 p-2">
+      <span className="min-w-0 break-words"><strong>{group.tenant?.name || 'Organización'}</strong> · {group.items.map(item => item.title).join(', ')}</span>
+      {group.tenant && onSelectTenant && <button className={button} onClick={() => onSelectTenant(group.tenant!)}>Ver en el mapa</button>}
+    </div>)}
+  </div>;
 }
