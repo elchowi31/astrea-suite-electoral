@@ -14,6 +14,9 @@ La ficha no muestra datos personales (no se guardan) ni identificadores del encu
 ## Corregir un envío
 
 - En la ficha del punto, **Corregir ubicación en el mapa** permite tocar el lugar correcto y guardarlo (se redondea a unos 100 m, como las demás).
+- Al mover un envío, el punto desaparece del lugar anterior: se corrigen todas sus preguntas de ubicación que marcaban ese lugar, y si el mismo envío llegó dos veces (por ejemplo, de Kobo y de un archivo) se mueven ambas copias.
+- Si en el mismo punto hay otros envíos distintos (el mapa muestra «1 de N envíos en este punto»), siguen en su lugar salvo que se marque **Mover también los otros envíos de este mismo punto**. Tras guardar, la ficha avisa cuántos quedaron.
+- La corrección vive solo en la plataforma (Firestore); el envío original en Kobo no cambia.
 - **Corregir datos del envío** abre las preguntas que la plataforma guarda, con las mismas opciones del formulario. Nombres, documentos y teléfonos no se guardan en la plataforma; se corrigen en Kobo.
 - Las preguntas corregidas quedan anotadas en `answers._correcciones`. Al volver a sincronizar con Kobo, Google Forms o un archivo se conserva el valor corregido; la recepción automática de Kobo nunca sobrescribe un envío ya guardado.
 - Pueden corregir los administradores de la organización y el administrador global (en encuestas que no son de Kobo, también quien creó la encuesta). Las respuestas dadas en la app no se corrigen desde aquí.
