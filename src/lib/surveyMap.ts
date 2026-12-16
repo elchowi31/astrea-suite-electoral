@@ -107,3 +107,36 @@ export function submissionFields(definition: SurveyDefinition, response: SurveyR
 export function pointsAtSameLocation(points: TerritoryPoint[], point: Coordinate): TerritoryPoint[] {
   return points.filter(item => item.latitude === point.latitude && item.longitude === point.longitude);
 }
+
+/** Colores para distinguir encuestas cuando se muestran todas a la vez. El primero es el de siempre. */
+export const SURVEY_PALETTE = ['#e11d48', '#f97316', '#0ea5e9', '#a855f7', '#22c55e', '#eab308', '#ec4899', '#14b8a6', '#6366f1', '#84cc16'];
+export const ALL_SURVEYS = '*';
+/** Límite de encuestas consultadas a la vez en «Todas las encuestas», para no agotar la cuota diaria de lecturas. */
+export const MAX_COMBINED_SURVEYS = 25;
+
+export type SurveyMapEntry = {surveyId: string; response: SurveyResponse};
+export type CombinedSource = SurveyMapSource & {points: TerritoryPoint[]; responses: SurveyResponse[]};
+
+/**
+ * Junta los puntos de varias encuestas. Cada encuesta conserva su propia depuración (pruebas y hogares repetidos)
+ * y recibe un color fijo según su orden. Devuelve también cómo encontrar el envío de cada punto.
+ */
+export function combineSurveyPoints(sources: CombinedSource[]) {
+  const points: TerritoryPoint[] = [];
+  const entries = new Map<string, SurveyMapEntry>();
+  const legend: {surveyId: string; title: string; color: string; count: number}[] = [];
+  sources.forEach((source, index) => {
+    const color = SURVEY_PALETTE[index % SURVEY_PALETTE.length];
+    const byId = new Map(source.responses.map(row => [row.id, row]));
+    let count = 0;
+    for (const point of source.points) {
+      const response = byId.get(point.recordId || '');
+      if (!response) continue;
+      points.push({...point, color});
+      entries.set(point.id, {surveyId: source.id, response});
+      count++;
+    }
+    legend.push({surveyId: source.id, title: source.title, color, count});
+  });
+  return {points, entries, legend};
+}

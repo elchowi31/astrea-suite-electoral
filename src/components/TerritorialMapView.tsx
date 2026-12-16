@@ -21,7 +21,8 @@ import {TeamLocationList} from './TeamLocationList';
 import {canEditElectoralData} from '../lib/electoralTeam';
 import {EMPTY_GEOGRAPHIC_FILTERS,geographicAttributes,geographicFilterOptions,matchesGeographicAttributes,geographicKml,type GeographicFilters} from '../lib/geographicAttributes';
 import {downloadText} from '../lib/statisticalData';
-import {canMapSurveys,SurveyMapPanel,SurveySubmissionCard,useSurveyMapLayer} from './surveys/SurveyMapLayer';
+import {canMapSurveys,SurveyMapDemoNotice,SurveyMapPanel,SurveySubmissionCard,useSurveyMapLayer} from './surveys/SurveyMapLayer';
+import {operatesSurveys} from '../lib/surveyAccess';
 
 interface Props {
   candidates?:Candidate[]; onExit?:()=>void;onUseRealData?:(draft?:GeographicImportDraft)=>void;initialImport?:GeographicImportDraft;onImportRestored?:()=>void;
@@ -47,6 +48,7 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],onExit,onUse
   const [drawer,setDrawer]=useState<'filters'|'layers'|'teams'|'tools'|'surveys'|null>(initialImport?'layers':null);
   // Envíos de encuestas (Kobo y demás orígenes) como capa propia; no se mezclan con los filtros de equipos.
   const surveyLayer=useSurveyMapLayer(tenantId,currentUser,canMapSurveys(currentUser,readOnly));
+  const surveysAvailable=operatesSurveys(currentUser.role);
   const [surveyPointId,setSurveyPointId]=useState('');
   const [candidate,setCandidate]=useState('all'),[leader,setLeader]=useState('all'),[source,setSource]=useState('all');
   const [businessFilters,setBusinessFilters]=useState<GeographicFilters>({...EMPTY_GEOGRAPHIC_FILTERS});
@@ -91,6 +93,8 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],onExit,onUse
   const center = useMemo(() => focus || ASTREA_CENTER, [focus]);
   const firstFit=useRef(false);
   useEffect(()=>{if(!firstFit.current&&points.length){firstFit.current=true;setMapSelection({label:'Ubicaciones',coordinates:[...points],kind:'layer'});}},[points]);
+  // Si la organización aún no tiene otras ubicaciones, el mapa se encuadra en los envíos de encuestas al cargarlos.
+  useEffect(()=>{if(!firstFit.current&&!points.length&&surveyLayer.points.length){firstFit.current=true;setMapSelection({label:'Encuestas',coordinates:[...surveyLayer.points],kind:'layer'});}},[points,surveyLayer.points]);
   useEffect(()=>{const previous=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=previous;};},[]);
   const selectFeature=(layerId:string,featureId:string)=>{setSurveyPointId('');setFeatureRef({layerId,featureId});setSelectedId('');setPicked(null);setDrawer(null);};
   const location = picked || selected || null;
@@ -136,7 +140,7 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],onExit,onUse
       <button aria-expanded={drawer==='filters'} className={button} onClick={()=>setDrawer(drawer==='filters'?null:'filters')}><SlidersHorizontal size={15} className="mr-1 inline"/>Filtros</button>
       <button aria-expanded={drawer==='layers'} className={button} onClick={()=>setDrawer(drawer==='layers'?null:'layers')}><Layers size={15} className="mr-1 inline"/>Capas</button>
       {!!previewLayers.length&&<button className={button} onClick={()=>{setPreviewLayers([]);setMapSelection(null);}}>Quitar vista previa</button>}
-      {surveyLayer.enabled&&<button aria-expanded={drawer==='surveys'} className={button} onClick={()=>setDrawer(drawer==='surveys'?null:'surveys')}><ClipboardList size={15} className="mr-1 inline"/>Encuestas</button>}
+      {surveysAvailable&&<button aria-expanded={drawer==='surveys'} className={button} onClick={()=>setDrawer(drawer==='surveys'?null:'surveys')}><ClipboardList size={15} className="mr-1 inline"/>Encuestas</button>}
       {administrator&&<button aria-expanded={drawer==='teams'} className={button} onClick={()=>setDrawer(drawer==='teams'?null:'teams')}><Users size={15} className="mr-1 inline"/>Equipos</button>}
       <button aria-expanded={drawer==='tools'} className={button} onClick={()=>setDrawer(drawer==='tools'?null:'tools')}><Route size={15} className="mr-1 inline"/>Rutas</button>
     </header>
@@ -169,6 +173,7 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],onExit,onUse
             {filteredTeams.map(row=><div key={row.kind+'-'+row.id} className="rounded-xl border border-slate-700 bg-slate-900 p-3"><p className="text-sm font-semibold">{row.name}</p><p className="mt-1 text-xs text-slate-400">{row.kind==='leader'?'Líder':row.kind==='vehicle'?'Vehículo':'Integrante'} · {candidates.find(c=>c.id===row.candidateId)?.fullName||'Sin aspirante asignado'}</p><p className="mt-2 text-xs text-cyan-200">{row.status}</p>{row.point?.capturedAt&&<p className="mt-1 text-[11px] text-slate-400">Último reporte: {new Date(row.point.capturedAt).toLocaleString('es-CO')}</p>}<button disabled={!row.point} className={button+' mt-2'} onClick={()=>{if(row.point){selectPoint(row.point);setMapSelection({label:row.name,coordinates:[row.point],kind:'team'});}}}>{row.point?'Ver en mapa':'Sin coordenadas'}</button></div>)}
             {!filteredTeams.length&&<p className="text-sm text-slate-400">No hay equipos que coincidan con los filtros.</p>}
           </>}
+          {drawer==='surveys'&&surveysAvailable&&!surveyLayer.enabled&&<SurveyMapDemoNotice onUseRealData={onUseRealData?()=>onUseRealData():undefined}/>}
           {drawer==='surveys'&&surveyLayer.enabled&&<SurveyMapPanel layer={surveyLayer} onSelect={selectPoint} onFit={(label,coordinates)=>{setMapSelection({label,coordinates:[...coordinates],kind:'layer'});setDrawer(null);}}/>}
           <div hidden={drawer!=='layers'}><GeographicImportPanel tenantId={tenantId} layers={geographicLayers} hidden={hiddenLayers} onToggle={id=>setHiddenLayers(previous=>{const next=new Set(previous);next.has(id)?next.delete(id):next.add(id);return next;})} onViewLayer={parts=>{viewLayer(parts);setDrawer(null);}} onPreviewLayer={parts=>{setPreviewLayers(parts);if(parts.length){viewLayer(parts);setMessage('Vista previa local del archivo · todavía no se ha guardado.');setDrawer(null);}}} onRoute={saved=>{viewRoute(saved);setDrawer(null);}} readOnly={readOnly} onUseRealData={onUseRealData} initialImport={initialImport} onImportRestored={onImportRestored} canSave={canEditElectoralData(currentUser.role)}/></div>
           {drawer==='tools'&&<><div className="flex flex-wrap gap-2"><button className={button} aria-pressed={placing} onClick={()=>{setPlacing(!placing);setDrawer(null);}}>Elegir ubicación en mapa</button>{administrator&&<button className={button} onClick={()=>void useGPS()}>Mi ubicación GPS</button>}{administrator&&onOpenTracking&&<button className={button} onClick={()=>onOpenTracking()}>Recorridos y seguimiento</button>}</div>

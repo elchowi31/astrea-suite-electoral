@@ -1,6 +1,6 @@
 // Módulo de encuestas y sondeos internos. Idea y dirección: Wilson José Arias.
 import React,{useEffect,useMemo,useState} from 'react';
-import {ChartColumn,ClipboardList,Plus,Trash2} from 'lucide-react';
+import {ChartColumn,ClipboardList,MapPinned,Plus,Trash2} from 'lucide-react';
 import type {Candidate,Tenant,UserProfile} from '../../types';
 import {subscribeToCollection} from '../../lib/firebase';
 import {candidateRole,operatesSurveys,supervisesSurveys} from '../../lib/surveyAccess';
@@ -16,7 +16,7 @@ import {SurveyImportPanel,SurveySyncPanel} from './SurveyConnections';
 const SOURCE_LABELS:Record<StoredSurvey['source'],string>={app:'Creada en la app',kobo:'KoboToolbox','google-forms':'Google Forms',file:'Archivo'};
 type Screen={kind:'list'}|{kind:'new';definition:SurveyDefinition}|{kind:'detail';id:string;tab:'results'|'answer'|'edit'};
 
-export function SurveysView({user,tenantId:activeId,tenantName:activeName,candidates,tenants}:{user:UserProfile;tenantId:string;tenantName:string;candidates:Candidate[];tenants:Tenant[]}){
+export function SurveysView({user,tenantId:activeId,tenantName:activeName,candidates,tenants,onMap}:{user:UserProfile;tenantId:string;tenantName:string;candidates:Candidate[];tenants:Tenant[];onMap?:()=>void}){
   const global=user.role==='AdminGlobal';
   const [filter,setFilter]=useState('');
   const homeId=global?activeId:user.tenantId;
@@ -123,7 +123,8 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
         {tenants.map(t=><option key={t.tenantId} value={t.tenantId}>{t.name} ({surveys.filter(s=>s.tenantId===t.tenantId).length})</option>)}
       </select>
     </label>:<strong className="survey-org">{tenantName}</strong>}
-    <div className="module-heading"><div><h2>Encuestas y sondeos</h2><p className="text-sm text-slate-400">{canOperate?'Cree sondeos internos, recoja respuestas en la app o tráigalas de KoboToolbox y Google Forms, y vea los resultados aquí.':'Responda los sondeos abiertos por su organización.'}</p></div></div>
+    <div className="module-heading"><div><h2>Encuestas y sondeos</h2><p className="text-sm text-slate-400">{canOperate?'Cree sondeos internos, recoja respuestas en la app o tráigalas de KoboToolbox y Google Forms, y vea los resultados aquí.':'Responda los sondeos abiertos por su organización.'}</p></div>
+      {canOperate&&onMap&&<button type="button" className="compact-button" onClick={onMap}><MapPinned size={16} aria-hidden/> Ver todas en el mapa</button>}</div>
     {error&&<p className="compact-alert" role="alert">{error}</p>}
     {loading?<p className="compact-state">Cargando encuestas…</p>:visible.length===0?<p className="compact-state">{canOperate?'Aún no hay encuestas. Cree una o tráigala de Kobo o Google Forms.':'No hay sondeos abiertos en este momento.'}</p>:
       <ul className="grid gap-2">{visible.map(s=><li key={s.id}><button type="button" className="flex w-full items-start gap-3 rounded-lg border border-slate-700 bg-slate-900/60 p-3 text-left hover:border-cyan-500" onClick={()=>{setNotice('');setScreen({kind:'detail',id:s.id,tab:canOperate?'results':'answer'});}}>

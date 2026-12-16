@@ -7,7 +7,7 @@ import {operatesSurveys} from '../../lib/surveyAccess';
 import {SURVEY_STATUS_LABELS, subscribeSurveyResponses, subscribeSurveys, type StoredSurvey} from '../../lib/surveyStore';
 import type {SurveyResponse, SurveySource} from '../../lib/surveys';
 import {ALL_SEGMENTS, CHANNELS, analyzeSurvey, displayLabel, prepareSurvey, type Segments} from '../../lib/surveyAnalytics';
-import {hiddenLocationQuestions, locationQuestions, pointsAtSameLocation, submissionFields, submissionTime, surveyMapPoints} from '../../lib/surveyMap';
+import {ALL_SURVEYS, MAX_COMBINED_SURVEYS, combineSurveyPoints, hiddenLocationQuestions, locationQuestions, pointsAtSameLocation, submissionFields, submissionTime, surveyMapPoints} from '../../lib/surveyMap';
 import {googleLocationUrl, type Coordinate, type TerritoryPoint} from '../../lib/territorialMaps';
 
 const input = 'w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-xs text-slate-200';
@@ -15,49 +15,100 @@ const button = 'rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-x
 
 export const canMapSurveys = (user: Pick<UserProfile, 'role'>, readOnly: boolean) => !readOnly && operatesSurveys(user.role);
 
-/** Estado de la capa: encuesta elegida, envíos, filtros y puntos resultantes. */
+type Analysis = ReturnType<typeof analyzeSurvey>;
+type Base = ReturnType<typeof prepareSurvey>;
+
+/**
+ * Estado de la capa. Por omisión muestra todas las encuestas de la organización a la vez (cada una con su color),
+ * como espejo de Análisis › Encuestas. Al elegir una sola se habilitan los filtros por respuesta.
+ */
 export function useSurveyMapLayer(tenantId: string, user: UserProfile, enabled: boolean) {
-  const [surveys, setSurveys] = useState<StoredSurvey[]>([]);
-  const [surveyId, setSurveyId] = useState('');
-  const [responses, setResponses] = useState<SurveyResponse[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [allSurveys, setSurveys] = useState<StoredSurvey[]>([]);
+  const [surveyId, setSurveyId] = useState(ALL_SURVEYS);
+  const [responses, setResponses] = useState<Record<string, SurveyResponse[]>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [listError, setListError] = useState('');
   const [filters, setFilters] = useState<Segments>(ALL_SEGMENTS);
   const [locationField, setLocationField] = useState('');
   const [visible, setVisible] = useState(true);
 
   // Al cambiar de organización o de perfil se descarta todo lo anterior.
   useEffect(() => {
-    setSurveys([]); setSurveyId(''); setError('');
+    setSurveys([]); setSurveyId(ALL_SURVEYS); setListError('');
     if (!enabled) return;
-    return subscribeSurveys(tenantId, user, setSurveys, setError);
+    return subscribeSurveys(tenantId, user, setSurveys, setListError);
   }, [tenantId, user.uid, user.role, enabled]);
-  const survey = surveys.find(item => item.id === surveyId);
-  useEffect(() => {
-    setResponses([]); setFilters(ALL_SEGMENTS); setLocationField(''); setError('');
-    if (!enabled || !surveyId) return;
-    setLoading(true);
-    return subscribeSurveyResponses(tenantId, surveyId, rows => { setResponses(rows); setLoading(false); }, message => { setError(message); setLoading(false); });
-  }, [tenantId, surveyId, enabled]);
+  // El administrador global recibe encuestas de todas las organizaciones; el mapa solo usa las de esta.
+  const surveys = useMemo(() => allSurveys.filter(item => item.tenantId === tenantId), [allSurveys, tenantId]);
+  const all = surveyId === ALL_SURVEYS;
+  const survey = all ? undefined : surveys.find(item => item.id === surveyId);
+  const selected = useMemo(() => all ? surveys.slice(0, MAX_COMBINED_SURVEYS) : survey ? [survey] : [], [all, surveys, survey]);
+  const selectedKey = selected.map(item => item.id).join('|');
 
-  const base = useMemo(() => survey ? prepareSurvey(survey.definition, responses, survey.excludedIds || []) : null, [survey, responses]);
-  const analysis = useMemo(() => base ? analyzeSurvey(base, filters) : null, [base, filters]);
-  const located = useMemo(() => survey && analysis
-    ? surveyMapPoints({id: survey.id, title: survey.title, definition: survey.definition}, analysis.selected, locationField)
-    : {points: [] as TerritoryPoint[], missing: 0, field: ''}, [survey, analysis, locationField]);
-  const responsesById = useMemo(() => new Map(responses.map(row => [row.id, row])), [responses]);
+  useEffect(() => { setFilters(ALL_SEGMENTS); setLocationField(''); }, [surveyId]);
+  useEffect(() => {
+    setResponses({}); setErrors({});
+    if (!enabled || !selected.length) return;
+    const stops = selected.map(item => subscribeSurveyResponses(tenantId, item.id,
+      rows => { setResponses(previous => ({...previous, [item.id]: rows})); setErrors(previous => { const {[item.id]: _, ...rest} = previous; return rest; }); },
+      message => setErrors(previous => ({...previous, [item.id]: message}))));
+    return () => stops.forEach(stop => stop());
+  }, [tenantId, selectedKey, enabled]);
+
+  const results = useMemo(() => selected.map(item => {
+    const rows = responses[item.id];
+    if (!rows) return null;
+    const base = prepareSurvey(item.definition, rows, item.excludedIds || []);
+    // Con varias encuestas solo se aplican fechas y origen: las preguntas son distintas en cada una.
+    const analysis = analyzeSurvey(base, all ? {...filters, answers: {}} : filters);
+    const located = surveyMapPoints({id: item.id, title: item.title, definition: item.definition}, analysis.selected, all ? undefined : locationField);
+    return {survey: item, rows, base, analysis, located};
+  }).filter((item): item is {survey: StoredSurvey; rows: SurveyResponse[]; base: Base; analysis: Analysis; located: ReturnType<typeof surveyMapPoints>} => !!item),
+  [selected, responses, filters, locationField, all]);
+
+  const combined = useMemo(() => combineSurveyPoints(results.map(item => ({
+    id: item.survey.id, title: item.survey.title, definition: item.survey.definition, points: item.located.points, responses: item.rows,
+  }))), [results]);
+  const single = !all ? results[0] : undefined;
+  const located = {
+    points: combined.points,
+    missing: results.reduce((sum, item) => sum + item.located.missing, 0),
+    outside: results.reduce((sum, item) => sum + item.analysis.outside, 0),
+    excluded: results.reduce((sum, item) => sum + item.base.excluded, 0),
+    duplicates: results.reduce((sum, item) => sum + item.base.duplicates, 0),
+    field: single?.located.field || '',
+  };
+  const surveysById = useMemo(() => new Map(surveys.map(item => [item.id, item])), [surveys]);
+  const flagged = useMemo(() => new Set(results.flatMap(item => [...item.base.flagged].map(id => item.survey.id + '|' + id))), [results]);
+  const channels = [...new Set(results.flatMap(item => item.base.channels))];
   return {
-    enabled, surveys, survey, surveyId, setSurveyId, loading, error, base, analysis, filters, setFilters,
-    locationField: located.field, setLocationField, visible, setVisible, responsesById,
-    points: enabled && visible ? located.points : [], located,
+    enabled, surveys, survey, surveyId, setSurveyId, all, selected, truncated: all && surveys.length > MAX_COMBINED_SURVEYS,
+    loading: selected.length > results.length, error: listError || Object.values(errors)[0] || '',
+    base: single?.base ?? null, analysis: single?.analysis ?? null, channels, filters, setFilters,
+    locationField: located.field, setLocationField, visible, setVisible, located, legend: combined.legend,
+    entryFor: (pointId: string) => {
+      const entry = combined.entries.get(pointId);
+      const owner = entry && surveysById.get(entry.surveyId);
+      return entry && owner ? {survey: owner, response: entry.response, flagged: flagged.has(owner.id + '|' + entry.response.id)} : undefined;
+    },
+    points: enabled && visible ? combined.points : [],
   };
 }
+
 export type SurveyMapLayer = ReturnType<typeof useSurveyMapLayer>;
 
 type PanelProps = {layer: SurveyMapLayer; onSelect: (point: TerritoryPoint) => void; onFit: (label: string, coordinates: Coordinate[]) => void};
 
+/** En modo de datos de prueba la capa no lee Firestore: se explica cómo verla en lugar de ocultar el botón. */
+export function SurveyMapDemoNotice({onUseRealData}: {onUseRealData?: () => void}) {
+  return <div className="space-y-3 text-xs text-slate-300">
+    <p className="rounded-lg border border-amber-700 bg-amber-950/40 p-3 text-amber-200">Está viendo datos de prueba. Las encuestas de Kobo, Google Forms y la app se muestran aquí con datos reales.</p>
+    {onUseRealData && <button className={button} onClick={onUseRealData}>Usar datos reales</button>}
+  </div>;
+}
+
 export function SurveyMapPanel({layer, onSelect, onFit}: PanelProps) {
-  const {survey, base, analysis, filters, setFilters, located} = layer;
+  const {survey, base, analysis, filters, setFilters, located, all} = layer;
   const [field, setField] = useState('');
   useEffect(() => setField(''), [layer.surveyId]);
   const dimension = base?.dimensions.find(d => d.q.name === field) ?? base?.dimensions[0];
@@ -70,27 +121,38 @@ export function SurveyMapPanel({layer, onSelect, onFit}: PanelProps) {
   };
   const geopoints = survey ? locationQuestions(survey.definition) : [];
   const hiddenGeopoints = survey ? hiddenLocationQuestions(survey.definition) : [];
-  const anyFilter = !!(filters.from || filters.to || filters.source || active.length);
+  const withoutLocation = all ? layer.selected.filter(item => !locationQuestions(item.definition).length) : [];
+  const anyFilter = !!(filters.from || filters.to || filters.source || (!all && active.length));
+  const shown = all ? layer.selected.length > 0 : !!survey;
 
   return <div className="space-y-4">
-    <p className="text-xs text-slate-400">Cada envío con ubicación GPS aparece como un punto <span className="font-semibold text-rose-300">● rosado</span>. Al tocarlo se abre su ficha con los datos enviados.</p>
+    <p className="text-xs text-slate-400">Cada envío con ubicación GPS aparece como un punto en el mapa. Al tocarlo se abre su ficha con los datos enviados. Es el mismo contenido de Análisis › Encuestas y sondeos, reunido en un solo mapa.</p>
     {layer.error && <p role="alert" className="rounded-lg border border-amber-700 bg-amber-950/40 p-3 text-xs text-amber-200">{layer.error}</p>}
     <label className="block text-xs">Encuesta
       <select aria-label="Encuesta en el mapa" className={'mt-1 ' + input} value={layer.surveyId} onChange={event => layer.setSurveyId(event.target.value)}>
-        <option value="">Seleccione una encuesta</option>
+        <option value={ALL_SURVEYS}>Todas las encuestas ({layer.surveys.length})</option>
         {layer.surveys.map(item => <option key={item.id} value={item.id}>{item.title} · {CHANNELS[item.source] || item.source} · {SURVEY_STATUS_LABELS[item.status]}</option>)}
       </select>
     </label>
-    {!layer.surveys.length && !layer.error && <p className="text-xs text-slate-400">No hay encuestas disponibles para su perfil en esta organización. Se crean o se traen desde Kobo en Análisis › Encuestas y sondeos.</p>}
-    {survey && <>
+    {!layer.surveys.length && !layer.error && <p className="text-xs text-slate-400">No hay encuestas disponibles para su perfil en esta organización. Se crean o se traen desde Kobo y Google Forms en Análisis › Encuestas y sondeos.</p>}
+    {layer.truncated && <p className="text-xs text-amber-200">Se muestran las {MAX_COMBINED_SURVEYS} encuestas modificadas más recientemente. Elija una encuesta para ver cualquiera de las demás.</p>}
+    {shown && <>
       {layer.loading && <p role="status" className="text-xs">Cargando envíos…</p>}
-      {!geopoints.length && !hiddenGeopoints.length && <p className="rounded-lg border border-slate-700 p-3 text-xs text-slate-300">Esta encuesta no tiene una pregunta de «Ubicación GPS». Sus envíos no se pueden situar en el mapa; agregue un campo <code>geopoint</code> (o la ubicación automática <code>start-geopoint</code>) en Kobo y vuelva a sincronizar.</p>}
+      {survey && !geopoints.length && !hiddenGeopoints.length && <p className="rounded-lg border border-slate-700 p-3 text-xs text-slate-300">Esta encuesta no tiene una pregunta de «Ubicación GPS». Sus envíos no se pueden situar en el mapa; agregue un campo <code>geopoint</code> (o la ubicación automática <code>start-geopoint</code>) en Kobo y vuelva a sincronizar.</p>}
       {hiddenGeopoints.length > 0 && <p role="alert" className="rounded-lg border border-amber-700 bg-amber-950/40 p-3 text-xs text-amber-200">{hiddenGeopoints.map(q => '«' + displayLabel(q) + '»').join(', ')} está marcada como dato personal, por eso sus envíos no se guardan con ubicación ni aparecen aquí. Para verlos, quite esa marca en Análisis › Encuestas y sondeos › editar encuesta y vuelva a sincronizar con Kobo. Se guardará una ubicación aproximada (unos 100 m).</p>}
+      {withoutLocation.length > 0 && <p className="text-[11px] text-slate-400">Sin pregunta de ubicación: {withoutLocation.map(item => item.title).join(', ')}.</p>}
       {geopoints.length > 1 && <label className="block text-xs">Ubicación usada
         <select aria-label="Pregunta de ubicación" className={'mt-1 ' + input} value={layer.locationField} onChange={event => layer.setLocationField(event.target.value)}>
           {geopoints.map(q => <option key={q.name} value={q.name}>{displayLabel(q)}</option>)}
         </select></label>}
       <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={layer.visible} onChange={event => layer.setVisible(event.target.checked)}/>Mostrar envíos en el mapa</label>
+
+      {all && layer.legend.length > 0 && <ul aria-label="Encuestas en el mapa" className="space-y-1 rounded-xl bg-slate-900 p-3 text-xs">
+        {layer.legend.map(item => <li key={item.surveyId}><button className="flex w-full items-center gap-2 rounded px-1 py-1 text-left hover:bg-slate-800" onClick={() => layer.setSurveyId(item.surveyId)}>
+          <span aria-hidden className="inline-block h-3 w-3 shrink-0 rounded-full" style={{background: item.color}}/>
+          <span className="min-w-0 flex-1 break-words">{item.title}</span><span className="text-slate-400">{item.count}</span></button></li>)}
+        <li className="pt-1 text-[11px] text-slate-500">Toque una encuesta para verla sola y filtrar por sus respuestas.</li>
+      </ul>}
 
       <details open className="space-y-3 rounded-xl border border-rose-900/70 p-3">
         <summary className="text-sm font-semibold text-rose-200">Filtrar envíos</summary>
@@ -98,11 +160,12 @@ export function SurveyMapPanel({layer, onSelect, onFit}: PanelProps) {
           <label className="text-xs">Desde<input type="date" aria-label="Envíos desde" className={'mt-1 ' + input} value={filters.from} onChange={event => setFilters({...filters, from: event.target.value})}/></label>
           <label className="text-xs">Hasta<input type="date" aria-label="Envíos hasta" className={'mt-1 ' + input} value={filters.to} onChange={event => setFilters({...filters, to: event.target.value})}/></label>
         </div>
-        {(base?.channels.length || 0) > 1 && <label className="block text-xs">Origen
+        {layer.channels.length > 1 && <label className="block text-xs">Origen
           <select aria-label="Origen de los envíos" className={'mt-1 ' + input} value={filters.source} onChange={event => setFilters({...filters, source: event.target.value as SurveySource | ''})}>
-            <option value="">Todos los orígenes</option>{base!.channels.map(channel => <option key={channel} value={channel}>{CHANNELS[channel]}</option>)}
+            <option value="">Todos los orígenes</option>{layer.channels.map(channel => <option key={channel} value={channel}>{CHANNELS[channel as SurveySource]}</option>)}
           </select></label>}
-        {dimension ? <>
+        {all ? <p className="text-[11px] text-slate-400">Para filtrar por respuestas, elija una sola encuesta: cada una tiene preguntas distintas.</p>
+        : dimension ? <>
           <label className="block text-xs">Filtrar por respuesta a
             <select aria-label="Pregunta para filtrar" className={'mt-1 ' + input} value={dimension.q.name} onChange={event => setField(event.target.value)}>
               {base!.dimensions.map(d => <option key={d.q.name} value={d.q.name}>{displayLabel(d.q)}{filters.answers[d.q.name]?.length ? ' · filtrada' : ''}</option>)}
@@ -112,18 +175,18 @@ export function SurveyMapPanel({layer, onSelect, onFit}: PanelProps) {
           </fieldset>
           <p className="text-[11px] text-slate-400">Puede marcar varias respuestas y cambiar de pregunta para sumar condiciones. Un envío debe cumplir todas las preguntas filtradas.</p>
         </> : base && <p className="text-xs text-slate-400">Esta encuesta no tiene preguntas de opción para filtrar.</p>}
-        {anyFilter && analysis && <ul className="space-y-1 text-[11px] text-rose-100">{analysis.descriptions.map(text => <li key={text}>• {text}</li>)}</ul>}
+        {!all && anyFilter && analysis && <ul className="space-y-1 text-[11px] text-rose-100">{analysis.descriptions.map(text => <li key={text}>• {text}</li>)}</ul>}
         <button className={button} disabled={!anyFilter} onClick={() => setFilters(ALL_SEGMENTS)}>Limpiar filtros de encuesta</button>
       </details>
 
-      {analysis && <div role="status" className="space-y-1 rounded-xl bg-slate-900 p-3 text-xs">
-        <p><strong className="text-rose-200">{located.points.length}</strong> envíos en el mapa · {located.missing} sin ubicación · {analysis.outside} fuera del filtro</p>
-        <p className="text-[11px] text-slate-400">Como en el tablero gerencial, se retiran las pruebas y se conserva el envío más reciente de cada hogar ({base!.excluded} de prueba, {base!.duplicates} repetidos). La ubicación es aproximada (unos 100 m).</p>
+      {!layer.loading && <div role="status" className="space-y-1 rounded-xl bg-slate-900 p-3 text-xs">
+        <p><strong className="text-rose-200">{located.points.length}</strong> envíos en el mapa · {located.missing} sin ubicación · {located.outside} fuera del filtro</p>
+        <p className="text-[11px] text-slate-400">Como en el tablero gerencial, se retiran las pruebas y se conserva el envío más reciente de cada hogar ({located.excluded} de prueba, {located.duplicates} repetidos). La ubicación es aproximada (unos 100 m).</p>
       </div>}
-      <button className={button} disabled={!located.points.length} onClick={() => onFit(`Encuesta: ${survey.title}`, located.points)}>Encuadrar envíos</button>
+      <button className={button} disabled={!located.points.length} onClick={() => onFit(all ? 'Todas las encuestas' : `Encuesta: ${survey!.title}`, located.points)}>Encuadrar envíos</button>
       <div className="space-y-2">
         {located.points.slice(0, 80).map(point => <button key={point.id} className="block w-full rounded-lg bg-slate-900 p-3 text-left text-xs hover:bg-slate-800" onClick={() => onSelect(point)}>
-          <strong className="block break-words">{point.municipality || 'Envío'}</strong><span className="text-slate-400">{point.subtitle}</span></button>)}
+          <strong className="flex items-center gap-2 break-words">{all && <span aria-hidden className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{background: point.color}}/>}{all ? point.name : point.municipality || 'Envío'}</strong><span className="text-slate-400">{point.subtitle}</span></button>)}
         {located.points.length > 80 && <p className="text-xs text-slate-400">Primeros 80 envíos en esta lista. Todos los envíos filtrados están en el mapa.</p>}
       </div>
     </>}
@@ -133,8 +196,8 @@ export function SurveyMapPanel({layer, onSelect, onFit}: PanelProps) {
 type CardProps = {layer: SurveyMapLayer; point: TerritoryPoint; onSelect: (point: TerritoryPoint) => void; onClose: () => void};
 
 export function SurveySubmissionCard({layer, point, onSelect, onClose}: CardProps) {
-  const response = layer.responsesById.get(point.recordId);
-  const survey = layer.survey;
+  const entry = layer.entryFor(point.id);
+  const survey = entry?.survey, response = entry?.response;
   const groups = useMemo(() => {
     const result: {title: string; fields: ReturnType<typeof submissionFields>}[] = [];
     for (const item of survey && response ? submissionFields(survey.definition, response) : []) {
@@ -147,7 +210,7 @@ export function SurveySubmissionCard({layer, point, onSelect, onClose}: CardProp
   const sameSpot = useMemo(() => pointsAtSameLocation(layer.points, point), [layer.points, point]);
   const index = sameSpot.findIndex(item => item.id === point.id);
   if (!survey || !response) return null;
-  const flagged = layer.base?.flagged.has(response.id);
+  const flagged = entry.flagged;
   return <article aria-label="Ficha del envío de encuesta" className="flex max-h-full flex-col overflow-hidden rounded-2xl border border-slate-600 bg-slate-900 text-slate-200 shadow-2xl">
     <header className="flex items-start gap-3 border-b border-slate-700 p-4">
       <ClipboardList className="mt-1 shrink-0 text-rose-300" size={20}/>
