@@ -75,6 +75,7 @@ import { LandingPage } from './components/LandingPage';
 import { SynapticNeuralBackground } from './components/SynapticNeuralBackground';
 import { UserGreetingBanner } from './components/UserGreetingBanner';
 import { ArrowLeft, LogIn, Sparkles, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
+import { canOpenModule } from './lib/workspaces';
 
 const DashboardView = lazy(() => import('./components/DashboardView').then(module => ({ default: module.DashboardView })));
 const AdministrativeOverview = lazy(() => import('./components/AdministrativeOverview').then(module => ({ default: module.AdministrativeOverview })));
@@ -656,7 +657,7 @@ export default function App() {
           {activeTab === 'rewards' && <RewardsView key={currentTenant.tenantId} user={currentUser} tenantId={currentTenant.tenantId}/>}
           {currentUser && activeTab === 'reward_draws' && <SorteappRewardDrawsView key={currentTenant.tenantId} user={currentUser} tenantId={currentTenant.tenantId}/>}
           {activeTab === 'surveys' && currentUser && <SurveysView key={JSON.stringify([navigation.scope,currentUser.assignedCandidateId])}
-            user={currentUser} tenantId={currentTenant.tenantId} tenantName={currentTenant.name} tenants={tenants} candidates={candidates}/>}
+            user={currentUser} tenantId={currentTenant.tenantId} tenantName={currentTenant.name} tenants={tenants} candidates={candidates} onMap={canOpenModule('map',currentUser,userRole)?()=>navigate('map'):undefined}/>}
           {activeTab === 'data_imports' && <DataImportsView key={currentTenant.tenantId} user={currentUser} tenantId={currentTenant.tenantId} onMap={()=>{setDemoEnabled(false);navigate('map');}}/>}
           {activeTab === 'witnesses' && <ElectoralEvidenceView key={currentTenant.tenantId} tenantId={currentTenant.tenantId} user={currentUser} users={users} readOnly={demoActive}/>}
           {activeTab === 'data_quality' && ['AdminTenant','AdminGlobal'].includes(currentUser.role) && <DataQualityView key={currentTenant.tenantId} tenantId={currentTenant.tenantId} user={currentUser} voters={visibleVoters} readOnly={demoActive}/>}

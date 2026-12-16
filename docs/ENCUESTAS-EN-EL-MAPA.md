@@ -4,8 +4,8 @@ Complementa [ENCUESTAS-Y-KOBO.md](ENCUESTAS-Y-KOBO.md).
 
 ## Cómo usarlo
 
-1. Abra **Ubicaciones** y pulse **Encuestas** en la barra superior (perfiles operativos y directivos).
-2. Elija la encuesta. Cada envío con respuesta de «Ubicación GPS» aparece como un punto rosado. Si el formulario tiene varias preguntas de ubicación, elija cuál usar.
+1. Abra **Ubicaciones** (o pulse **Ver todas en el mapa** en Análisis › Encuestas y sondeos). Al abrir el mapa se cargan todas las encuestas de la organización con un color por encuesta. Si no hay otras ubicaciones, el mapa se encuadra en los envíos.
+2. **Encuestas**, en la barra superior, abre el panel (perfiles operativos y directivos; en datos de prueba explica cómo pasar a datos reales). «Todas las encuestas» muestra hasta 25 a la vez y filtra por fechas y origen. Toque una encuesta de la lista, o elíjala, para verla sola. Cada envío con respuesta de «Ubicación GPS» aparece como un punto rosado. Si el formulario tiene varias preguntas de ubicación, elija cuál usar.
 3. Filtre por fechas, origen (Kobo, app, Google Forms, archivo) o por las respuestas de una o varias preguntas. Los filtros son los mismos del tablero gerencial: se retiran las pruebas y se conserva el envío más reciente de cada hogar.
 4. Toque un punto o un envío de la lista para abrir su ficha con los datos enviados. Si varios envíos comparten el punto, la ficha permite pasar de uno a otro. **Encuadrar envíos** ajusta el mapa a los resultados.
 

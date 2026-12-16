@@ -85,3 +85,17 @@ test('una pregunta GPS marcada como dato personal no va al mapa y se informa',as
   assert.deepEqual(hiddenLocationQuestions(def).map(q=>q.name),['ubicacion_gps']);
   assert.deepEqual(hiddenLocationQuestions(paving),[]);
 });
+
+test('todas las encuestas a la vez: un color por encuesta y la ficha encuentra su envío',async()=>{
+  const {combineSurveyPoints,SURVEY_PALETTE}=await import('../src/lib/surveyMap');
+  const a=[row('1',{localidad:'Norte',ubicacion_gps:'9.498 -73.979'})],b=[row('1',{localidad:'Sur',ubicacion_gps:'9.5 -73.9'}),row('2',{localidad:'Sur'})];
+  const sources=[{...survey,responses:a},{...survey,id:'t1--enc-otra',title:'Otra',responses:b}].map(item=>({...item,points:surveyMapPoints(item,item.responses).points}));
+  const combined=combineSurveyPoints(sources);
+  assert.equal(combined.points.length,2);
+  assert.deepEqual(combined.points.map(p=>p.color),[SURVEY_PALETTE[0],SURVEY_PALETTE[1]]);
+  assert.deepEqual(combined.legend.map(item=>[item.title,item.count]),[['Satisfacción pavimentación',1],['Otra',1]]);
+  // El mismo identificador de envío en dos encuestas no se confunde.
+  const second=combined.points[1];
+  assert.equal(combined.entries.get(second.id)?.surveyId,'t1--enc-otra');
+  assert.equal(combined.entries.get(combined.points[0].id)?.response.answers.localidad,'Norte');
+});
