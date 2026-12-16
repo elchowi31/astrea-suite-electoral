@@ -76,7 +76,22 @@ El endpoint usa el token OIDC de la solicitud de Vercel para obtener un token de
 }
 ```
 
-`email` o `phone` puede omitirse; se requiere al menos uno. El consentimiento debe registrarse antes de la inscripción. El cuerpo no admite campos adicionales. No envíe fecha de nacimiento, documento, ubicación, partido, candidatura, intención de voto ni campos de pago.
+`email` o `phone` puede omitirse; se requiere al menos uno. El consentimiento debe registrarse antes de la inscripción. El cuerpo no admite campos adicionales. No envíe fecha de nacimiento, documento, partido, candidatura, intención de voto ni campos de pago.
+
+### Lugar de entrega (opcional, `entry.delivery`)
+
+La ubicación solo viaja dentro de `entry.delivery`, con su propio consentimiento de entrega. El componente `integrations/sorteapp/RewardDeliveryFields.tsx` arma este bloque: la persona pulsa **Usar mi ubicación** y confirma que está en el lugar de entrega; escribir la dirección es opcional si comparte la ubicación.
+
+```json
+"delivery": {
+  "consent": {"accepted": true, "purpose": "reward_delivery", "policyVersion": "2026-12", "acceptedAt": "2026-11-06T14:58:00.000Z", "scopes": ["location"]},
+  "location": {"latitude": 9.4981, "longitude": -73.9785, "accuracyMeters": 15, "capturedAt": "2026-11-06T14:59:30.000Z", "source": "device_geolocation", "confirmedForDelivery": true}
+}
+```
+
+- Debe venir `location`, `address` o ambos. `scopes` incluye `location` si llega `location` y `address` si llega `address`.
+- `address` lleva `countryCode: "CO"`, `department`, `municipality`, `line1` y, opcionalmente, `neighborhood` e `instructions`.
+- `capturedAt` debe quedar entre `delivery.consent.acceptedAt` y `entry.registeredAt`.
 
 ### Retiro de una inscripción
 

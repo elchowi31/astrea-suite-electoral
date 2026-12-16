@@ -13,6 +13,7 @@ const withDelivery=():any=>{const event:any=created();event.entry.delivery={addr
 test('delivery requires separate prior consent, valid coordinates and confirmation of the delivery place',()=>{
  const valid=parseSorteappRewardsEvent(withDelivery());if(valid.eventType!=='draw.entry.created')assert.fail();assert.equal(valid.entry.delivery?.location?.accuracyMeters,18);
  const addressOnly=withDelivery();delete addressOnly.entry.delivery.location;addressOnly.entry.delivery.consent.scopes=['address'];assert.doesNotThrow(()=>parseSorteappRewardsEvent(addressOnly));
+ const locationOnly=withDelivery();delete locationOnly.entry.delivery.address;locationOnly.entry.delivery.consent.scopes=['location'];const parsed=parseSorteappRewardsEvent(locationOnly);if(parsed.eventType!=='draw.entry.created')assert.fail();assert.equal(parsed.entry.delivery?.address,undefined);assert.equal(parsed.entry.delivery?.location?.latitude,9.4981);
  for(const change of [
   (event:any)=>delete event.entry.delivery.consent,
   (event:any)=>event.entry.delivery.consent.purpose='marketing',
@@ -25,6 +26,8 @@ test('delivery requires separate prior consent, valid coordinates and confirmati
   (event:any)=>event.entry.delivery.location.capturedAt=new Date(now+10000).toISOString(),
   (event:any)=>event.entry.delivery.address.municipality='',
   (event:any)=>event.entry.delivery.address.politicalPreference='candidate',
+  (event:any)=>{delete event.entry.delivery.address;delete event.entry.delivery.location;},
+  (event:any)=>{delete event.entry.delivery.address;event.entry.delivery.consent.scopes=[];},
  ]){const event=withDelivery();change(event);assert.throws(()=>parseSorteappRewardsEvent(event));}
 });
 

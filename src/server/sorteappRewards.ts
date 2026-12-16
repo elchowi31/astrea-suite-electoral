@@ -44,16 +44,23 @@ function id(value:unknown,label:string){const result=text(value,label,120);if(!i
 function plainObject(value:unknown,label:string):Record<string,unknown>{if(!record(value))throw new AgentError(`El bloque ${label} no es válido.`,422);return value;}
 
 function parseDelivery(value:unknown,registeredAt:string):RewardDelivery{
- const delivery=plainObject(value,'delivery'),address=plainObject(delivery.address,'delivery.address'),consent=plainObject(delivery.consent,'delivery.consent');
- if(!exactKeys(delivery,['address','consent','location'])||!exactKeys(address,['countryCode','department','municipality','line1','neighborhood','instructions'])||address.countryCode!=='CO')throw new AgentError('La dirección de entrega contiene campos no permitidos o un país no compatible.',422);
- if(!exactKeys(consent,['accepted','purpose','policyVersion','acceptedAt','scopes'])||consent.accepted!==true||consent.purpose!=='reward_delivery'||!Array.isArray(consent.scopes)||!consent.scopes.includes('address')||consent.scopes.some(scope=>!['address','location'].includes(String(scope)))||new Set(consent.scopes).size!==consent.scopes.length)throw new AgentError('Falta el consentimiento específico para dirección y entrega.',422);
+ const delivery=plainObject(value,'delivery'),consent=plainObject(delivery.consent,'delivery.consent');
+ if(!exactKeys(delivery,['address','consent','location']))throw new AgentError('La entrega contiene campos no permitidos.',422);
+ if(delivery.address===undefined&&delivery.location===undefined)throw new AgentError('La entrega debe incluir una dirección o una ubicación compartida.',422);
+ const scopes=consent.scopes;
+ if(!exactKeys(consent,['accepted','purpose','policyVersion','acceptedAt','scopes'])||consent.accepted!==true||consent.purpose!=='reward_delivery'||!Array.isArray(scopes)||!scopes.length||scopes.some(scope=>!['address','location'].includes(String(scope)))||new Set(scopes).size!==scopes.length||(delivery.address!==undefined&&!scopes.includes('address')))throw new AgentError('Falta el consentimiento específico para dirección y entrega.',422);
  const acceptedAt=iso(consent.acceptedAt,'delivery.consent.acceptedAt');
  if(Date.parse(acceptedAt)>Date.parse(registeredAt))throw new AgentError('El consentimiento de entrega debe ser anterior a la inscripción.',422);
- const result:RewardDelivery={address:{countryCode:'CO',department:text(address.department,'delivery.address.department',100),municipality:text(address.municipality,'delivery.address.municipality',100),line1:text(address.line1,'delivery.address.line1',250)},consent:{accepted:true,purpose:'reward_delivery',policyVersion:text(consent.policyVersion,'delivery.consent.policyVersion',80),acceptedAt,scopes:consent.scopes as ('address'|'location')[]}};
- for(const key of ['neighborhood','instructions'] as const)if(address[key]!==undefined)result.address[key]=text(address[key],`delivery.address.${key}`,key==='instructions'?500:150);
+ const result:RewardDelivery={consent:{accepted:true,purpose:'reward_delivery',policyVersion:text(consent.policyVersion,'delivery.consent.policyVersion',80),acceptedAt,scopes:scopes as ('address'|'location')[]}};
+ if(delivery.address!==undefined){
+  const address=plainObject(delivery.address,'delivery.address');
+  if(!exactKeys(address,['countryCode','department','municipality','line1','neighborhood','instructions'])||address.countryCode!=='CO')throw new AgentError('La dirección de entrega contiene campos no permitidos o un país no compatible.',422);
+  result.address={countryCode:'CO',department:text(address.department,'delivery.address.department',100),municipality:text(address.municipality,'delivery.address.municipality',100),line1:text(address.line1,'delivery.address.line1',250)};
+  for(const key of ['neighborhood','instructions'] as const)if(address[key]!==undefined)result.address[key]=text(address[key],`delivery.address.${key}`,key==='instructions'?500:150);
+ }
  if(delivery.location!==undefined){
   const location=plainObject(delivery.location,'delivery.location');
-  if(!exactKeys(location,['latitude','longitude','accuracyMeters','capturedAt','source','confirmedForDelivery'])||location.source!=='device_geolocation'||location.confirmedForDelivery!==true||!consent.scopes.includes('location'))throw new AgentError('La ubicación de entrega debe estar autorizada y confirmada por la persona.',422);
+  if(!exactKeys(location,['latitude','longitude','accuracyMeters','capturedAt','source','confirmedForDelivery'])||location.source!=='device_geolocation'||location.confirmedForDelivery!==true||!scopes.includes('location'))throw new AgentError('La ubicación de entrega debe estar autorizada y confirmada por la persona.',422);
   for(const [key,min,max] of [['latitude',-90,90],['longitude',-180,180],['accuracyMeters',0,100000]] as const)if(typeof location[key]!=='number'||!Number.isFinite(location[key])||Number(location[key])<min||Number(location[key])>max)throw new AgentError('Las coordenadas o la precisión de entrega no son válidas.',422);
   const capturedAt=iso(location.capturedAt,'delivery.location.capturedAt');
   if(Date.parse(capturedAt)<Date.parse(acceptedAt)||Date.parse(capturedAt)>Date.parse(registeredAt))throw new AgentError('La captura debe ocurrir después del consentimiento y antes de la inscripción.',422);
