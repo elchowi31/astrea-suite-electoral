@@ -1,16 +1,17 @@
+import {drawPurposes, isDrawKind, type DrawResults} from './sorteappContract.js';
 import type {RewardDelivery} from './rewardDelivery.js';
 import {validLocation, type TerritoryPoint} from './territorialMaps.js';
 
-export type Draw={id:string;tenantId:string;source?:string;kind?:string;paid?:boolean;name:string;prize:string;currency?:string;entryPrice?:number;updatedAt?:string};
-export type Entry={id:string;tenantId:string;drawId:string;source?:string;kind?:string;paid?:boolean;entryPrice?:number;status?:'withdrawn';participant?:{name:string;email?:string;phone?:string};consent?:{accepted:boolean;purpose:string;policyVersion:string;acceptedAt:string};registeredAt?:string;delivery?:RewardDelivery};
+export type Draw={results?:DrawResults;id:string;tenantId:string;source?:string;kind?:string;paid?:boolean;name:string;prize:string;currency?:string;entryPrice?:number;updatedAt?:string};
+export type Entry={id:string;tenantId:string;drawId:string;source?:string;kind?:string;paid?:boolean;entryPrice?:number;status?:'withdrawn';participant?:{name:string;email?:string;phone?:string};consent?:{accepted:boolean;purpose:string;policyVersion:string;acceptedAt:string};registeredAt?:string;receivedAt?:string;delivery?:RewardDelivery};
 
-export const isFreeDraw = (draw:Draw) => draw.source === 'sorteapp' && draw.kind === 'employee_wellbeing_free'
+export const isFreeDraw = (draw:Draw) => draw.source === 'sorteapp' && isDrawKind(draw.kind)
   && draw.paid === false && draw.entryPrice === 0;
 
 export const isDrawEntry = (entry:Entry, draw:Draw) => isFreeDraw(draw) && entry.status !== 'withdrawn'
   && entry.tenantId === draw.tenantId && entry.drawId === draw.id
   && entry.source === 'sorteapp' && entry.kind === draw.kind && entry.paid === false && entry.entryPrice === 0
-  && entry.consent?.accepted === true && entry.consent.purpose === 'employee_reward_draw';
+  && entry.consent?.accepted === true && isDrawKind(draw.kind) && entry.consent.purpose === drawPurposes[draw.kind];
 
 export type RewardDeliveryEntry = Pick<Entry, 'id' | 'participant' | 'delivery'>;
 

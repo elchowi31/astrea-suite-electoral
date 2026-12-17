@@ -3,12 +3,18 @@ import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {AgentError} from '../lib/requestAgent.js';
 import {googleFederatedFirestoreToken,readGoogleFederationEnvironment,type GoogleFederationEnvironment} from './googleFederation.js';
 import {decodeFields,encodeFields} from './requestAgent.js';
+import {drawPurposes,isDrawKind,type DrawKind,type DrawResults} from '../lib/sorteappContract.js';
 import type {RewardDelivery} from '../lib/rewardDelivery.js';
 
 type IntegrationEnvironment={enabled:true;secret:string;federation:GoogleFederationEnvironment;tenantIds:Set<string>};
-type EntryCreatedEvent={schemaVersion:1;eventId:string;eventType:'draw.entry.created';occurredAt:string;draw:{id:string;tenantId:string;title:string;prize:string;kind:'employee_wellbeing_free';paid:false;entryPrice:0;currency:'COP';startsAt?:string;endsAt?:string};entry:{id:string;name:string;email?:string;phone?:string;registeredAt:string;delivery?:RewardDelivery};consent:{accepted:true;purpose:'employee_reward_draw';policyVersion:string;acceptedAt:string}};
+type EntryCreatedEvent={schemaVersion:1;eventId:string;eventType:'draw.entry.created';occurredAt:string;draw:{id:string;tenantId:string;title:string;prize:string;kind:DrawKind;paid:false;entryPrice:0;currency:'COP';startsAt?:string;endsAt?:string};entry:{id:string;name:string;email?:string;phone?:string;registeredAt:string;delivery?:RewardDelivery};consent:{accepted:true;purpose:typeof drawPurposes[DrawKind];policyVersion:string;acceptedAt:string}};
 type EntryDeletedEvent={schemaVersion:1;eventId:string;eventType:'draw.entry.deleted';occurredAt:string;draw:{id:string;tenantId:string};entry:{id:string}};
-export type SorteappRewardsEvent=EntryCreatedEvent|EntryDeletedEvent;
+type ResultsEvent = {
+ schemaVersion:2;eventId:string;eventType:'draw.results.published';occurredAt:string;
+ draw:{id:string;tenantId:string};revision:number;status:'confirmed'|'cancelled';
+ winners:{entryId:string;prizeId:string;prize:string;position:number}[];
+};
+export type SorteappRewardsEvent=EntryCreatedEvent|EntryDeletedEvent|ResultsEvent;
 type FirestoreValue={stringValue?:string;booleanValue?:boolean;integerValue?:string;doubleValue?:number;mapValue?:{fields:Record<string,FirestoreValue>};arrayValue?:{values?:FirestoreValue[]};nullValue?:null};
 type FirestoreDocument={name:string;updateTime?:string;fields?:Record<string,FirestoreValue>};
 const idPattern=/^[A-Za-z0-9_-]{1,120}$/;
@@ -62,8 +68,33 @@ function parseDelivery(value:unknown,registeredAt:string):RewardDelivery{
  return result;
 }
 
+function parseResults(root:Record<string,unknown>):ResultsEvent {
+ if(root.eventType!=='draw.results.published'||!exactKeys(root,['eventId','eventType','schemaVersion','occurredAt','draw','revision','status','winners']))
+   throw new AgentError('Formato de resultados no compatible.',422);
+ const draw=plainObject(root.draw,'draw');
+ if(!exactKeys(draw,['tenantId','id'])||!Number.isSafeInteger(root.revision)||Number(root.revision)<1)
+   throw new AgentError('El sorteo o la revisión no son válidos.',422);
+ if(!Array.isArray(root.winners)||
+    (root.status!=='confirmed'&&root.status!=='cancelled')||(root.status==='cancelled')!==(root.winners.length===0))
+   throw new AgentError('Un resultado confirmado requiere ganadores y una anulación requiere una lista vacía.',422);
+ const prizes=new Set<string>();
+ const winners=root.winners.map(value=>{
+   const row=plainObject(value,'winner');
+   if(!exactKeys(row,['entryId','prizeId','prize','position'])||!Number.isSafeInteger(row.position)||Number(row.position)<1)
+     throw new AgentError('Cada ganador debe identificar una inscripción, un premio y una posición válida.',422);
+   const prizeId=id(row.prizeId,'prizeId');
+   if(prizes.has(prizeId))throw new AgentError('Cada unidad de premio debe tener un prizeId único.',422);
+   prizes.add(prizeId);
+   return {prizeId,entryId:id(row.entryId,'entryId'),prize:text(row.prize,'prize'),position:Number(row.position)};
+ });
+ return {schemaVersion:2,eventType:'draw.results.published',eventId:id(root.eventId,'eventId'),
+   occurredAt:iso(root.occurredAt,'occurredAt'),draw:{id:id(draw.id,'draw.id'),tenantId:id(draw.tenantId,'tenantId')},
+   revision:Number(root.revision),status:root.status,winners};
+}
+
 export function parseSorteappRewardsEvent(value:unknown):SorteappRewardsEvent{
  const root=plainObject(value,'principal');
+ if(root.schemaVersion===2)return parseResults(root);
  if(!exactKeys(root,allowedRoot)||root.schemaVersion!==1)throw new AgentError('La versión o los campos del aviso de Sorteapp no son compatibles.',422);
  const eventId=id(root.eventId,'eventId'),eventType=root.eventType,occurredAt=iso(root.occurredAt,'occurredAt');
  if(eventType!=='draw.entry.created'&&eventType!=='draw.entry.deleted')throw new AgentError('Sorteapp envió un tipo de evento no permitido.',422);
@@ -73,12 +104,12 @@ export function parseSorteappRewardsEvent(value:unknown):SorteappRewardsEvent{
   return {schemaVersion:1,eventId,eventType,occurredAt,draw:{id:id(draw.id,'draw.id'),tenantId:id(draw.tenantId,'tenantId')},entry:{id:id(entry.id,'entry.id')}};
  }
  if(!exactKeys(draw,['id','tenantId','title','prize','kind','paid','entryPrice','currency','startsAt','endsAt'])||!exactKeys(entry,['id','name','email','phone','registeredAt','delivery']))throw new AgentError('El aviso de inscripción contiene campos no permitidos.',422);
- if(draw.kind!=='employee_wellbeing_free'||draw.paid!==false||draw.entryPrice!==0||draw.currency!=='COP')throw new AgentError('Solo se reciben sorteos internos gratuitos, sin pago ni compra de boletas.',422);
+ if(!isDrawKind(draw.kind)||draw.paid!==false||draw.entryPrice!==0||draw.currency!=='COP')throw new AgentError('Solo se reciben sorteos gratuitos internos o comunitarios, sin pago ni compra de boletas.',422);
  const consent=plainObject(root.consent,'consent');
- if(!exactKeys(consent,['accepted','purpose','policyVersion','acceptedAt'])||consent.accepted!==true||consent.purpose!=='employee_reward_draw')throw new AgentError('La inscripción no acredita el consentimiento específico para el sorteo gratuito.',422);
+ if(!exactKeys(consent,['accepted','purpose','policyVersion','acceptedAt'])||consent.accepted!==true||consent.purpose!==drawPurposes[draw.kind])throw new AgentError('La inscripción no acredita el consentimiento específico para el sorteo gratuito.',422);
  const registeredAt=iso(entry.registeredAt,'registeredAt'),acceptedAt=iso(consent.acceptedAt,'consent.acceptedAt');
  if(Date.parse(acceptedAt)>Date.parse(registeredAt)||Date.parse(registeredAt)>Date.now()+300000)throw new AgentError('El consentimiento debe haberse otorgado antes de la inscripción.',422);
- const result:EntryCreatedEvent={schemaVersion:1,eventId,eventType,occurredAt,draw:{id:id(draw.id,'draw.id'),tenantId:id(draw.tenantId,'tenantId'),title:text(draw.title,'draw.title'),prize:text(draw.prize,'draw.prize'),kind:'employee_wellbeing_free',paid:false,entryPrice:0,currency:'COP',...(draw.startsAt===undefined?{}:{startsAt:iso(draw.startsAt,'draw.startsAt')}),...(draw.endsAt===undefined?{}:{endsAt:iso(draw.endsAt,'draw.endsAt')})},entry:{id:id(entry.id,'entry.id'),name:text(entry.name,'entry.name',150),registeredAt},consent:{accepted:true,purpose:'employee_reward_draw',policyVersion:text(consent.policyVersion,'consent.policyVersion',80),acceptedAt}};
+ const result:EntryCreatedEvent={schemaVersion:1,eventId,eventType,occurredAt,draw:{id:id(draw.id,'draw.id'),tenantId:id(draw.tenantId,'tenantId'),title:text(draw.title,'draw.title'),prize:text(draw.prize,'draw.prize'),kind:draw.kind,paid:false,entryPrice:0,currency:'COP',...(draw.startsAt===undefined?{}:{startsAt:iso(draw.startsAt,'draw.startsAt')}),...(draw.endsAt===undefined?{}:{endsAt:iso(draw.endsAt,'draw.endsAt')})},entry:{id:id(entry.id,'entry.id'),name:text(entry.name,'entry.name',150),registeredAt},consent:{accepted:true,purpose:drawPurposes[draw.kind],policyVersion:text(consent.policyVersion,'consent.policyVersion',80),acceptedAt}};
  if(result.draw.startsAt&&result.draw.endsAt&&Date.parse(result.draw.startsAt)>=Date.parse(result.draw.endsAt))throw new AgentError('El período del sorteo no es válido.',422);
  if(entry.email!==undefined){const email=text(entry.email,'entry.email',254).toLowerCase();if(!emailPattern.test(email))throw new AgentError('El correo de la inscripción no es válido.',422);result.entry.email=email;}
  if(entry.phone!==undefined){const phone=String(entry.phone).replace(/[^\d]/g,'');if(!/^\d{8,15}$/.test(phone))throw new AgentError('El teléfono de la inscripción no es válido.',422);result.entry.phone=phone;}
@@ -102,8 +133,25 @@ async function commit(base:string,writes:unknown[],headers:Record<string,string>
  throw new AgentError('Firestore no confirmó el registro de Sorteapp. Se puede reintentar el mismo aviso.',503);
 }
 const mapDocument=(base:string,path:string,fields:Record<string,unknown>,revision?:string)=>({update:{name:firestoreName(base,path),fields:encodeFields(fields)},currentDocument:revision?{updateTime:revision}:{exists:false}});
-function validateDrawScope(draw:Record<string,any>,tenantId:string,drawId:string){
- if(draw.id!==drawId||draw.sourceDrawHash!==drawId||draw.tenantId!==tenantId||draw.source!=='sorteapp'||draw.kind!=='employee_wellbeing_free'||draw.paid!==false||draw.entryPrice!==0)throw new AgentError('El sorteo existente no corresponde a un sorteo interno gratuito de esta organización.',409);
+function validateDrawScope(draw:Record<string,any>,tenantId:string,drawId:string,kind?:DrawKind){
+ const valid=draw.pendingRegistration===true || (isDrawKind(draw.kind)&&(!kind||draw.kind===kind)&&draw.paid===false&&draw.entryPrice===0);
+ if(!valid||draw.id!==drawId||draw.sourceDrawHash!==drawId||draw.tenantId!==tenantId||draw.source!=='sorteapp')
+   throw new AgentError('El sorteo existente no corresponde a esta organización o modalidad.',409);
+}
+
+function sameResults(a:DrawResults,b:DrawResults) {
+ return a.status===b.status && a.winners.length===b.winners.length && a.winners.every((winner,i)=>{
+   const other=b.winners[i];
+   return winner.prizeKey===other.prizeKey && winner.entryKey===other.entryKey &&
+     winner.position===other.position && winner.prize===other.prize;
+ });
+}
+
+function storedResults(event:ResultsEvent):DrawResults {
+ return {revision:event.revision,status:event.status,occurredAt:event.occurredAt,
+   winners:event.winners.map(({entryId,prizeId,position,prize})=>({
+     entryKey:hashId(event.draw.id+':'+entryId),prizeKey:hashId(event.draw.id+':'+prizeId),position,prize,
+   })).sort((a,b)=>a.position-b.position||a.prizeKey.localeCompare(b.prizeKey))};
 }
 async function createReceipt(base:string,path:string,fields:Record<string,unknown>,headers:Record<string,string>,request:typeof fetch){
  const saved=await commit(base,[mapDocument(base,path,fields)],headers,request);
@@ -118,37 +166,65 @@ export async function processSorteappRewardsEvent(options:{projectId:string;data
  if(await getDocument(base,receiptPath,headers,request))return {accepted:true,duplicate:true};
  const organization=await getDocument(base,`organizaciones/${event.draw.tenantId}`,headers,request);
  const organizationData=organization?decodeFields(organization.fields||{}):null;
- if(organizationData?.tenantId!==event.draw.tenantId||(event.eventType==='draw.entry.created'&&organizationData.active!==true))throw new AgentError('La organización destino no está activa en Astrea.',403);
- const drawKey=hashId(event.draw.id),drawPath=`sorteos_bienestar/${drawKey}`,entryKey=hashId(event.draw.id+':'+event.entry.id),entryPath=`${drawPath}/participantes/${entryKey}`;
+ if(organizationData?.tenantId!==event.draw.tenantId||(event.eventType!=='draw.entry.deleted'&&organizationData.active!==true))throw new AgentError('La organización destino no está activa en Astrea.',403);
+ const drawKey=hashId(event.draw.id),drawPath=`sorteos_bienestar/${drawKey}`;
+ // El documento del sorteo serializa resultados, altas tardías y entregas concurrentes.
+ // Un resultado anticipado reserva el identificador, sin publicar un sorteo sin validar.
+ const now=new Date().toISOString();
+ const reservation={id:drawKey,tenantId:event.draw.tenantId,source:'sorteapp',sourceDrawHash:drawKey,
+   pendingRegistration:true,createdAt:now};
+ if(event.eventType==='draw.results.published'){
+   const results=storedResults(event);
+   for(let attempt=0;attempt<4;attempt++){
+     const [snapshot,receipt]=await Promise.all([getDocument(base,drawPath,headers,request),getDocument(base,receiptPath,headers,request)]);
+     if(receipt)return {accepted:true,duplicate:true};
+     const current=snapshot?decodeFields(snapshot.fields):reservation;
+     validateDrawScope(current,event.draw.tenantId,drawKey);
+     const previous:DrawResults|undefined='results' in current?current.results:undefined;
+     const duplicate=previous?.revision===results.revision;
+     if(duplicate && !sameResults(previous,results))
+       throw new AgentError('La revisión ya existe con otros ganadores. Envíe una revisión mayor.',409);
+     const stale=!!previous && previous.revision>results.revision;
+     const audit={id:eventKey,source:'sorteapp',tenantId:event.draw.tenantId,drawId:drawKey,eventType:event.eventType,
+       revision:event.revision,receivedAt:now,outcome:stale?'stale':duplicate?'duplicate_result':event.status};
+     const writes=[mapDocument(base,receiptPath,audit)];
+     if(!duplicate&&!stale)writes.push(mapDocument(base,drawPath,{...current,results,updatedAt:now},snapshot?.updateTime));
+     if(await commit(base,writes,headers,request))return {accepted:true,duplicate,stale,revision:stale?previous!.revision:event.revision};
+   }
+   throw new AgentError('Sorteapp debe reintentar la publicación de resultados.',503);
+ }
+ const entryKey=hashId(event.draw.id+':'+event.entry.id),entryPath=`${drawPath}/participantes/${entryKey}`;
  const receiptFields=(outcome:'created'|'duplicate_entry'|'deleted'|'already_deleted')=>({id:eventKey,source:'sorteapp',eventType:event.eventType,tenantId:event.draw.tenantId,drawId:drawKey,entryKey,outcome,receivedAt:new Date().toISOString()});
  if(event.eventType==='draw.entry.deleted'){
-  const drawDocument=await getDocument(base,drawPath,headers,request);
-  if(!drawDocument)throw new AgentError('No se encontró el sorteo de bienestar que envió Sorteapp.',404);
-  const drawData=decodeFields(drawDocument.fields||{});validateDrawScope(drawData,event.draw.tenantId,drawKey);
   for(let attempt=0;attempt<4;attempt++){
    if(await getDocument(base,receiptPath,headers,request))return {accepted:true,duplicate:true};
-   const entryDocument=await getDocument(base,entryPath,headers,request);
+   const [drawDocument,entryDocument]=await Promise.all([getDocument(base,drawPath,headers,request),getDocument(base,entryPath,headers,request)]);
+   const drawData=drawDocument?decodeFields(drawDocument.fields):reservation;
+   validateDrawScope(drawData,event.draw.tenantId,drawKey);
    if(entryDocument){const existing=decodeFields(entryDocument.fields||{});if(existing.tenantId!==event.draw.tenantId||existing.source!=='sorteapp'||existing.drawId!==drawKey)throw new AgentError('La inscripción no pertenece a Sorteapp.',409);}
-   const tombstone={id:entryKey,tenantId:event.draw.tenantId,drawId:drawKey,source:'sorteapp',kind:'employee_wellbeing_free',status:'withdrawn',withdrawnAt:event.occurredAt};
+   const tombstone={id:entryKey,tenantId:event.draw.tenantId,drawId:drawKey,source:'sorteapp',status:'withdrawn',withdrawnAt:event.occurredAt};
    const writes=[mapDocument(base,entryPath,tombstone,entryDocument?.updateTime),mapDocument(base,receiptPath,receiptFields(entryDocument?'deleted':'already_deleted'))];
+   if(!drawDocument)writes.push(mapDocument(base,drawPath,reservation));
    if(await commit(base,writes,headers,request))return {accepted:true,duplicate:false,deleted:true};
   }
   if(await getDocument(base,receiptPath,headers,request))return {accepted:true,duplicate:true};
   throw new AgentError('Sorteapp debe reintentar el retiro de esta inscripción.',503);
  }
- const drawEvent=event as EntryCreatedEvent;
+ const drawEvent=event;
  if(drawEvent.draw.startsAt&&Date.parse(drawEvent.entry.registeredAt)<Date.parse(drawEvent.draw.startsAt)||drawEvent.draw.endsAt&&Date.parse(drawEvent.entry.registeredAt)>Date.parse(drawEvent.draw.endsAt))throw new AgentError('La inscripción está fuera del período del sorteo.',422);
- const entryData={...(drawEvent.entry.delivery?{delivery:drawEvent.entry.delivery}:{}),id:entryKey,tenantId:drawEvent.draw.tenantId,drawId:drawKey,source:'sorteapp',kind:'employee_wellbeing_free',paid:false,entryPrice:0,currency:'COP',participant:{name:drawEvent.entry.name,...(drawEvent.entry.email?{email:drawEvent.entry.email}:{}),...(drawEvent.entry.phone?{phone:drawEvent.entry.phone}:{})},consent:{accepted:true,purpose:drawEvent.consent.purpose,policyVersion:drawEvent.consent.policyVersion,acceptedAt:drawEvent.consent.acceptedAt},registeredAt:drawEvent.entry.registeredAt,receivedAt:new Date().toISOString()};
- const now=new Date().toISOString(),drawData={id:drawKey,tenantId:drawEvent.draw.tenantId,source:'sorteapp',sourceDrawHash:drawKey,name:drawEvent.draw.title,prize:drawEvent.draw.prize,kind:'employee_wellbeing_free',paid:false,entryPrice:0,currency:'COP',...(drawEvent.draw.startsAt?{startsAt:drawEvent.draw.startsAt}:{}),...(drawEvent.draw.endsAt?{endsAt:drawEvent.draw.endsAt}:{}),createdAt:now,updatedAt:now};
+ const entryData={...(drawEvent.entry.delivery?{delivery:drawEvent.entry.delivery}:{}),id:entryKey,tenantId:drawEvent.draw.tenantId,drawId:drawKey,source:'sorteapp',kind:drawEvent.draw.kind,paid:false,entryPrice:0,currency:'COP',participant:{name:drawEvent.entry.name,...(drawEvent.entry.email?{email:drawEvent.entry.email}:{}),...(drawEvent.entry.phone?{phone:drawEvent.entry.phone}:{})},consent:{accepted:true,purpose:drawEvent.consent.purpose,policyVersion:drawEvent.consent.policyVersion,acceptedAt:drawEvent.consent.acceptedAt},registeredAt:drawEvent.entry.registeredAt,receivedAt:new Date().toISOString()};
+ const drawData={id:drawKey,tenantId:drawEvent.draw.tenantId,source:'sorteapp',sourceDrawHash:drawKey,name:drawEvent.draw.title,prize:drawEvent.draw.prize,kind:drawEvent.draw.kind,paid:false,entryPrice:0,currency:'COP',...(drawEvent.draw.startsAt?{startsAt:drawEvent.draw.startsAt}:{}),...(drawEvent.draw.endsAt?{endsAt:drawEvent.draw.endsAt}:{}),createdAt:now,updatedAt:now};
  for(let attempt=0;attempt<4;attempt++){
   const [existingDraw,existingEntry,existingReceipt]=await Promise.all([getDocument(base,drawPath,headers,request),getDocument(base,entryPath,headers,request),getDocument(base,receiptPath,headers,request)]);
   if(existingReceipt)return {accepted:true,duplicate:true};
+  const previous=existingDraw?decodeFields(existingDraw.fields):undefined;
+  if(previous)validateDrawScope(previous,drawEvent.draw.tenantId,drawKey,drawEvent.draw.kind);
   if(existingEntry){
    const savedEntry=decodeFields(existingEntry.fields||{});if(savedEntry.tenantId!==drawEvent.draw.tenantId||savedEntry.source!=='sorteapp'||savedEntry.drawId!==drawKey)throw new AgentError('El identificador de inscripción ya está asociado a otro registro.',409);
    await createReceipt(base,receiptPath,receiptFields('duplicate_entry'),headers,request);return {accepted:true,duplicate:true};
   }
-  if(existingDraw)validateDrawScope(decodeFields(existingDraw.fields||{}),drawEvent.draw.tenantId,drawKey);
-  const mergedDraw={...drawData,createdAt:existingDraw?decodeFields(existingDraw.fields||{}).createdAt||now:now,updatedAt:new Date().toISOString()};
+  const mergedDraw={...drawData,...(previous?.results?{results:previous.results}:{}),
+    createdAt:previous?.createdAt||now,updatedAt:new Date().toISOString()};
   const writes=[mapDocument(base,drawPath,mergedDraw,existingDraw?.updateTime),mapDocument(base,entryPath,entryData),mapDocument(base,receiptPath,receiptFields('created'))];
   if(await commit(base,writes,headers,request))return {accepted:true,duplicate:false};
  }

@@ -238,7 +238,9 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
               <>{surveyLayer.points.length} {surveyLayer.points.length === 1 ? 'envío' : 'envíos'} en {places.markers.length} {places.markers.length === 1 ? 'ubicación' : 'ubicaciones'}</>}
           </p>}
           {mode==='draws' && <p className="font-semibold text-violet-200" role="status">
-            ● Sorteos · {rewards.error || (rewards.loading?'Cargando…':rewards.draw?rewards.points.length+' con GPS en '+rewards.places.markers.length+(rewards.places.markers.length===1?' ubicación':' ubicaciones'):'Sin sorteos recibidos')}
+            {rewards.draw?.results?.status==='confirmed' && <span className="mr-2 text-amber-300">● Ganadores pendientes</span>}
+            {rewards.draw?.results?.status==='confirmed' && <span className="mr-2 text-emerald-300">● Entregados</span>}
+            ● Sorteos · {rewards.error || (rewards.loading?'Cargando…':rewards.draw?(rewards.roster?.members.length || 0)+' inscritos · '+rewards.points.length+' con GPS en '+rewards.places.markers.length+(rewards.places.markers.length===1?' ubicación':' ubicaciones'):'Sin sorteos recibidos')}
           </p>}
           {businessMode && <p role="status">
             {type==='all'||type==='import'?<span className="font-semibold text-amber-300">● Emprendedores · {importedVisible.size} {importedVisible.size===1?'ubicación':'ubicaciones'}</span>:null}
