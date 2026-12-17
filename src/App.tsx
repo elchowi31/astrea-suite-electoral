@@ -658,7 +658,7 @@ export default function App() {
           <DemoEditing.Provider value={demoActive&&demoBundle?{bundle:demoBundle,realReferences:{candidatos:candidates.map(c=>({id:c.id,name:c.fullName})),lideres:leaders.map(l=>({id:l.id,name:l.fullName})),aportes:donorContributions.map(c=>({id:c.id,name:c.donorName})),vehiculos:vehicles.map(v=>({id:v.id,name:v.licensePlate}))},onPromoted:()=>{setDemoEnabled(false);notifyFirestoreSave('Ficha guardada en datos reales.');}}:null}>
           <OperationsEditingReferences><div className="module-surface" data-module={activeTab}>
           {activeTab === 'rewards' && <RewardsView key={currentTenant.tenantId} user={currentUser} tenantId={currentTenant.tenantId}/>}
-          {currentUser && activeTab === 'reward_draws' && <SorteappRewardDrawsView key={currentTenant.tenantId} user={currentUser} tenantId={currentTenant.tenantId}/>}
+          {currentUser && activeTab === 'reward_draws' && <SorteappRewardDrawsView key={navigation.scope} user={currentUser} tenantId={currentTenant.tenantId} tenants={tenants}/>}
           {activeTab === 'surveys' && currentUser && <SurveysView key={JSON.stringify([navigation.scope,currentUser.assignedCandidateId])}
             user={currentUser} tenantId={currentTenant.tenantId} tenantName={currentTenant.name} tenants={tenants} candidates={candidates} onMap={canOpenModule('map',currentUser,userRole)?tenantId=>{setMapSurvey({scope:navigation.scope,tenantId});setDemoEnabled(false);navigate('map');}:undefined}/>}
           {activeTab === 'data_imports' && <DataImportsView key={currentTenant.tenantId} user={currentUser} tenantId={currentTenant.tenantId} onMap={()=>{setDemoEnabled(false);navigate('map');}}/>}

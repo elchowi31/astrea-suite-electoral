@@ -2,18 +2,21 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {collection, onSnapshot, query, where} from 'firebase/firestore';
 import {X} from 'lucide-react';
 import {db} from '../lib/firebase';
-import {deliveryPoints, isDrawEntry, isFreeDraw, type Draw, type Entry} from '../lib/rewardMap';
+import {isFreeDraw, type Draw, type Entry} from '../lib/rewardMap';
 import {groupMapMarkers, pointsAtSameLocation, type TerritoryPoint} from '../lib/territorialMaps';
 import type {Tenant, UserProfile} from '../types';
-import {DeliveryDetails} from './RewardDeliveryPanel';
+import {prizeRoster,markerPriority,matchesPrizeFilter,type PrizeFilter,type PrizeReceipt} from '../lib/prizeRoster';
+import {MemberDetails,PrizeSummary,RegistrationSummary} from './PrizeDelivery';
 
 const button = 'min-h-11 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40';
 export const canMapDraws = (user: Pick<UserProfile,'role'>, readOnly:boolean) => user.role === 'AdminGlobal' && !readOnly;
-type Batch = {drawId:string; entries:Entry[]; error?:string};
+type Batch = {drawId:string; entries?:Entry[]; receipts?:PrizeReceipt[]; error?:string};
+export const filters:[PrizeFilter,string][]=[['all','Todos'],['winners','Ganadores'],['pending','Pendientes'],['delivered','Entregados'],['review','Revisar']];
 
 // Solo se leen participaciones del sorteo abierto. No se conserva una copia al cambiar de vista.
 export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boolean, home:string, tenants:Tenant[]) {
   const enabled = active && canMapDraws(user,readOnly);
+  const [filter,setFilter]=useState<PrizeFilter>('all');
   const [draws,setDraws] = useState<Draw[] | null>(null);
   const [chosen,setChosen] = useState('');
   const [error,setError] = useState('');
@@ -22,7 +25,8 @@ export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boo
   useEffect(() => {
     setDraws(null); setError(''); setSelectedId('');
     if (!enabled) return;
-    return onSnapshot(collection(db,'sorteos_bienestar'), {includeMetadataChanges:true}, snapshot => {
+    const ref=collection(db,'sorteos_bienestar');
+    return onSnapshot(ref, {includeMetadataChanges:true}, snapshot => {
       if (snapshot.metadata.fromCache) {setDraws(null); return;}
       const rows = snapshot.docs.map(doc => ({...doc.data(),id:doc.id} as Draw)).filter(isFreeDraw);
       setDraws(rows.sort((a,b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')));
@@ -34,35 +38,52 @@ export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boo
   const drawId = draw?.id, tenantId = draw?.tenantId;
   useEffect(() => {if (drawId) setChosen(drawId);}, [drawId]);
   useEffect(() => {
-    setBatch(null); setSelectedId('');
+    setBatch(null); setSelectedId(''); setFilter('all');
     if (!enabled || !drawId || !tenantId) return;
-    const entries = query(collection(db,'sorteos_bienestar',drawId,'participantes'),where('tenantId','==',tenantId));
-    return onSnapshot(entries, {includeMetadataChanges:true}, snapshot => {
-      // Un retiro de Sorteapp puede haber revocado la ubicación mientras el dispositivo estaba sin conexión.
-      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) {setBatch(null); return;}
-      setBatch({drawId, entries:snapshot.docs.map(doc => ({...doc.data(),id:doc.id} as Entry))});
-    }, () => setBatch({drawId,entries:[],error:'No se pudieron consultar las inscripciones del sorteo.'}));
+    const listen=(path:'participantes'|'entregas')=>{
+      const ref=query(collection(db,'sorteos_bienestar',drawId,path),where('tenantId','==',tenantId));
+      return onSnapshot(ref,{includeMetadataChanges:true},snapshot=>{
+        const rows=snapshot.metadata.fromCache||snapshot.metadata.hasPendingWrites?undefined:
+          snapshot.docs.map(item=>({...item.data(),id:item.id}));
+        setBatch(previous=>({...previous,drawId,...(path==='participantes'
+          ?{entries:rows as Entry[]|undefined}:{receipts:rows as unknown as PrizeReceipt[]|undefined})}));
+      },()=>setBatch({drawId,error:'No fue posible consultar inscripciones y entregas. Vuelva a abrir Sorteos.'}));
+    };
+    const members=listen('participantes'),receipts=listen('entregas');
+    return ()=>{members();receipts();};
   }, [enabled,drawId,tenantId,user.uid]);
   const current = enabled && batch?.drawId === drawId ? batch : null;
-  const entries = useMemo(() => draw && current ? current.entries.filter(item => isDrawEntry(item,draw)) : [],[draw,current]);
-  const points = useMemo(() => deliveryPoints(entries),[entries]);
-  const places = useMemo(() => groupMapMarkers(points,selectedId,'participantes'),[points,selectedId]);
+  const roster=useMemo(()=>draw && current?.entries && current.receipts && !current.error
+    ?prizeRoster(draw,current.entries,current.receipts):null,[draw,current]);
+  const members=useMemo(()=>roster?.members.filter(member=>matchesPrizeFilter(member,filter))||[],[roster,filter]);
+  const points=useMemo(()=>[...members].sort((a,b)=>markerPriority(a)-markerPriority(b)).flatMap(member=>member.point?[member.point]:[]),[members]);
+  const places=useMemo(()=>{
+    const grouped=groupMapMarkers(points,selectedId,'participantes');
+    // Al cambiar de ficha en una ubicación compartida sigue visible el color del premio prioritario.
+    const colors=new Map<string,string>();
+    for(const item of points){
+      const key=item.latitude+','+item.longitude;
+      if(!colors.has(key))colors.set(key,item.color);
+    }
+    return {...grouped,markers:grouped.markers.map(item=>({...item,color:colors.get(item.latitude+','+item.longitude)}))};
+  },[points,selectedId]);
   const point = points.find(item => item.id === selectedId);
-  return {available,draw,choose:setChosen,error:error || current?.error,loading:!draws || (!!draw && !current),
-    entries,points,places,point,select:setSelectedId,selected:point && entries.find(item => item.id === point.id)};
+  return {available,draw,choose:setChosen,error:error || current?.error,loading:!draws || (!!draw && !roster && !current?.error),
+    roster,user,members,filter,setFilter,points,places,point,select:setSelectedId,selected:point && members.find(item=>item.entry.id===point.id)};
 }
 
 type Layer = ReturnType<typeof useRewardMapLayer>;
 type Selection = {layer:Layer; onSelect:(point:TerritoryPoint)=>void};
 export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenants:Tenant[];onFit:()=>void}) {
-  const {available,draw,error,loading,entries,points,places} = layer;
+  const {available,draw,error,loading,roster,members,points,places} = layer;
   const [search,setSearch] = useState('');
-  const matches = points.filter(point => (point.name+' '+point.municipality).toLocaleLowerCase('es').includes(search.trim().toLocaleLowerCase('es')));
+  const matches=members.filter(({entry,prizes})=>[entry.participant?.name,entry.delivery?.address.municipality,...prizes.map(p=>p.prize)]
+    .join(' ').toLocaleLowerCase('es').includes(search.trim().toLocaleLowerCase('es')));
   return <section className="space-y-3 text-xs text-slate-300">
-    <p>Participantes de sorteos gratuitos de Sorteapp. Cada punto corresponde a una entrega autorizada. Esta vista muestra inscripciones. Sorteapp aún no comunica el resultado del sorteo a Astrea.</p>
+    {roster&&<RegistrationSummary roster={roster}/>}
     {error && <p role="alert" className="text-amber-200">{error}</p>}
     {loading && <p role="status">Esperando los datos del servidor de Astrea…</p>}
-    {!loading && !error && !draw && <p role="status">Aún no se han recibido sorteos gratuitos. Las inscripciones con GPS confirmado aparecerán automáticamente aquí.</p>}
+    {!loading && !error && !draw && <p role="status">Aún no se han recibido sorteos gratuitos. Cada inscripción aparecerá automáticamente en la lista. Las que tengan GPS confirmado se verán también en el mapa.</p>}
     {draw && <>
       <label className="block">Sorteo
         <select aria-label="Sorteo en el mapa" className={button+' mt-1 w-full min-w-0'} value={draw.id}
@@ -70,19 +91,32 @@ export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenan
           {available.map(item => <option key={item.id} value={item.id}>{item.name} · {tenants.find(t=>t.tenantId===item.tenantId)?.name}</option>)}
         </select>
       </label>
-      <p className="break-words text-violet-200">Premio · {draw.prize}</p>
-      {!loading && !error && <>
-        <p role="status">{entries.length} inscripciones · {points.length} con GPS en {places.markers.length} {places.markers.length===1?'ubicación':'ubicaciones'} · {entries.length-points.length} sin GPS confirmado</p>
-        {points.length ? <>
-          <button className={button+' w-full'} onClick={onFit}>Ver todas las entregas</button>
-          <label className="block">Buscar participante o municipio
-            <input type="search" className={button+' mt-1 w-full'} value={search} onChange={e=>setSearch(e.target.value)}/>
-          </label>
-          {!matches.length && <p>Sin coincidencias.</p>}
-          {matches.map(item => <button key={item.id} className={button+' block w-full break-words text-left'} onClick={()=>onSelect(item)}>
-            {item.name} · {item.municipality}
-          </button>)}
-        </> : <p>Este sorteo todavía no tiene ubicaciones confirmadas para la entrega.</p>}
+      <p className="break-words text-violet-200">{draw.kind==='community_free'?'Comunitario':'Interno'} · {draw.prize}</p>
+      {roster && <>
+        {draw.results && <PrizeSummary draw={draw} roster={roster}/>}
+        {draw.results && <label className="block">Mostrar en el mapa y en la lista
+          <select aria-label="Estado de premios" className={button+' mt-1 w-full'} value={layer.filter}
+            onChange={e=>layer.setFilter(e.target.value as PrizeFilter)}>
+            {filters.map(([key,label])=><option key={key} value={key}>{label} ({roster.members.filter(item=>matchesPrizeFilter(item,key)).length})</option>)}
+          </select>
+        </label>}
+        <p role="status">{members.length} {members.length===1?'inscripción':'inscripciones'} · {points.length} con GPS en {places.markers.length} {places.markers.length===1?'ubicación':'ubicaciones'} · {members.length-points.length} sin GPS confirmado</p>
+        <div className="flex flex-wrap gap-x-3 gap-y-1"><span className="text-violet-300">● Participante</span>{draw.results && <><span className="text-amber-300">● Ganador pendiente</span><span className="text-emerald-300">● Entregado</span><span className="text-orange-300">● Revisar</span></>}</div>
+        {points.length>0 && <button className={button+' w-full'} onClick={onFit}>Ver en el mapa</button>}
+        <label className="block">Buscar participante, municipio o premio
+          <input type="search" className={button+' mt-1 w-full'} value={search} onChange={e=>setSearch(e.target.value)}/>
+        </label>
+        {!matches.length && <p>Sin coincidencias.</p>}
+        {matches.map(member=><article key={draw.id+member.entry.id} className="space-y-2 rounded-xl border border-slate-700 p-3">
+          <strong className="block break-words">{member.entry.participant?.name || 'Participante'}</strong>
+          {member.entry.registeredAt && <p className="text-slate-400">{new Date(member.entry.registeredAt).toLocaleString('es-CO',{timeZone:'America/Bogota'})}</p>}
+          {member.prizes.map(item=><p className="break-words text-amber-200" key={item.prizeKey}>#{item.position} · {item.prize} · {item.state==='delivered'?'Entregado':item.state==='pending'?'Pendiente':'Revisar'}</p>)}
+          {member.point?<button className={button+' w-full'} onClick={()=>onSelect(member.point!)}>Ver ubicación y ficha</button>:
+            <p className="text-slate-400">Sin GPS confirmado</p>}
+          <details><summary className="cursor-pointer py-2 text-cyan-200">{member.prizes.length?'Gestionar entrega':'Ver ficha'}</summary>
+            <MemberDetails member={member} draw={draw} user={layer.user}/>
+          </details>
+        </article>)}
       </>}
     </>}
   </section>;
@@ -96,12 +130,12 @@ export function RewardMapCard({layer,onSelect}:Selection) {
   return <article aria-label="Ficha de entrega" className="absolute bottom-12 right-3 z-[1200] max-h-[80%] w-[min(370px,calc(100%-24px))] space-y-3 overflow-auto rounded-2xl border border-violet-500 bg-slate-900 p-4 text-sm shadow-xl">
     <button aria-label="Cerrar ficha de entrega" className="float-right min-h-11 min-w-11" onClick={()=>layer.select('')}><X className="mx-auto" size={18}/></button>
     <p className="break-words text-xs text-violet-200">Sorteapp · {draw.name}</p>
-    <h3 className="break-words font-bold">{point.name}</h3>
+    <h3 className="break-words font-bold">{selected.entry.participant?.name}</h3>
     {shared.length>1 && <div className="flex items-center justify-between gap-2 text-xs">
       <button className={button} disabled={!index} onClick={()=>onSelect(shared[index-1])}>Anterior</button>
       <span>{index+1} de {shared.length}</span>
       <button className={button} disabled={index===shared.length-1} onClick={()=>onSelect(shared[index+1])}>Siguiente</button>
     </div>}
-    <DeliveryDetails delivery={selected.delivery}/>
+    <MemberDetails draw={draw} member={selected} user={layer.user}/>
   </article>;
 }

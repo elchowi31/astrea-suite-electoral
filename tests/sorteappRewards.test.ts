@@ -1,4 +1,5 @@
-import {deliveryPoints,isDrawEntry,type Draw,type Entry} from '../src/lib/rewardMap.ts';
+import {prizeRoster,matchesPrizeFilter,confirmableAward} from '../src/lib/prizeRoster.ts';
+import {deliveryPoints,isDrawEntry,isFreeDraw,type Draw,type Entry} from '../src/lib/rewardMap.ts';
 import {groupMapMarkers} from '../src/lib/territorialMaps.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -146,4 +147,119 @@ test('server-to-server persistence is idempotent and withdrawal removes particip
 test('the receiver rejects organizations outside the server-side allowlist before accessing Firestore',async()=>{
  const event=parseSorteappRewardsEvent(created()),environment=rewardsEnvironment({SORTEAPP_REWARDS_TENANT_IDS:'another-tenant'});
  await assert.rejects(processSorteappRewardsEvent({projectId:'demo',databaseId:'(default)',environment,event,fetcher:async()=>{throw new Error('Firestore should not be called');},bearerToken:'test-only-token'}),(error:any)=>error.status===403);
+});
+
+const community=()=>{
+ const event=withDelivery();
+ event.draw.kind='community_free'; event.consent.purpose='community_reward_draw';
+ return event;
+};
+const results=(revision=1,entryId='entry-001')=>({
+ schemaVersion:2,eventType:'draw.results.published',eventId:'results-'+revision,occurredAt:new Date(now).toISOString(),
+ draw:{id:'draw-001',tenantId:'tenant-astrea-2026'},revision,status:'confirmed',
+ winners:[{entryId,prizeId:'prize-1',prize:'Premio de prueba',position:1}],
+});
+function reception(){
+ const mock=firestoreMock(),environment=rewardsEnvironment();
+ const send=(input:unknown)=>processSorteappRewardsEvent({projectId:'demo',databaseId:'(default)',environment,
+   event:parseSorteappRewardsEvent(input),fetcher:mock.fetcher,bearerToken:'test-only-token'});
+ function state(){
+  const records=[...mock.docs].filter(([key])=>key.startsWith('sorteos_bienestar/'));
+  const draw=decodeFields(records.find(([key])=>!key.includes('/participantes/'))![1].fields) as Draw;
+  const entries=records.filter(([key])=>key.includes('/participantes/')).map(([,doc])=>decodeFields(doc.fields) as Entry);
+  return {draw,entries,roster:prizeRoster(draw,entries,[])};
+ }
+ return {send,state,mock};
+}
+
+test('modalidad comunitaria con consentimiento propio y sin pagos ni cambio de modalidad',async()=>{
+ const {send,state}=reception();
+ await send(community());
+ const {draw,entries}=state();
+ assert.equal(draw.kind,'community_free');
+ assert.ok(isDrawEntry(entries[0],draw));
+ for(const edit of [(x:any)=>x.draw.paid=true,(x:any)=>x.draw.entryPrice=2,(x:any)=>x.consent.purpose='employee_reward_draw',
+   (x:any)=>x.draw.kind='paid',(x:any)=>x.draw.kind='employee_wellbeing_free']){
+   const event=community();edit(event);assert.throws(()=>parseSorteappRewardsEvent(event));
+ }
+ await assert.rejects(send({...created(),eventId:'wrong-kind'}),/modalidad/);
+});
+
+test('resultado estricto con premios únicos, sin datos personales y sin anulaciones ambiguas',()=>{
+ for(const edit of [(x:any)=>x.winners[0].phone='test',(x:any)=>x.winners.push(x.winners[0]),(x:any)=>x.revision=0,
+  (x:any)=>x.revision=1.5,(x:any)=>x.revision='1',(x:any)=>x.status='cancelled',(x:any)=>x.status='preliminar',
+  (x:any)=>x.draw.tenantId='../otra',(x:any)=>x.winners[0].position=0,(x:any)=>x.winners=[],(x:any)=>x.schemaVersion=1]){
+   const event=results();edit(event);assert.throws(()=>parseSorteappRewardsEvent(event));
+ }
+});
+
+test('resultado anticipado, reenvíos, alta tardía, sustitución, retiro y anulación',async()=>{
+ const {send,state}=reception();
+ await send(results());
+ assert.equal(isFreeDraw(state().draw),false);
+ assert.ok((await send(results())).duplicate);
+ assert.ok((await send({...results(),eventId:'same-version'})).duplicate);
+ await assert.rejects(send({...results(1,'otra'),eventId:'conflict'}),/revisión/);
+ await send(community());
+ const initial=state();
+ assert.equal(initial.roster.winners,1);
+ assert.equal(initial.roster.members[0].point?.color,'#d99a00');
+ assert.equal(initial.draw.results?.winners[0].entryKey,initial.entries[0].id);
+ assert.ok(!JSON.stringify(initial.draw.results).includes('entry-001'));
+ await send(results(3,'otra'));
+ await send(results(2));
+ assert.equal(state().draw.results?.revision,3);
+ assert.equal(state().roster.winners,0);
+ assert.equal(state().roster.unmatched.length,1);
+ const late=community();late.eventId='late';late.entry.id='otra';delete late.entry.delivery;
+ await send(late);
+ const current=state();
+ assert.equal(current.roster.winners,1);
+ assert.equal(current.roster.members[0].point,undefined);
+ assert.equal(current.roster.members[0].prizes.length,1);
+ const prize=initial.draw.results!.winners[0];
+ assert.throws(()=>confirmableAward(current.draw,initial.entries[0],initial.draw,prize,false),/cambió/);
+ await send({schemaVersion:1,eventType:'draw.entry.deleted',eventId:'retirar',occurredAt:new Date(now).toISOString(),draw:results().draw,entry:{id:'otra'}});
+ assert.equal(state().roster.winners,0);
+ assert.equal(state().roster.unmatched.length,1);
+ await send({...results(4),status:'cancelled',winners:[]});
+ assert.equal(state().roster.unmatched.length,0);
+ assert.equal(state().roster.pending,0);
+});
+
+test('entrega por unidad, sin duplicados y comprobante conservado si cambia el resultado',async()=>{
+ const {send,state}=reception();
+ const event=results();
+ event.winners.push({...event.winners[0],position:2,prizeId:'otro-premio'});
+ await Promise.all([send(community()),send(event)]);
+ const {draw,entries,roster}=state();
+ assert.equal(roster.winners,1);
+ assert.equal(roster.pending,2);
+ const prize=draw.results!.winners[0],entry=entries[0];
+ assert.equal(confirmableAward(draw,entry,draw,prize,false),prize);
+ assert.throws(()=>confirmableAward(draw,entry,draw,prize,true),/Ya hay/);
+ assert.throws(()=>confirmableAward(draw,{...entry,status:'withdrawn'},draw,prize,false));
+ assert.throws(()=>confirmableAward(draw,{...entry,tenantId:'otra'},draw,prize,false));
+ const receipt={...prize,tenantId:draw.tenantId,drawId:draw.id,deliveredAt:{toDate:()=>new Date()},recordedBy:'demo',revision:1};
+ const partial=prizeRoster(draw,entries,[receipt]);
+ assert.equal(partial.completed,1);assert.equal(partial.pending,1);
+ assert.ok(matchesPrizeFilter(partial.members[0],'pending'));
+ assert.ok(matchesPrizeFilter(partial.members[0],'delivered'));
+ const complete=prizeRoster(draw,entries,[receipt,{...receipt,...draw.results!.winners[1]}]);
+ assert.equal(complete.members[0].point?.color,'#059669');
+ await send(results(2,'nueva'));
+ const late=community();late.eventId='new';late.entry.id='nueva';await send(late);
+ const changed=prizeRoster(state().draw,state().entries,[receipt]);
+ assert.equal(changed.review.length,1);
+ assert.equal(changed.members[0].prizes[0].state,'review');
+ assert.equal(changed.completed,0);
+ assert.equal(changed.pending,0);
+});
+
+test('el retiro anticipado prevalece sobre el alta y los resultados respetan la organización',async()=>{
+ const {send,state}=reception();
+ await send({schemaVersion:1,eventType:'draw.entry.deleted',eventId:'retiro',occurredAt:new Date(now).toISOString(),draw:results().draw,entry:{id:'entry-001'}});
+ await send(community());
+ assert.equal(state().entries[0].status,'withdrawn');
+ await assert.rejects(send({...results(),draw:{...results().draw,tenantId:'otra'}}),/habilitada/);
 });
