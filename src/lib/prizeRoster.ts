@@ -19,7 +19,7 @@ const states = {
 
 export function prizeRoster(draw:Draw,rows:Entry[],receipts:PrizeReceipt[]) {
   const entries=rows.filter(item=>isDrawEntry(item,draw));
-  const byId=new Map(entries.map(entry=>[entry.id,entry]));
+  const byId=new Map(entries.filter(entry=>!entry.awaitingStorage).map(entry=>[entry.id,entry]));
   const byPoint=new Map(deliveryPoints(entries).map(point=>[point.id,point]));
   const winners=draw.results?.status==='confirmed'?draw.results.winners:[];
   const stored=receipts.filter(receipt=>receipt.drawId===draw.id && receipt.tenantId===draw.tenantId);

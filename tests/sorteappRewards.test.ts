@@ -1,6 +1,6 @@
 import {checkSorteappQueue} from '../src/server/sorteappPending.ts';
 import {prizeRoster,matchesPrizeFilter,confirmableAward} from '../src/lib/prizeRoster.ts';
-import {deliveryPoints,isDrawEntry,isFreeDraw,type Draw,type Entry} from '../src/lib/rewardMap.ts';
+import {entriesWithPending,deliveryPoints,isDrawEntry,isFreeDraw,type Draw,type Entry} from '../src/lib/rewardMap.ts';
 import {groupMapMarkers} from '../src/lib/territorialMaps.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -330,4 +330,28 @@ test('la recuperación exige administración verificada y organización habilita
  assert.ok('errors' in report&&report.errors===1);
  assert.equal(active.queries,0);
  assert.equal(active.mock.commits,0);
+});
+
+test('un fallo de escritura conserva la vista con GPS sin duplicar, reactivar ni entregar',async()=>{
+ const sample=withDelivery();
+ const {options}=pendingServer([sample,sample]);
+ const fetcher:typeof fetch=async(input,init)=>String(input).endsWith(':commit')
+   ? Response.json({error:{status:'RESOURCE_EXHAUSTED',message:'Daily document write operations'}},{status:429})
+   :options.fetcher(input,init);
+ const result=await checkSorteappQueue({...options,view:'reconcile',fetcher});
+ assert.ok('waiting' in result && result.waiting?.length===2);
+ assert.equal(result.issue,'Cuota diaria de escrituras agotada');
+ const {draw,entry}=result.waiting[0];
+ const visible=entriesWithPending(draw,[],result.waiting);
+ assert.equal(visible.length,1);
+ assert.equal(prizeRoster(draw,visible,[]).located,1);
+ draw.results={status:'confirmed',revision:1,occurredAt:sample.occurredAt,winners:[
+   {entryKey:entry.id,prizeKey:'prize1',position:1,prize:'Premio'}]};
+ assert.equal(prizeRoster(draw,visible,[]).winners,0);
+ const stored={...entry,awaitingStorage:false};
+ const after=entriesWithPending(draw,[stored],result.waiting);
+ assert.equal(after.length,1);assert.equal(prizeRoster(draw,after,[]).winners,1);
+ const withdrawn=entriesWithPending(draw,[{...stored,status:'withdrawn'}],result.waiting);
+ assert.equal(prizeRoster(draw,withdrawn,[]).members.length,0);
+ assert.equal(entriesWithPending({...draw,tenantId:'otra'},[],result.waiting).length,0);
 });

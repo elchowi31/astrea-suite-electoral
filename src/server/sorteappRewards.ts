@@ -1,3 +1,4 @@
+import {dailyWriteLimit} from '../lib/whatsappQuota.js';
 import {Buffer} from 'node:buffer';
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {AgentError} from '../lib/requestAgent.js';
@@ -118,11 +119,12 @@ export function parseSorteappRewardsEvent(value:unknown):SorteappRewardsEvent{
  return result;
 }
 
-const hashId=(value:string)=>createHash('sha256').update(value).digest('hex');
+export const sorteappHash=(value:string)=>createHash('sha256').update(value).digest('hex');
 const firestoreName=(base:string,path:string)=>`${new URL(base).pathname.replace(/^\/v1\//,'').replace(/^\//,'')}/${path}`;
 async function getDocument(base:string,path:string,headers:Record<string,string>,request:typeof fetch){
  const response=await request(`${base}/${path}`,{headers,signal:AbortSignal.timeout(12000)});
- if(response.status===404)return null;if(!response.ok)throw new AgentError('Firestore no pudo comprobar el estado de la inscripción.',503);
+ if(response.status===404)return null;
+ if(!response.ok)throw new AgentError(`Firestore no pudo comprobar el estado de la inscripción (lectura ${response.status}).`,503);
  return await response.json() as FirestoreDocument;
 }
 async function commit(base:string,writes:unknown[],headers:Record<string,string>,request:typeof fetch){
@@ -133,6 +135,7 @@ async function commit(base:string,writes:unknown[],headers:Record<string,string>
  const code=String(data?.error?.status||'');
  const safeCode=/^[A-Z_]{1,40}$/.test(code)?code:'UNKNOWN';
  const reason=String(data?.error?.message||'');
+ if(response.status===429&&dailyWriteLimit(reason))throw new AgentError('Firestore agotó la cuota diaria de escrituras.',503);
  const category=reason.includes('name')?'document name':reason.includes('permission')?'permissions':reason.includes('Invalid JSON')?'JSON':reason.includes('field')?'field':'write';
  throw new AgentError(`Firestore no confirmó el registro de Sorteapp (${response.status} ${safeCode}, ${category}). Se puede reintentar el mismo aviso.`,503);
 }
@@ -154,7 +157,7 @@ function sameResults(a:DrawResults,b:DrawResults) {
 function storedResults(event:ResultsEvent):DrawResults {
  return {revision:event.revision,status:event.status,occurredAt:event.occurredAt,
    winners:event.winners.map(({entryId,prizeId,position,prize})=>({
-     entryKey:hashId(event.draw.id+':'+entryId),prizeKey:hashId(event.draw.id+':'+prizeId),position,prize,
+     entryKey:sorteappHash(event.draw.id+':'+entryId),prizeKey:sorteappHash(event.draw.id+':'+prizeId),position,prize,
    })).sort((a,b)=>a.position-b.position||a.prizeKey.localeCompare(b.prizeKey))};
 }
 async function createReceipt(base:string,path:string,fields:Record<string,unknown>,headers:Record<string,string>,request:typeof fetch){
@@ -166,12 +169,12 @@ export async function processSorteappRewardsEvent(options:{projectId:string;data
  if(!options.environment.tenantIds.has(options.event.draw.tenantId))throw new AgentError('La organización destino no está habilitada para Sorteapp.',403);
  const request=options.fetcher||fetch,token=options.bearerToken||await googleFederatedFirestoreToken({environment:options.environment.federation,projectId:options.projectId,vercelOidcToken:options.vercelOidcToken||''});
  const base=`https://firestore.googleapis.com/v1/projects/${options.projectId}/databases/${encodeURIComponent(options.databaseId)}/documents`,headers={Authorization:`Bearer ${token}`,'Content-Type':'application/json'};
- const event=options.event,eventKey=hashId(event.eventId),receiptPath=`integraciones_sorteapp_eventos/${eventKey}`;
+ const event=options.event,eventKey=sorteappHash(event.eventId),receiptPath=`integraciones_sorteapp_eventos/${eventKey}`;
  if(await getDocument(base,receiptPath,headers,request))return {accepted:true,duplicate:true};
  const organization=await getDocument(base,`organizaciones/${event.draw.tenantId}`,headers,request);
  const organizationData=organization?decodeFields(organization.fields||{}):null;
  if(organizationData?.tenantId!==event.draw.tenantId||(event.eventType!=='draw.entry.deleted'&&organizationData.active!==true))throw new AgentError('La organización destino no está activa en Astrea.',403);
- const drawKey=hashId(event.draw.id),drawPath=`sorteos_bienestar/${drawKey}`;
+ const drawKey=sorteappHash(event.draw.id),drawPath=`sorteos_bienestar/${drawKey}`;
  // El documento del sorteo serializa resultados, altas tardías y entregas concurrentes.
  // Un resultado anticipado reserva el identificador, sin publicar un sorteo sin validar.
  const now=new Date().toISOString();
@@ -197,7 +200,7 @@ export async function processSorteappRewardsEvent(options:{projectId:string;data
    }
    throw new AgentError('Sorteapp debe reintentar la publicación de resultados.',503);
  }
- const entryKey=hashId(event.draw.id+':'+event.entry.id),entryPath=`${drawPath}/participantes/${entryKey}`;
+ const entryKey=sorteappHash(event.draw.id+':'+event.entry.id),entryPath=`${drawPath}/participantes/${entryKey}`;
  const receiptFields=(outcome:'created'|'duplicate_entry'|'deleted'|'already_deleted')=>({id:eventKey,source:'sorteapp',eventType:event.eventType,tenantId:event.draw.tenantId,drawId:drawKey,entryKey,outcome,receivedAt:new Date().toISOString()});
  if(event.eventType==='draw.entry.deleted'){
   for(let attempt=0;attempt<4;attempt++){

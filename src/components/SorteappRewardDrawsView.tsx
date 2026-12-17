@@ -75,6 +75,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
                   <div className="min-w-0 flex-auto break-words">
                     <h3 className="break-words text-sm font-semibold">{entry.participant?.name}</h3>
                     <p className="text-xs text-slate-400">{date(entry.registeredAt)} · {member.point?'Con GPS':'Sin GPS confirmado'}</p>
+                    {entry.awaitingStorage && <p className="text-xs text-amber-200">En espera de guardado</p>}
                     {entry.delivery?.address.municipality && <p className="mt-1 text-xs text-slate-300"><MapPin aria-hidden size={13} className="mr-1 inline"/>{entry.delivery.address.municipality}</p>}
                   </div>
                   <button aria-expanded={active} className="min-h-11 rounded-lg border border-slate-600 px-3 text-xs font-semibold text-cyan-200"
