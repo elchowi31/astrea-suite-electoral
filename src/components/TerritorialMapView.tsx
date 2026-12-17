@@ -236,7 +236,14 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
       {selected&&selected.type!=='import'&&!drawer&&<article aria-label="Ficha del equipo" className="absolute bottom-12 right-3 z-[1100] w-[min(360px,calc(100%-24px))] rounded-xl border border-slate-600 bg-slate-900 p-4 shadow-2xl"><button aria-label="Cerrar ficha de equipo" className="float-right p-1" onClick={()=>setSelectedId('')}><X size={18}/></button><h3 className="pr-6 font-bold">{selected.name}</h3><p className="mt-1 text-xs text-slate-400">{selected.subtitle} · {selected.municipality}</p><p className="mt-2 text-sm text-cyan-200">{selected.status}</p>{selected.capturedAt&&<p className="mt-1 text-xs">Última actualización: {new Date(selected.capturedAt).toLocaleString('es-CO')}</p>}<div className="mt-3 flex gap-2"><button className={button} onClick={()=>{addStop(selected,selected.name);setDrawer('tools');}}>Añadir a ruta</button><a className={button} href={googleLocationUrl(selected)} target="_blank" rel="noreferrer">Google Maps</a></div></article>}
       {placing&&<div className="absolute left-1/2 top-3 z-[1050] flex max-w-[70%] -translate-x-1/2 items-center gap-2 rounded-xl bg-amber-950 p-3 text-xs text-amber-100">Toque el mapa para elegir una ubicación.<button className="underline" onClick={()=>setPlacing(false)}>Terminar</button></div>}
       {message&&<div role="status" className="absolute bottom-12 left-3 z-[1300] flex max-w-[calc(100%-24px)] items-center gap-3 rounded-xl border border-cyan-700 bg-slate-950 p-3 text-xs text-cyan-100">{message}<button aria-label="Cerrar mensaje" onClick={()=>setMessage('')}><X size={16}/></button></div>}
-      <div className="pointer-events-none absolute bottom-5 left-3 z-[1000] rounded-lg bg-slate-950/90 px-3 py-2 text-[11px] text-slate-300">{filtered.length} ubicaciones · <span className="text-amber-300">● Emprendimientos</span> · <span className="text-emerald-300">● Líderes</span> · <span className="text-purple-300">● Integrantes</span> · <span className="text-blue-300">● Vehículos</span>{!!surveyLayer.points.length&&<> · <span className="text-rose-300">● Encuestas ({surveyLayer.points.length})</span></>}</div>
+      <div className="pointer-events-none absolute bottom-10 left-3 z-[1000] max-w-[calc(100%-24px)] rounded-lg bg-slate-950/90 px-3 py-2 text-[11px] text-slate-300">
+        {surveyLayer.points.length > 0 && <p className="font-semibold text-rose-200" role="status">
+          ● Encuestas · {surveyLayer.points.length} {surveyLayer.points.length === 1 ? 'envío' : 'envíos'} en {places.markers.length} {places.markers.length === 1 ? 'ubicación' : 'ubicaciones'}
+        </p>}
+        {(filtered.length > 0 || !surveyLayer.points.length) && <p>
+          {filtered.length} {filtered.length === 1 ? 'punto' : 'puntos'} de equipos y capas · <span className="text-amber-300">● Emprendimientos</span> · <span className="text-emerald-300">● Líderes</span> · <span className="text-purple-300">● Integrantes</span> · <span className="text-blue-300">● Vehículos</span>
+        </p>}
+      </div>
     </main>
   </div>,document.body);
 };
