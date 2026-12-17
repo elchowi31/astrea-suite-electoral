@@ -2,7 +2,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {collection, onSnapshot, query, where} from 'firebase/firestore';
 import {X} from 'lucide-react';
 import {authenticatedFetch,db} from '../lib/firebase';
-import {isFreeDraw, type Draw, type Entry} from '../lib/rewardMap';
+import {entriesWithPending,type PendingRegistration,isFreeDraw, type Draw, type Entry} from '../lib/rewardMap';
 import {groupMapMarkers, pointsAtSameLocation, type TerritoryPoint} from '../lib/territorialMaps';
 import type {Tenant, UserProfile} from '../types';
 import {prizeRoster,markerPriority,matchesPrizeFilter,type PrizeFilter,type PrizeReceipt} from '../lib/prizeRoster';
@@ -17,8 +17,9 @@ export const filters:[PrizeFilter,string][]=[['all','Todos'],['winners','Ganador
 // las altas que Sorteapp aún tiene en espera. Un solo ciclo por vista, sin sondeo en segundo plano.
 function usePendingRecovery(enabled:boolean,uid:string) {
   const [notice,setNotice]=useState('');
+  const [waiting,setWaiting]=useState<PendingRegistration[]>([]);
   useEffect(()=>{
-    setNotice('');
+    setNotice('');setWaiting([]);
     if(!enabled)return;
     let disposed=false,busy=false,timeout:number|undefined;
     const controller=new AbortController();
@@ -33,11 +34,19 @@ function usePendingRecovery(enabled:boolean,uid:string) {
         });
         if(!res.ok)throw new Error();
         const result=await res.json();
-        if(!disposed)setNotice(result.errors||result.rejected
-          ?'Hay avisos de Sorteapp sin confirmar. Se volverá a consultar automáticamente.'
+        if(disposed)return;
+        const incoming:PendingRegistration[]=result.waiting||[];
+        setWaiting(incoming);
+        const issue=result.issue?' · '+result.issue:'';
+        setNotice(incoming.length
+          ?'Hay inscripciones de Sorteapp en espera de guardado'+issue+'.'
+          :result.errors||result.rejected?'Hay avisos sin confirmar'+issue+'. Se volverá a consultar automáticamente.'
           :result.more?'Sorteapp tiene más avisos en espera de envío.':'');
       }catch{
-        if(!disposed)setNotice('No se pudo comprobar la cola de Sorteapp. Se reintentará automáticamente.');
+        if(!disposed){
+          setWaiting([]);
+          setNotice('No se pudo comprobar la cola de Sorteapp. Se reintentará automáticamente.');
+        }
       }finally{
         busy=false;
         if(!disposed)timeout=window.setTimeout(refresh,45000);
@@ -54,13 +63,13 @@ function usePendingRecovery(enabled:boolean,uid:string) {
       window.removeEventListener('online',refresh);
     };
   },[enabled,uid]);
-  return notice;
+  return {recoveryNotice:notice,waiting};
 }
 
 // Solo se leen participaciones del sorteo abierto. No se conserva una copia al cambiar de vista.
 export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boolean, home:string, tenants:Tenant[]) {
   const enabled = active && canMapDraws(user,readOnly);
-  const recoveryNotice=usePendingRecovery(enabled,user.uid);
+  const {recoveryNotice,waiting}=usePendingRecovery(enabled,user.uid);
   const [filter,setFilter]=useState<PrizeFilter>('all');
   const [draws,setDraws] = useState<Draw[] | null>(null);
   const [chosen,setChosen] = useState('');
@@ -77,8 +86,12 @@ export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boo
       setDraws(rows.sort((a,b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')));
     }, () => {setDraws([]); setError('No se pudieron consultar los sorteos de Sorteapp.');});
   }, [enabled,home,user.uid]);
-  const available = useMemo(() => (draws || []).filter(item =>
-    tenants.some(t => t.active && t.tenantId === item.tenantId)), [draws,tenants]);
+  const available = useMemo(() => {
+    if(!draws||error)return [];
+    const all=new Map<string,Draw>(draws.map((draw:Draw)=>[draw.id,draw] as const));
+    for(const {draw} of waiting)if(!all.has(draw.id)&&isFreeDraw(draw))all.set(draw.id,draw);
+    return [...all.values()].filter(item=>tenants.some(t=>t.active&&t.tenantId===item.tenantId));
+  }, [draws,tenants,waiting,error]);
   const draw = available.find(item => item.id === chosen) || available.find(item => item.tenantId === home) || available[0];
   const drawId = draw?.id, tenantId = draw?.tenantId;
   useEffect(() => {if (drawId) setChosen(drawId);}, [drawId]);
@@ -99,7 +112,7 @@ export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boo
   }, [enabled,drawId,tenantId,user.uid]);
   const current = enabled && batch?.drawId === drawId ? batch : null;
   const roster=useMemo(()=>draw && current?.entries && current.receipts && !current.error
-    ?prizeRoster(draw,current.entries,current.receipts):null,[draw,current]);
+    ?prizeRoster(draw,entriesWithPending(draw,current.entries,waiting),current.receipts):null,[draw,current,waiting]);
   const members=useMemo(()=>roster?.members.filter(member=>matchesPrizeFilter(member,filter))||[],[roster,filter]);
   const points=useMemo(()=>[...members].sort((a,b)=>markerPriority(a)-markerPriority(b)).flatMap(member=>member.point?[member.point]:[]),[members]);
   const places=useMemo(()=>{
@@ -155,6 +168,7 @@ export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenan
         {!matches.length && <p>Sin coincidencias.</p>}
         {matches.map(member=><article key={draw.id+member.entry.id} className="space-y-2 rounded-xl border border-slate-700 p-3">
           <strong className="block break-words">{member.entry.participant?.name || 'Participante'}</strong>
+          {member.entry.awaitingStorage && <p className="text-amber-200">En espera de guardado</p>}
           {member.entry.registeredAt && <p className="text-slate-400">{new Date(member.entry.registeredAt).toLocaleString('es-CO',{timeZone:'America/Bogota'})}</p>}
           {member.prizes.map(item=><p className="break-words text-amber-200" key={item.prizeKey}>#{item.position} · {item.prize} · {item.state==='delivered'?'Entregado':item.state==='pending'?'Pendiente':'Revisar'}</p>)}
           {member.point?<button className={button+' w-full'} onClick={()=>onSelect(member.point!)}>Ver ubicación y ficha</button>:

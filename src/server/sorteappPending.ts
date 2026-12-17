@@ -1,6 +1,7 @@
 import {createHmac,randomBytes} from 'node:crypto';
 import {AgentError} from '../lib/requestAgent.js';
-import {parseSorteappRewardsEvent,processSorteappRewardsEvent,type SorteappRewardsEvent} from './sorteappRewards.js';
+import type {PendingRegistration} from '../lib/rewardMap.js';
+import {sorteappHash,parseSorteappRewardsEvent,processSorteappRewardsEvent,type SorteappRewardsEvent} from './sorteappRewards.js';
 
 type Integration = Parameters<typeof processSorteappRewardsEvent>[0]['environment'];
 type Registration = Extract<SorteappRewardsEvent,{eventType:'draw.entry.created'}>;
@@ -33,6 +34,28 @@ async function readQueue(tenant:string,secret:string,request:typeof fetch) {
   return {entries,rejected,more:!!pending.more||pending.events.length>50};
 }
 
+function waitingRegistration({draw,entry,consent}:Registration):PendingRegistration {
+  const drawId=sorteappHash(draw.id),entryId=sorteappHash(draw.id+':'+entry.id);
+  const common={tenantId:draw.tenantId,source:'sorteapp',kind:draw.kind,paid:false,entryPrice:0};
+  return {
+    draw:{...common,id:drawId,name:draw.title,prize:draw.prize,updatedAt:entry.registeredAt},
+    entry:{...common,drawId,id:entryId,awaitingStorage:true,consent,registeredAt:entry.registeredAt,
+      participant:{name:entry.name,email:entry.email,phone:entry.phone},delivery:entry.delivery},
+  };
+}
+
+// No mostrar mensajes de terceros ni nombres de documentos en los diagnósticos.
+function storageIssue(error:unknown){
+  if(!(error instanceof AgentError))return 'Conexión interrumpida';
+  if(error.message.includes('cuota diaria de escrituras'))return 'Cuota diaria de escrituras agotada';
+  const code=error.message.match(/\((\d{3} [A-Z_]+, [a-z ]+|lectura \d{3})\)/)?.[1];
+  if(code)return 'Firestore · '+code;
+  if(error.status===422)return 'Inscripción fuera del período del sorteo';
+  if(error.status===403)return 'Organización no disponible';
+  if(error.status===409)return 'Identificador en conflicto';
+  return 'No se pudo completar el guardado';
+}
+
 export async function checkSorteappQueue(options:Options) {
   const {auth,environment,apiKey,projectId,databaseId}=options;
   const request=options.fetcher||fetch;
@@ -48,7 +71,8 @@ export async function checkSorteappQueue(options:Options) {
     throw new AgentError('Acceso reservado a la administración global verificada.',403);
   const root='https://firestore.googleapis.com/v1/projects/'+projectId+'/databases/'+encodeURIComponent(databaseId)+'/documents/';
   const tenants=options.view==='pending'?[options.tenant]:[...environment.tenantIds];
-  const summary={recovered:0,duplicates:0,rejected:0,errors:0,more:false};
+  const summary:{recovered:number;duplicates:number;rejected:number;errors:number;more:boolean;
+    waiting?:PendingRegistration[];issue?:string}={recovered:0,duplicates:0,rejected:0,errors:0,more:false};
   const deadline=Date.now()+35000;
   for(const tenant of tenants){
     if(Date.now()>=deadline){summary.more=true;break;}
@@ -76,11 +100,19 @@ export async function checkSorteappQueue(options:Options) {
             projectId,databaseId,environment,event,fetcher:request,bearerToken:auth.slice(7),
           });
           if(result.duplicate)summary.duplicates++;else summary.recovered++;
-        }catch{summary.errors++;}
+        }catch(error){
+          summary.errors++;
+          summary.issue=storageIssue(error);
+          // Solo las altas validadas y vigentes pueden aparecer en espera de persistencia.
+          // Las denegaciones, fechas inválidas y conflictos nunca activan la vista temporal.
+          if(error instanceof AgentError && error.status===503 && !error.message.includes('lectura '))
+            (summary.waiting??=[]).push(waitingRegistration(event));
+        }
       }
     }catch(error){
       if(options.view==='pending')throw error;
       summary.errors++;
+      summary.issue??='No se pudo comprobar una organización o su cola';
     }
   }
   return summary;

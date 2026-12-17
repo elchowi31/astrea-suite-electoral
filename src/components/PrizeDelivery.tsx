@@ -95,6 +95,7 @@ function SinglePrize({draw,member,user,item}:Props & {item:PrizeItem;key?:React.
 export function MemberDetails({draw,member,user}:Props) {
   const {entry,prizes}=member;
   return <div className="space-y-3 break-words text-xs text-slate-200">
+    {entry.awaitingStorage&&<p className="font-semibold text-amber-200">Inscripción de Sorteapp en espera de guardado en Astrea.</p>}
     {prizes.length>0 && <p className="font-bold text-amber-200">Ganador · {prizes.length} {prizes.length===1?'premio':'premios'}</p>}
     {entry.participant?.phone && <p>Teléfono · +{entry.participant.phone}</p>}
     {entry.participant?.email && <p>{entry.participant.email}</p>}
