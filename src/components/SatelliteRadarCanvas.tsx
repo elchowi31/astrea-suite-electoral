@@ -65,7 +65,7 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
       const label = document.createElement('span'); label.textContent = point.name;
       const pin = L.marker([point.latitude, point.longitude], { icon, title: `Ver ${point.name}`, alt: point.name, keyboard: true })
         .bindTooltip(label).on('click', () => callbacks.current.onSelectPoint?.(point)).addTo(markers);
-      if (point.type === 'survey') {
+      if (onSelectPoint) {
         const element = pin.getElement();
         element?.setAttribute('aria-label', `Ver ${point.name}`);
         element?.addEventListener('keydown', event => {
@@ -102,9 +102,13 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
   useEffect(() => {
     if (fitCoordinates?.length && map.current) {
       map.current.invalidateSize({animate:false});
-      map.current.fitBounds(L.latLngBounds(fitCoordinates.map(point => [point.latitude, point.longitude])), {animate:false, padding: [35, 35], maxZoom: fitCoordinates.length > 1 ? 19 : 17});
+      const roomForControls = fill && map.current.getSize().y >= 210;
+      map.current.fitBounds(L.latLngBounds(fitCoordinates.map(point => [point.latitude, point.longitude])), {
+        animate:false, paddingTopLeft:[35,roomForControls?88:35], paddingBottomRight:[35,roomForControls?55:35],
+        maxZoom:fitCoordinates.length > 1 ? 19 : 17,
+      });
     }
-  }, [fitCoordinates]);
+  }, [fitCoordinates,fill]);
   const fitPoints = () => {
     const rows = currentBounds.current;
     if (rows.length) map.current?.fitBounds(L.latLngBounds(rows.map(point => [point.latitude, point.longitude])), { padding: [35, 35], maxZoom: fitCoordinates && rows.length > 1 ? 19 : 16 });

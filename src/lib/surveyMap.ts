@@ -2,7 +2,7 @@
 // Sin dependencias del navegador: la usan el mapa y las pruebas.
 import {CHANNELS, optionName} from './surveyAnalytics.js';
 import {isPersonalField, normalizeKeyText, questionOptions, type SurveyAnswer, type SurveyDefinition, type SurveyQuestion, type SurveyResponse} from './surveys.js';
-import type {Coordinate, TerritoryPoint} from './territorialMaps.js';
+import {groupMapMarkers, type Coordinate, type TerritoryPoint} from './territorialMaps.js';
 
 export const SURVEY_POINT_COLOR = '#e11d48';
 const POINT_PREFIX = 'encuesta-';
@@ -103,31 +103,8 @@ export function submissionFields(definition: SurveyDefinition, response: SurveyR
   });
 }
 
-/** Envíos que comparten el mismo punto (la ubicación se guarda redondeada a unos 100 m). */
-export function pointsAtSameLocation(points: TerritoryPoint[], point: Coordinate): TerritoryPoint[] {
-  return points.filter(item => item.latitude === point.latitude && item.longitude === point.longitude);
-}
-
-/** Solo agrupa coordenadas guardadas idénticas. La lista y las fichas conservan cada envío. */
-export function surveyMarkers(points: TerritoryPoint[], selectedId = '') {
-  const groups = new Map<string, {point: TerritoryPoint; count: number}>();
-  for (const point of points) {
-    const key = point.latitude + ',' + point.longitude;
-    const group = groups.get(key);
-    if (!group) groups.set(key, {point, count: 1});
-    else {
-      group.count++;
-      if (point.id === selectedId) group.point = point;
-    }
-  }
-  const labels: Record<string, string> = {};
-  const markers = Array.from(groups.values(), ({point, count}) => {
-    if (count === 1) return point;
-    labels[point.id] = String(count);
-    return {...point, name: count + ' envíos en este punto · ' + point.name};
-  });
-  return {markers, labels};
-}
+export {pointsAtSameLocation} from './territorialMaps.js';
+export const surveyMarkers = (points: TerritoryPoint[], selectedId = '') => groupMapMarkers(points, selectedId, 'envíos');
 
 export function matchesMapSurvey(title: string, organization: string, query: string) {
   const text = normalizeKeyText(title + ' ' + organization);
@@ -137,8 +114,18 @@ export function matchesMapSurvey(title: string, organization: string, query: str
 /** Colores para distinguir encuestas cuando se muestran todas a la vez. El primero es el de siempre. */
 export const SURVEY_PALETTE = ['#e11d48', '#f97316', '#0ea5e9', '#a855f7', '#22c55e', '#eab308', '#ec4899', '#14b8a6', '#6366f1', '#84cc16'];
 export const ALL_SURVEYS = '*';
-/** Límite de encuestas consultadas a la vez en «Todas las encuestas», para no agotar la cuota diaria de lecturas. */
-export const MAX_COMBINED_SURVEYS = 25;
+
+/** El ámbito del mapa se mantiene separado de la organización activa en la plataforma. */
+export function surveyMapScope<T extends {tenantId:string; definition:SurveyDefinition}>(
+  surveys:T[], home:string, requested:string, global:boolean,
+) {
+  if (!global) return home;
+  if (requested) return requested;
+  // Preferir la organización actual. Si no tiene formularios con GPS, abrir una que sí los tenga.
+  const located = surveys.filter(item => locationQuestions(item.definition).length);
+  const options = located.length ? located : surveys;
+  return options.some(item => item.tenantId === home) ? home : options[0]?.tenantId || home;
+}
 
 export type SurveyMapEntry = {surveyId: string; response: SurveyResponse};
 export type CombinedSource = SurveyMapSource & {points: TerritoryPoint[]; responses: SurveyResponse[]};

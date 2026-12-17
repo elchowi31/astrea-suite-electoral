@@ -123,9 +123,9 @@ export default function App() {
   const navigation = useModuleNavigation(currentUser ? JSON.stringify([currentUser.uid, currentUser.role]) : null, selectedTenantId);
   const { activeTab, navigate } = navigation;
   const [routeToOpen,setRouteToOpen]=useState('');
-  const [mapSurvey,setMapSurvey]=useState<{tenantId:string;surveyId:string;uid:string}|null>(null);
-  useEffect(()=>{if(activeTab!=='map'||currentUser?.role!=='AdminGlobal'||currentUser.uid!==mapSurvey?.uid||currentTenant.tenantId!==mapSurvey?.tenantId)setMapSurvey(null);},
-    [activeTab,currentTenant.tenantId,currentUser?.uid,currentUser?.role,mapSurvey]);
+  const [mapSurvey,setMapSurvey]=useState<{scope:string;tenantId:string}|null>(null);
+  useEffect(()=>{if(activeTab!=='map'||mapSurvey?.scope!==navigation.scope)setMapSurvey(null);},
+    [activeTab,navigation.scope,mapSurvey]);
   const [geographicDraft,setGeographicDraft]=useState<(GeographicImportDraft&{uid:string;tenantId:string;role:string})|null>(null);
   useEffect(()=>setGeographicDraft(null),[currentUser?.uid,selectedTenantId,currentUser?.role]);
   useEffect(()=>{if(activeTab!=='routes')setRouteToOpen('');},[activeTab]);
@@ -660,7 +660,7 @@ export default function App() {
           {activeTab === 'rewards' && <RewardsView key={currentTenant.tenantId} user={currentUser} tenantId={currentTenant.tenantId}/>}
           {currentUser && activeTab === 'reward_draws' && <SorteappRewardDrawsView key={currentTenant.tenantId} user={currentUser} tenantId={currentTenant.tenantId}/>}
           {activeTab === 'surveys' && currentUser && <SurveysView key={JSON.stringify([navigation.scope,currentUser.assignedCandidateId])}
-            user={currentUser} tenantId={currentTenant.tenantId} tenantName={currentTenant.name} tenants={tenants} candidates={candidates} onMap={canOpenModule('map',currentUser,userRole)?()=>navigate('map'):undefined}/>}
+            user={currentUser} tenantId={currentTenant.tenantId} tenantName={currentTenant.name} tenants={tenants} candidates={candidates} onMap={canOpenModule('map',currentUser,userRole)?tenantId=>{setMapSurvey({scope:navigation.scope,tenantId});setDemoEnabled(false);navigate('map');}:undefined}/>}
           {activeTab === 'data_imports' && <DataImportsView key={currentTenant.tenantId} user={currentUser} tenantId={currentTenant.tenantId} onMap={()=>{setDemoEnabled(false);navigate('map');}}/>}
           {activeTab === 'witnesses' && <ElectoralEvidenceView key={currentTenant.tenantId} tenantId={currentTenant.tenantId} user={currentUser} users={users} readOnly={demoActive}/>}
           {activeTab === 'data_quality' && ['AdminTenant','AdminGlobal'].includes(currentUser.role) && <DataQualityView key={currentTenant.tenantId} tenantId={currentTenant.tenantId} user={currentUser} voters={visibleVoters} readOnly={demoActive}/>}
@@ -765,7 +765,7 @@ export default function App() {
           {currentUser && activeTab === 'map' && (
             <TerritorialMapView
               key={JSON.stringify([currentUser.uid,currentUser.role,currentUser.assignedCandidateId,currentTenant.tenantId,demoActive])}
-              initialSurveyId={currentUser.role==='AdminGlobal'&&mapSurvey?.uid===currentUser.uid&&mapSurvey.tenantId===currentTenant.tenantId?mapSurvey.surveyId:undefined}
+              initialSurveyTenant={mapSurvey?.scope===navigation.scope?mapSurvey?.tenantId:undefined}
               tenantId={currentTenant.tenantId}
               currentUser={currentUser}
               userRole={userRole}
@@ -781,10 +781,6 @@ export default function App() {
               vehicles={visibleVehicles.filter((v) => v.tenantId === currentTenant.tenantId)}
               tenantName={currentTenant.name}
               tenants={tenants}
-              onSelectTenant={currentUser.role==='AdminGlobal'?(tenant,surveyId)=>{
-                setMapSurvey({tenantId:tenant.tenantId,surveyId,uid:currentUser.uid});
-                setCurrentTenant(tenant);
-              }:undefined}
             />
           )}
           {isTrackingAdministrator(currentUser) && activeTab === 'routes' && (demoActive?<p className="rounded-xl border border-amber-700 bg-slate-900 p-4 text-sm text-amber-200">Seleccione «Usar datos reales» para gestionar recorridos y registrar GPS.</p>:<RouteOperationsView key={currentTenant.tenantId} initialRouteId={routeToOpen} user={currentUser} tenantId={currentTenant.tenantId} tenants={tenants} onSelectTenant={setCurrentTenant} users={users} vehicles={vehicles.filter(item=>item.tenantId===currentTenant.tenantId)} />)}

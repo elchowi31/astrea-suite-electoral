@@ -1,0 +1,31 @@
+import type {RewardDelivery} from './rewardDelivery.js';
+import {validLocation, type TerritoryPoint} from './territorialMaps.js';
+
+export type Draw={id:string;tenantId:string;source?:string;kind?:string;paid?:boolean;name:string;prize:string;currency?:string;entryPrice?:number;updatedAt?:string};
+export type Entry={id:string;tenantId:string;drawId:string;source?:string;kind?:string;paid?:boolean;entryPrice?:number;status?:'withdrawn';participant?:{name:string;email?:string;phone?:string};consent?:{accepted:boolean;purpose:string;policyVersion:string;acceptedAt:string};registeredAt?:string;delivery?:RewardDelivery};
+
+export const isFreeDraw = (draw:Draw) => draw.source === 'sorteapp' && draw.kind === 'employee_wellbeing_free'
+  && draw.paid === false && draw.entryPrice === 0;
+
+export const isDrawEntry = (entry:Entry, draw:Draw) => isFreeDraw(draw) && entry.status !== 'withdrawn'
+  && entry.tenantId === draw.tenantId && entry.drawId === draw.id
+  && entry.source === 'sorteapp' && entry.kind === draw.kind && entry.paid === false && entry.entryPrice === 0
+  && entry.consent?.accepted === true && entry.consent.purpose === 'employee_reward_draw';
+
+export type RewardDeliveryEntry = Pick<Entry, 'id' | 'participant' | 'delivery'>;
+
+/** El marcador representa el lugar de entrega confirmado, nunca la posición actual ni el resultado del sorteo. */
+export function deliveryPoints(entries:RewardDeliveryEntry[]):TerritoryPoint[] {
+  return entries.flatMap(entry => {
+    const delivery = entry.delivery, location = delivery?.location;
+    if (!delivery?.address || delivery.consent?.accepted !== true || delivery.consent.purpose !== 'reward_delivery'
+      || !delivery.consent.scopes?.includes('address') || !delivery.consent.scopes.includes('location')
+      || !location || location.confirmedForDelivery !== true || location.source !== 'device_geolocation'
+      || !validLocation(location) || (location.latitude === 0 && location.longitude === 0)
+      || !Number.isFinite(location.accuracyMeters) || location.accuracyMeters < 0) return [];
+    const municipality = delivery.address.municipality;
+    return [{id:entry.id, recordId:entry.id, type:'delivery', name:entry.participant?.name || 'Participante',
+      subtitle:municipality, municipality, status:'Entrega', color:'#7c3aed',
+      latitude:location.latitude, longitude:location.longitude, capturedAt:location.capturedAt}];
+  });
+}

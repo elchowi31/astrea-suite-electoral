@@ -4,7 +4,7 @@ import type {SurveyResponse} from '../src/lib/surveys';
 import {PAVING_SATISFACTION_TEMPLATE as paving} from '../src/lib/surveyTemplates';
 import {ALL_SEGMENTS, analyzeSurvey, prepareSurvey} from '../src/lib/surveyAnalytics';
 import {
-  SURVEY_POINT_COLOR, locationQuestions, matchesMapSurvey, parseSurveyLocation, pointsAtSameLocation, submissionFields, surveyMapPoints, surveyMarkers,
+  SURVEY_POINT_COLOR, surveyMapScope, locationQuestions, matchesMapSurvey, parseSurveyLocation, pointsAtSameLocation, submissionFields, surveyMapPoints, surveyMarkers,
 } from '../src/lib/surveyMap';
 
 // Datos ficticios.
@@ -12,6 +12,17 @@ const row=(id:string,answers:SurveyResponse['answers'],extra:Partial<SurveyRespo
   id,answers,source:'kobo',submittedAt:'2026-12-06T18:00:00Z',...extra,
 });
 const survey={id:'t1--enc-demo',title:'Satisfacción pavimentación',definition:paving};
+
+test('el mapa elige una organización con GPS para la cuenta global sin cambiar la del archivo',()=>{
+  const home={tenantId:'archivo',definition:{...paving,questions:[]}};
+  const remote={tenantId:'encuestas',definition:paving};
+  const forms=[home,remote];
+  assert.equal(surveyMapScope(forms,'archivo','',true),'encuestas');
+  assert.equal(surveyMapScope(forms,'archivo','archivo',true),'archivo');
+  assert.equal(surveyMapScope(forms,'archivo','encuestas',false),'archivo');
+  assert.equal(surveyMapScope([remote,{...home,definition:paving}],'archivo','',true),'archivo');
+  assert.equal(surveyMapScope([],'archivo','',true),'archivo');
+});
 
 test('búsqueda de encuesta por fragmentos del título y de la organización sin exigir tildes ni orden',()=>{
   const matches=(query:string)=>matchesMapSurvey(survey.title,'Organización de prueba',query);
