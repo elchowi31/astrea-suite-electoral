@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {Check,Copy,ExternalLink,Gift,Plus,Users} from 'lucide-react';
+import {Check,Copy,ExternalLink,Gift,Pencil,Plus,Users} from 'lucide-react';
 import {collection,onSnapshot} from 'firebase/firestore';
 import {authenticatedFetch,API_BASE_URL,db} from '../lib/firebase';
 import {conversionPercent,publicHost,registrationPath,type NativeDraw} from '../lib/communityDraws';
@@ -54,17 +54,62 @@ export function CreateCommunityDraw({tenants,home,onCreated}:{tenants:Tenant[];h
 const labels={open:'Inscripciones abiertas',closed:'Inscripciones cerradas',drawn:'Sorteo realizado',cancelled:'Sorteo cancelado'};
 const operations={close:'Cerrar inscripciones',reopen:'Reabrir inscripciones',pick:'Realizar sorteo',cancel:'Cancelar sorteo'};
 type Operation=keyof typeof operations;
-export function CommunityDrawControls({draw}:{draw:NativeDraw;key?:string}){
+function DrawEditor({draw,refresh}:{draw:NativeDraw;refresh:()=>void}){
+  const [revision,setRevision]=useState<number|null>(null);
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[saved,setSaved]=useState(false);
+  async function save(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    if(busy)return;
+    const fields=new FormData(event.currentTarget);
+    setBusy(true);setError('');
+    try{
+      await request({action:'edit',id:draw.publicSlug||draw.id,tenantId:draw.tenantId,revision,
+        title:fields.get('title'),prize:fields.get('prize'),quantity:Number(fields.get('quantity')),
+        shareSlug:String(fields.get('link')||'').trim()});
+      setRevision(null);setSaved(true);
+      if(draw.awaitingStorage)refresh();
+    }catch(err){setError((err as Error).message);}
+    finally{setBusy(false);}
+  }
+  if(revision===null)return <div className="space-y-2">
+    <button className={button+' w-full bg-slate-800 text-cyan-200'} type="button"
+      onClick={()=>{setSaved(false);setError('');setRevision(draw.editRevision||0);}}>
+      <Pencil size={15}/>Editar sorteo</button>
+    {saved&&<p role="status" className="text-emerald-200">Cambios guardados. Se conservan los inscritos y el enlace anterior.</p>}
+  </div>;
+  return <form onSubmit={save} className="space-y-3 rounded-xl border border-cyan-800 bg-slate-950 p-3">
+    <h3 className="text-sm font-semibold text-cyan-200">Editar sorteo</h3>
+    <fieldset disabled={busy} className="min-w-0 space-y-3">
+      <label className="block">Nombre del sorteo y título público<input name="title" className={field} required maxLength={150} defaultValue={draw.publicTitle||draw.name}/></label>
+      <label className="block">Premio por ganador<textarea name="prize" required maxLength={150}
+        className={field+' min-h-24 py-2'} defaultValue={draw.prize}/></label>
+      <label className="block">Cantidad de ganadores<input type="number" name="quantity" min={1} max={100} step={1} required defaultValue={draw.quantity} className={field}/></label>
+      <p className="text-slate-300">Para un kit, escribe todos los artículos en el premio y deja un ganador.</p>
+      {!draw.shareSlug&&<label className="block">Nuevo enlace corto (opcional)
+        <input name="link" className={field} minLength={6} maxLength={40} placeholder="kit-de-soluciones" autoCapitalize="none" spellCheck={false}/>
+        <span className="mt-1 block text-slate-400">Minúsculas, números y guiones. El enlace anterior seguirá activo.</span>
+      </label>}
+      <p className="text-slate-300">Al guardar se actualizan el tablero y el formulario público del mismo sorteo.</p>
+      {error&&<p role="alert" className="text-amber-200">{error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="submit" className={primary}>{busy?'Guardando…':'Guardar cambios'}</button>
+        <button type="button" className={button} onClick={()=>setRevision(null)}>Cancelar</button>
+      </div>
+    </fieldset>
+  </form>;
+}
+
+export function CommunityDrawControls({draw,refresh}:{draw:NativeDraw;key?:string;refresh:()=>void}){
   const [confirm,setConfirm]=useState<Operation|null>(null),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[copied,setCopied]=useState(false);
   const [total,setTotal]=useState<number|null>(null),[failed,setFailed]=useState(false);
   const publicId=draw.publicSlug||draw.id;
   const origin=API_BASE_URL||window.location.hostname==='astrea-suite-electoral.vercel.app'?'https://'+publicHost:window.location.origin;
-  const url=origin+registrationPath(publicId);
+  const url=origin+registrationPath(draw.shareSlug||publicId);
   useEffect(()=>onSnapshot(collection(db,'sorteos_bienestar',draw.id,'referencias'),{includeMetadataChanges:true},snap=>{
     if(!snap.metadata.fromCache)setTotal(snap.docs.filter(doc=>doc.data().tenantId===draw.tenantId&&doc.data().voluntary===true).length);
   },()=>setFailed(true)),[draw.id,draw.tenantId]);
-  useEffect(()=>{setConfirm(null);},[draw.state,draw.registered]);
+  useEffect(()=>{setConfirm(null);setCopied(false);},[draw.state,draw.registered,draw.editRevision]);
   async function act(op:Operation){
     if(busy)return;
     setBusy(true);setError('');
@@ -78,9 +123,11 @@ export function CommunityDrawControls({draw}:{draw:NativeDraw;key?:string}){
     <section className="space-y-3 rounded-xl border border-violet-800 bg-slate-900 p-3 text-xs">
       <div className="flex flex-wrap justify-between gap-2"><strong className="text-violet-200">{labels[draw.state]}</strong>
         <span>{draw.quantity} {draw.quantity===1?'premio':'premios'}</span></div>
+      {!confirm&&!draw.results&&(draw.state==='open'||draw.state==='closed')&&<DrawEditor draw={draw} refresh={refresh}/>}
       {draw.state==='open'&&<>
         {draw.organizer&&<p className="break-words">Organiza {draw.organizer} · {draw.publicTitle}</p>}
         <label className="block">Enlace público de inscripción<input readOnly value={url} className={field} onFocus={e=>e.target.select()}/></label>
+        {draw.shareSlug&&<p className="text-slate-300">El enlace anterior también sirve para inscribirse.</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className={primary} onClick={async()=>{
             try{await navigator.clipboard.writeText(url);setCopied(true);}

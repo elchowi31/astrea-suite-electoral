@@ -3,9 +3,24 @@ import {drawPurposes, isDrawKind, type DrawResults} from './sorteappContract.js'
 import type {RewardDelivery} from './rewardDelivery.js';
 import {validLocation, type TerritoryPoint} from './territorialMaps.js';
 
-export type Draw={awaitingStorage?:boolean;sorteappKind?:string;sourceDrawHash?:string;results?:DrawResults;id:string;tenantId:string;source?:string;kind?:string;paid?:boolean;name:string;prize:string;currency?:string;entryPrice?:number;updatedAt?:string};
+export type Draw={legacyTickets?:Record<string,number>;lastTicket?:number;awaitingStorage?:boolean;sorteappKind?:string;sourceDrawHash?:string;results?:DrawResults;id:string;tenantId:string;source?:string;kind?:string;paid?:boolean;name:string;prize:string;currency?:string;entryPrice?:number;updatedAt?:string};
 export type PendingRegistration={draw:Draw;entry:Entry};
-export type Entry={awaitingStorage?:boolean;id:string;tenantId:string;drawId:string;source?:string;kind?:string;paid?:boolean;entryPrice?:number;status?:'withdrawn';participant?:{name:string;email?:string;phone?:string};consent?:{accepted:boolean;purpose:string;policyVersion:string;acceptedAt:string};registeredAt?:string;receivedAt?:string;delivery?:RewardDelivery};
+export type Entry={ticketNumber?:number;awaitingStorage?:boolean;id:string;tenantId:string;drawId:string;source?:string;kind?:string;paid?:boolean;entryPrice?:number;status?:'withdrawn';participant?:{name:string;email?:string;phone?:string};consent?:{accepted:boolean;purpose:string;policyVersion:string;acceptedAt:string};registeredAt?:string;receivedAt?:string;delivery?:RewardDelivery};
+
+export const ticketLabel=(number?:number)=>number?'#'+String(number).padStart(4,'0'):'';
+
+// Mantener los números de las inscripciones anteriores aunque la lista se filtre,
+// cambie de orden o se retire alguien. Los nuevos se asignan al confirmar el alta.
+export function initialTickets(entries:Entry[]){
+  const legacyTickets:Record<string,number>={};
+  let lastTicket=0;
+  const rows=entries.slice().sort((a,b)=>(a.receivedAt||a.registeredAt||'').localeCompare(b.receivedAt||b.registeredAt||'')||a.id.localeCompare(b.id));
+  for(const row of rows){
+    if(row.ticketNumber)lastTicket=Math.max(lastTicket,row.ticketNumber);
+    else legacyTickets[row.id]=++lastTicket;
+  }
+  return {legacyTickets,lastTicket};
+}
 
 export const continuedDraw=(draw:Draw)=>draw.source==='astrea' && draw.kind==='community_free'
   && sorteappDrawId.test(draw.id) && draw.id===draw.sourceDrawHash && isDrawKind(draw.sorteappKind);

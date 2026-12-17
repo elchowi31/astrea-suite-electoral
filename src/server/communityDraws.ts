@@ -1,9 +1,9 @@
 import {createHash,randomInt} from 'node:crypto';
 import {AgentError} from '../lib/requestAgent.js';
 import {drawPhoneKey} from './drawPhone.js';
-import {continuedDraw,isDrawEntry,isFreeDraw,type Draw,type Entry} from '../lib/rewardMap.js';
+import {continuedDraw,initialTickets,isDrawEntry,isFreeDraw,type Draw,type Entry} from '../lib/rewardMap.js';
 import {nativeDrawId,sorteappDrawId,publicSlug,validPublicId,receiptId,communityPolicy,deliveryForRegistration,teamMemberRole,type NativeDraw,type NativeSignup,type PublicDraw} from '../lib/communityDraws.js';
-import type {DrawStorage} from './communityStore.js';
+import type {Change,DrawStorage} from './communityStore.js';
 
 export type Actor={uid:string;admin:boolean};
 export type DrawRequest={action:string;id:string;[key:string]:any};
@@ -74,7 +74,7 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
       throw new AgentError('Revise si hay teléfonos repetidos o más de 498 celulares previos antes de continuar.',409);
     const draw={...previous,source:'astrea',kind:'community_free',sorteappKind:previous.kind,
       organizer:text(body.organizer,150),publicTitle:text(body.publicTitle,150),publicSlug:body.slug,
-      quantity:1,state:'open',registered:active.length,continuedBy:actor!.uid,continuedAt:now,updatedAt:now};
+      quantity:1,state:'open',...initialTickets(active),registered:active.length,continuedBy:actor!.uid,continuedAt:now,updatedAt:now};
     const alias='enlaces_sorteos/'+body.slug;
     if(await db.get(alias))throw new AgentError('El enlace ya existe. Elija otro.',409);
     // Mantener inscritos, sus consentimientos y su organización intactos. Un único premio y resultado.
@@ -96,7 +96,7 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
     if(body.paid||body.entryPrice||body.kind&&body.kind!=='community_free')throw new AgentError('Solo se admiten sorteos comunitarios gratuitos.',422);
     if(!Number.isInteger(quantity)||quantity<1||quantity>100)throw new AgentError('Indique de 1 a 100 premios.',422);
     const draw:NativeDraw={id,tenantId,source:'astrea',kind:'community_free',paid:false,entryPrice:0,currency:'COP',
-      name:text(body.name,150),prize:text(body.prize,150),quantity,state:'open',registered:0,createdBy:actor!.uid,createdAt:now,updatedAt:now};
+      name:text(body.name,150),prize:text(body.prize,150),quantity,state:'open',lastTicket:0,registered:0,createdBy:actor!.uid,createdAt:now,updatedAt:now};
     if(!await db.commit([{path,value:draw}])){
       const previous=(await db.get(path))?.data;
       if(previous?.source!=='astrea'||previous.createdBy!==actor!.uid||previous.tenantId!==tenantId||
@@ -108,7 +108,7 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
     const snapshot=await db.get(path);
     if(!snapshot||snapshot.data.id!==id||snapshot.data.source!=='astrea'||snapshot.data.kind!=='community_free'||
        !isFreeDraw(snapshot.data as Draw))throw unavailable();
-    if(requested!==id&&(!continuedDraw(snapshot.data as Draw)||snapshot.data.publicSlug!==requested||
+    if(requested!==id&&((snapshot.data.publicSlug!==requested&&snapshot.data.shareSlug!==requested)||
        snapshot.data.tenantId!==alias?.tenantId))throw unavailable();
     return {draw:snapshot.data as NativeDraw,version:snapshot.version};
   };
@@ -117,6 +117,32 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
   if(action==='info'){
     const info:PublicDraw={organization:draw.organizer||org,name:draw.publicTitle||draw.name,prize:draw.prize,state:draw.state,quantity:draw.quantity};
     return info;
+  }
+  async function withTickets(current:NativeDraw){
+    if(current.lastTicket!==undefined)return current;
+    const entries=(await db.pool(path+'/participantes') as Entry[]).filter(row=>isDrawEntry(row,current));
+    if(entries.length!==current.registered)throw conflict();
+    return {...current,...initialTickets(entries)};
+  }
+  if(action==='edit'){
+    if(!actor?.admin||body.tenantId!==tenantId||draw.results||!['open','closed'].includes(draw.state)||
+       body.revision!==(draw.editRevision||0))throw conflict();
+    const title=text(body.title,150),prize=text(body.prize,150),quantity=body.quantity;
+    if(!Number.isInteger(quantity)||quantity<1||quantity>100)throw new AgentError('Indique de 1 a 100 premios.',422);
+    const next:NativeDraw={...await withTickets(draw),name:title,publicTitle:title,prize,quantity,
+      ...(continuedDraw(draw)?{sorteappPrize:draw.sorteappPrize||draw.prize}:{}),
+      editRevision:body.revision+1,editedBy:actor.uid,editedAt:now,updatedAt:now};
+    const changes:Change[]=[{path,version,value:next}];
+    if(body.shareSlug&&body.shareSlug!==draw.publicSlug&&body.shareSlug!==draw.shareSlug){
+      if(draw.shareSlug||typeof body.shareSlug!=='string'||!publicSlug.test(body.shareSlug))
+        throw new AgentError('Use de 6 a 40 letras minúsculas, números o guiones para el enlace.',422);
+      const aliasPath='enlaces_sorteos/'+body.shareSlug;
+      if(await db.get(aliasPath))throw new AgentError('Ese enlace ya está asignado. Pruebe otro.',409);
+      next.shareSlug=body.shareSlug;
+      changes.push({path:aliasPath,value:{id,tenantId}});
+    }
+    if(!await db.commit(changes))throw conflict();
+    return {updated:true,revision:next.editRevision};
   }
   if(action==='register'){
     const entry=validateSignup(body as unknown as NativeSignup,draw,now);
@@ -127,15 +153,20 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
       if(attempt)({draw,version}=await readDraw());
       if(draw.tenantId!==tenantId)throw unavailable();
       const existing=await db.get(receipt);
-      if(existing?.data.entryId===entry.id)return {registered:true};
+      if(existing?.data.entryId===entry.id){
+        const ticketNumber=existing.data.ticketNumber||draw.legacyTickets?.[entry.id];
+        return {registered:true,ticketNumber};
+      }
       if(draw.state!=='open'||draw.results)throw new AgentError('Las inscripciones están cerradas.',409);
       if(existing||await db.get(entryPath)||(continuedDraw(draw)&&await db.get(path+'/celulares/'+entry.id)))throw new AgentError('No se pudo agregar otra inscripción con estos datos. Si ya participó, conserve su comprobante.',409);
+      const numbered=await withTickets(draw);
+      const ticketNumber=numbered.lastTicket!+1;
       if(await db.commit([
-        {path,version,value:{...draw,registered:draw.registered+1,updatedAt:now}},
-        {path:entryPath,value:entry},
+        {path,version,value:{...numbered,lastTicket:ticketNumber,registered:draw.registered+1,updatedAt:now}},
+        {path:entryPath,value:{...entry,ticketNumber}},
         ...(continuedDraw(draw)?[{path:path+'/celulares/'+entry.id,value:{reserved:true}}]:[]),
-        {path:receipt,value:{entryId:entry.id,tenantId,registeredAt:now}},
-      ]))return {registered:true};
+        {path:receipt,value:{entryId:entry.id,tenantId,registeredAt:now,ticketNumber}},
+      ]))return {registered:true,ticketNumber};
     }
     throw conflict();
   }

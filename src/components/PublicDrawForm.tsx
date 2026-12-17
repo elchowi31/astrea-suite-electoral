@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {CheckCircle2,Copy,MapPin,ShieldCheck} from 'lucide-react';
+import {ticketLabel} from '../lib/rewardMap';
 import {communityPolicy,type PublicDraw} from '../lib/communityDraws';
 import {captureRewardLocation} from '../lib/rewardDelivery';
 
@@ -16,6 +17,7 @@ const btn='inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bor
 export function PublicDrawForm({id}:{id:string}){
   const [info,setInfo]=useState<PublicDraw|null>(null),[error,setError]=useState('');
   const [done,setDone]=useState(false),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false);
+  const [number,setNumber]=useState<number>();
   const [receipt]=useState(()=>crypto.randomUUID().replaceAll('-',''));
   const [manual,setManual]=useState(false),[locating,setLocating]=useState(false);
   useEffect(()=>{
@@ -42,9 +44,9 @@ export function PublicDrawForm({id}:{id:string}){
         }catch(e){setManual(true);setError((e as Error).message);return;}
         finally{setLocating(false);}
       }
-      await send({action:'register',id,receipt,policy:communityPolicy,name:values.get('name'),phone:values.get('phone'),
+      const result=await send({action:'register',id,receipt,policy:communityPolicy,name:values.get('name'),phone:values.get('phone'),
         accepted,deliveryAccepted:accepted,...delivery});
-      setDone(true);
+      setNumber(result.ticketNumber);setDone(true);
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -64,6 +66,10 @@ export function PublicDrawForm({id}:{id:string}){
         {info&&(done?<div className="space-y-4 p-5" role="status">
           <CheckCircle2 className="text-emerald-700" size={35}/>
           <h2 className="text-xl font-bold">Inscripción confirmada</h2>
+          {number&&<div className="rounded-xl border border-violet-200 bg-violet-50 p-4 text-center text-violet-900">
+            <p className="text-sm font-medium">Tu número para el sorteo</p>
+            <strong className="text-4xl tracking-wide tabular-nums">{ticketLabel(number)}</strong>
+          </div>}
           <p className="text-sm text-slate-600">Conserva tu comprobante privado. La organización podrá contactarte si ganas.</p>
           <code className="block break-all rounded-lg bg-violet-50 p-3 text-xs text-violet-900 select-all">{id+'.'+receipt}</code>
           <button type="button" className={btn} onClick={async()=>{try{await navigator.clipboard.writeText(id+'.'+receipt);setCopied(true);}catch{setError('Selecciona y copia el comprobante que aparece arriba.');}}}><Copy size={16}/>{copied?'Copiado':'Copiar comprobante'}</button>

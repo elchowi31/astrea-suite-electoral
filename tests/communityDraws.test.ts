@@ -185,11 +185,27 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una �
  await assert.rejects(call({action:'pending'}));
  assert.equal(data,undefined);
  await call(start,admin);
+ // La continuación publicada antes de existir la numeración aún no tiene contador.
+ const prior=(await journal.read())!;
+ delete prior.value.activation[0].value.lastTicket;
+ delete prior.value.activation[0].value.legacyTickets;
+ await journal.save(prior.value,prior.version);
  assert.deepEqual(await open(),{name:start.publicTitle,organization:start.organizer,prize:base.prize,quantity:1,state:'open'});
  assert.equal((await pending()).draw.registered,1);
+ const edit={action:'edit',id:slug,title:'Kit completo',prize:'Cuatro artículos',quantity:1,tenantId,shareSlug:'kit-prueba',revision:0};
+ await assert.rejects(call(edit));
+ await assert.rejects(call({...edit,tenantId:'otro'},admin));
+ await assert.rejects(call({...edit,shareSlug:'../inseguro'},admin));
+ await call(edit,admin);
+ await assert.rejects(call(edit,admin));
+ assert.deepEqual(await open(),await call({action:'info',id:edit.shareSlug}));
+ assert.equal((await pending()).draw.registered,1);
+ assert.equal((await pending()).draw.legacyTickets[first.id],1);
  await assert.rejects(signupQueued(1),/otra inscripción/);
- await Promise.all([signupQueued(2),signupQueued(3)]);
- await signupQueued(2);
+ const registrations=await Promise.all([signupQueued(2),call({...signup(3),id:edit.shareSlug})]) as any[];
+ assert.deepEqual(registrations.map(r=>r.ticketNumber).sort(),[2,3]);
+ assert.deepEqual(await signupQueued(2),registrations[0]);
+ await call({...edit,revision:1,title:'Kit final'},admin);
  await assert.rejects(call({id:slug,action:'close',tenantId},admin),/pendientes/);
  const pendingView=await pending();
  assert.equal(pendingView.entries.length,2);
@@ -210,8 +226,36 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una �
  assert.equal((await db.pool(previous+'/participantes')).length,3);
  assert.equal((await db.pool(previous+'/comprobantes')).length,2);
  assert.equal((await open() as any).organization,start.organizer);
- await signupQueued(2);
+ assert.deepEqual(await open(),await call({action:'info',id:edit.shareSlug}));
+ assert.equal((await open() as any).name,'Kit final');
+ assert.equal((await open() as any).prize,'Cuatro artículos');
+ assert.equal((await db.get(previous))!.data.sorteappPrize,base.prize);
+ const members=prizeRoster(docs.get(previous)!.data as NativeDraw,await db.pool(previous+'/participantes') as Entry[],[]).members;
+ assert.deepEqual(members.map(m=>m.entry.ticketNumber).sort(),[1,2,3]);
+ assert.deepEqual(await signupQueued(2),registrations[0]);
  assert.equal(docs.get(previous)!.data.registered,3);
  await call({id:slug,action:'close',tenantId},admin);
  assert.equal(docs.get(previous)!.data.state,'closed');
+});
+
+test('el editor conserva los enlaces y los números, y queda bloqueado al realizar el sorteo',async()=>{
+ const {db}=store();
+ await communityAction(db,create,admin);
+ const first=await communityAction(db,signup(1));
+ assert.deepEqual(first,{registered:true,ticketNumber:1});
+ const edit={action:'edit',id,title:'Kit de prueba',prize:'Artículos de prueba',quantity:1,tenantId,shareSlug:'kit-ensayo',revision:0};
+ for(const diff of [{tenantId:'incorrecto'},{quantity:0},{quantity:1.5},{title:'  '},{prize:''},{revision:2}]){
+   await assert.rejects(communityAction(db,{...edit,...diff},admin));
+ }
+ await assert.rejects(communityAction(db,edit));
+ await communityAction(db,edit,admin);
+ await assert.rejects(communityAction(db,edit,admin));
+ assert.deepEqual(await communityAction(db,{id,action:'info'}),await communityAction(db,{id:edit.shareSlug,action:'info'}));
+ assert.deepEqual(await communityAction(db,{...signup(1),id:edit.shareSlug}),first);
+ assert.deepEqual(await communityAction(db,{...signup(2),id:edit.shareSlug}),{registered:true,ticketNumber:2});
+ await communityAction(db,{action:'close',tenantId,id},admin);
+ await communityAction(db,{action:'pick',tenantId,id,expected:2},admin);
+ await assert.rejects(communityAction(db,{...edit,revision:1},admin));
+ const winners=(await db.get(path))!.data.results.winners;
+ assert.equal(winners.length,1);assert.equal(winners[0].prize,edit.prize);
 });

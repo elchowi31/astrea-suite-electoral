@@ -10,6 +10,12 @@
 
 El formulario público de producción abre en `https://sorteos-comunitarios-astrea.vercel.app/sorteos/…`. Tiene página y vista previa independientes del panel. El enlace no incluye comprobantes ni datos personales.
 
+## Editar un sorteo y buscar los números
+
+En **Otros proyectos → Sorteos gratuitos**, seleccione la actividad y pulse **Editar sorteo**. El administrador global puede corregir el título y el premio y definir la cantidad de ganadores antes de sortear o cancelar. Para entregar un kit a una sola persona, incluya todos los artículos en el premio y deje un ganador. **Guardar cambios** mantiene las inscripciones, el organizador, la organización interna y los enlaces compartidos. Puede añadir un segundo enlace corto una sola vez. La edición en Astrea no modifica la página externa de Sorteapp.
+
+En **Personas inscritas**, elija **Orden → Por número**. La búsqueda acepta número, celular, nombre o municipio. **Ver ficha** muestra el contacto disponible. Cada número identifica una inscripción dentro del mismo sorteo, independientemente del orden de la lista. El primer número de Astrea es **#0001**. El comprobante privado y la posición del premio son distintos del número de participación. El formulario muestra el número al confirmar una inscripción nueva. Los inscritos previos se numeran en Astrea sin tener que volver a registrarse.
+
 ## Continuar un sorteo de Sorteapp
 
 En un sorteo gratuito sin resultados ni avisos pendientes, **Continuar en Astrea** permite definir un organizador responsable, título y final del enlace. Confirme que corresponde a un único premio. El tablero conserva el identificador, la organización interna, todas las altas anteriores y sus autorizaciones originales. La operación admite hasta 498 celulares previos sin repetición. La administración del resultado pasa a Astrea. No realice otro sorteo en Sorteapp.

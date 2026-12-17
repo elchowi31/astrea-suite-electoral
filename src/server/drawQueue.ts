@@ -34,12 +34,13 @@ async function sync(db:DrawStorage,store:JournalStore,current:Current){
   const applied=snap.data.queueKey===q.key;
   let offset=applied?Number(snap.data.queueThrough):0;
   if(!Number.isInteger(offset)||offset<0||offset>q.rows.length)throw busy();
-  if(applied&&offset===q.rows.length)return store.clear(version);
+  const pendingEdit=(draw.editRevision||0)>(applied?Number(snap.data.editRevision||0):0);
+  if(applied&&offset===q.rows.length&&!pendingEdit)return store.clear(version);
   let base:Record<string,any>=applied?snap.data:draw;
   let initial=applied?[]:q.activation.slice(1);
   if(!applied&&snap.version!==q.activation[0].version){
     // Sorteapp pudo escribir un alta o retiro justo al restablecerse la cuota.
-    if(snap.data.source!=='sorteapp'||snap.data.prize!==draw.prize||snap.data.kind!==draw.sorteappKind)throw busy();
+    if(snap.data.source!=='sorteapp'||snap.data.prize!==(draw.sorteappPrize||draw.prize)||snap.data.kind!==draw.sorteappKind)throw busy();
     const active=(await db.pool(path+'/participantes')).filter(e=>e.status!=='withdrawn');
     await communityAction({...db,commit:async changes=>{
       base=changes[0].value;initial=changes.slice(1);return true;
@@ -47,6 +48,28 @@ async function sync(db:DrawStorage,store:JournalStore,current:Current){
       organizer:draw.organizer,publicTitle:draw.publicTitle},{uid:String(q.activation[0].value.continuedBy),admin:true});
   }
   if(base.state!=='open'||base.publicSlug!==draw.publicSlug)throw busy();
+  if(draw.lastTicket!==undefined){
+    // Conservar los números que ya vieron los inscritos. Los avisos de
+    // Sorteapp posteriores a la activación no desplazan las boletas entregadas.
+    let lastTicket=Math.max(draw.lastTicket,applied?Number(base.lastTicket||0):0);
+    const legacyTickets={...draw.legacyTickets,...(applied?base.legacyTickets:{})};
+    for(const key of Object.keys(base.legacyTickets||{})){
+      if(!legacyTickets[key])legacyTickets[key]=++lastTicket;
+    }
+    base={...base,lastTicket,legacyTickets};
+  }
+  if(pendingEdit){
+    // Una edición puede llegar durante una sincronización parcial. Hay que
+    // conservar el contador real y aplicar la revisión más reciente del título.
+    base={...base,name:draw.name,publicTitle:draw.publicTitle,prize:draw.prize,quantity:draw.quantity,
+      sorteappPrize:draw.sorteappPrize,editRevision:draw.editRevision,editedAt:draw.editedAt,editedBy:draw.editedBy};
+    if(draw.shareSlug&&!base.shareSlug){
+      const alias=q.activation.find(c=>c.path==='enlaces_sorteos/'+draw.shareSlug);
+      if(!alias)throw busy();
+      initial.push(alias);
+      base.shareSlug=draw.shareSlug;
+    }
+  }
   const batch:Change[]=[...initial];
   while(offset<q.rows.length&&batch.length+q.rows[offset].length<500){
     if(q.rows[offset].some(w=>initial.some(i=>i.path===w.path)))throw busy();
@@ -92,7 +115,7 @@ export async function queuedAction(db:DrawStorage,store:JournalStore|undefined,b
       }},body,actor);
     }
     const q=current.value,draw=head(q);
-    if(!adminView&&body.id!==draw.publicSlug&&body.id!==draw.id){
+    if(!adminView&&body.id!==draw.publicSlug&&body.id!==draw.shareSlug&&body.id!==draw.id){
       if(body.action==='continue')throw busy();
       return normal();
     }
@@ -112,11 +135,20 @@ export async function queuedAction(db:DrawStorage,store:JournalStore|undefined,b
     }))};
     if(body.action==='continue'&&actor?.admin&&body.id===draw.id&&body.tenantId===draw.tenantId&&body.slug===draw.publicSlug)
       return {id:draw.id,slug:draw.publicSlug};
-    if(!['info','register'].includes(body.action))throw busy();
+    if(!['info','register','edit'].includes(body.action))throw busy();
     const pending=new Map([...q.activation,...q.rows.flat()].map(w=>[w.path,w.value]));
     pending.set(q.activation[0].path,projection(q));
     const staged:DrawStorage={
       ...db,
+      async pool(path,includePhone){
+        const rows=await db.pool(path,includePhone);
+        const all=new Map(rows.map(entry=>[entry.id,entry]));
+        for(const row of q.rows){
+          const entry=row.find(w=>w.path.startsWith(path+'/'))?.value;
+          if(entry&&!all.has(entry.id))all.set(entry.id,entry);
+        }
+        return [...all.values()];
+      },
       async get(path){
         const value=pending.get(path);
         if(value)return {data:value,version:current.version};
@@ -125,12 +157,22 @@ export async function queuedAction(db:DrawStorage,store:JournalStore|undefined,b
       },
       async commit(writes){
         if(writes[0].path!==q.activation[0].path||writes[0].version!==current.version)throw busy();
+        if(body.action==='edit'){
+          if(!actor?.admin||body.tenantId!==draw.tenantId)throw busy();
+          const {awaitingStorage:_,...fields}=writes[0].value;
+          const activation=[{...q.activation[0],value:{...fields,registered:draw.registered}},
+            ...q.activation.slice(1),...writes.slice(1)];
+          if(!await store.save({...q,activation},current.version))throw retry;
+          return true;
+        }
         const minute=Math.floor(Date.now()/60000);
         const counts=q.minute===minute?{...q.counts}:{};
         if((counts[ipHash]||0)>=30)throw new AgentError('Espere un minuto para enviar otra inscripción.',429);
         counts[ipHash]=(counts[ipHash]||0)+1;
         if(q.rows.length>=650)throw new AgentError('Hay muchas inscripciones pendientes. Inténtalo más tarde.',503);
-        const written=await store.save({...q,minute,counts,rows:[...q.rows,writes.slice(1)]},current.version);
+        const {lastTicket,legacyTickets}=writes[0].value;
+        const activation=[{...q.activation[0],value:{...draw,lastTicket,legacyTickets}},...q.activation.slice(1)];
+        const written=await store.save({...q,activation,minute,counts,rows:[...q.rows,writes.slice(1)]},current.version);
         if(!written)throw retry;
         return true;
       },

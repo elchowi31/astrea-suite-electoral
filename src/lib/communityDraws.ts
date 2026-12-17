@@ -10,7 +10,9 @@ export const receiptId=/^[a-f0-9]{32}$/;
 export const communityPolicy='comunidad-2';
 export type PublicDraw={name:string;organization:string;prize:string;quantity:number;state:'open'|'closed'|'drawn'|'cancelled'};
 export type NativeDraw=Draw & {source:'astrea';kind:'community_free';state:PublicDraw['state'];quantity:number;registered:number;
-  organizer?:string;publicTitle?:string;publicSlug?:string;createdBy:string;createdAt:string;closedAt?:string;closedBy?:string;drawnBy?:string;cancelledBy?:string};
+  organizer?:string;publicTitle?:string;publicSlug?:string;shareSlug?:string;sorteappPrize?:string;
+  editRevision?:number;editedAt?:string;editedBy?:string;
+  createdBy:string;createdAt:string;closedAt?:string;closedBy?:string;drawnBy?:string;cancelledBy?:string};
 export const registrationPath=(id:string)=>'/sorteos/'+id;
 export function nativeDrawPath(path:string){
   const id=path.match(/^\/sorteos\/([^/]+)\/?$/)?.[1];

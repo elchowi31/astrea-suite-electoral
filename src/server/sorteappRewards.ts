@@ -250,14 +250,15 @@ export async function processSorteappRewardsEvent(options:{projectId:string;data
   }
   const managed=previous&&continuedDraw(previous as Draw);
   if(managed&&(previous.state!=='open'||previous.results))throw new AgentError('Las inscripciones están cerradas en Astrea.',409);
-  if(managed&&previous.prize!==drawEvent.draw.prize)throw new AgentError('El premio difiere del sorteo activo.',409);
+  if(managed&&(previous.sorteappPrize||previous.prize)!==drawEvent.draw.prize&&previous.prize!==drawEvent.draw.prize)throw new AgentError('El premio difiere del sorteo activo.',409);
   const phone=managed&&drawPhoneKey(drawKey,drawEvent.entry.phone);
   if(phone&&await getDocument(base,drawPath+'/celulares/'+phone,headers,request)){
     await createReceipt(base,receiptPath,receiptFields('duplicate_entry'),headers,request);return {accepted:true,duplicate:true};
   }
-  const mergedDraw=managed?{...previous,registered:Number(previous.registered)+1,updatedAt:now}:{...drawData,...(previous?.results?{results:previous.results}:{}),
+  const ticketNumber=managed?Number(previous.lastTicket??previous.registered)+1:0;
+  const mergedDraw=managed?{...previous,lastTicket:ticketNumber,registered:Number(previous.registered)+1,updatedAt:now}:{...drawData,...(previous?.results?{results:previous.results}:{}),
     createdAt:previous?.createdAt||now,updatedAt:new Date().toISOString()};
-  const writes=[mapDocument(base,drawPath,mergedDraw,existingDraw?.updateTime),mapDocument(base,entryPath,entryData),mapDocument(base,receiptPath,receiptFields('created'))];
+  const writes=[mapDocument(base,drawPath,mergedDraw,existingDraw?.updateTime),mapDocument(base,entryPath,ticketNumber?{...entryData,ticketNumber}:entryData),mapDocument(base,receiptPath,receiptFields('created'))];
   if(phone)writes.push(mapDocument(base,drawPath+'/celulares/'+phone,{reserved:true}));
   if(await commit(base,writes,headers,request))return {accepted:true,duplicate:false};
  }

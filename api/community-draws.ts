@@ -45,7 +45,7 @@ export default async function handler(req:IncomingMessage,res:ServerResponse){
     const bytes=await boundedRawBody(req,12000,'La solicitud');
     let body;
     try{body=JSON.parse(bytes.toString('utf8'));}catch{throw new AgentError('Solicitud no válida.',400);}
-    if(!body||typeof body.action!=='string'||!['info','register','create','continue','pending','close','pick','cancel','attribute','reopen'].includes(body.action))
+    if(!body||typeof body.action!=='string'||!['info','register','create','edit','continue','pending','close','pick','cancel','attribute','reopen'].includes(body.action))
       throw new AgentError('Operación no admitida.',400);
     if(['info','register'].includes(body.action)&&(typeof body.id!=='string'||!validPublicId(body.id)))
       throw new AgentError('El sorteo no está disponible.',404);
