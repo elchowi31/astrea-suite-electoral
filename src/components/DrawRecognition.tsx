@@ -23,7 +23,7 @@ export function RecognitionPanel({draw,entry}:{draw:NativeDraw;entry:Entry}){
   }
   return <section className="space-y-2 rounded-xl border border-amber-800 bg-slate-950 p-3 text-xs">
     <h4 className="font-bold text-amber-200">Puntos y reconocimientos</h4>
-    <p>{points} puntos · Siguiente meta {next} · {earned} ganados · {awards.length} entregados</p>
+    <p>{points} {points===1?'punto':'puntos'} · Siguiente meta {next} · Ganados {earned} · Entregados {awards.length}</p>
     <progress value={points} max={next} aria-label="Progreso de invitaciones" className="w-full accent-amber-400"/>
     {draw.state==='open'&&<div>
       {!url?<button className={button} disabled={busy} type="button" onClick={()=>void perform('progress')}>Ver enlace personal para invitar</button>:<>

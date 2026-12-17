@@ -18,13 +18,14 @@ export function PointsGuide({plan=defaultPoints}:{plan?:PointPlan}){
 type Progress={token:string;ticketNumber:number;points:number;delivered:number};
 type Props={id:string;plan?:PointPlan;receipt?:string;open:boolean;send:(body:object)=>Promise<Progress>};
 export function PersonalPoints({id,plan=defaultPoints,receipt,open,send}:Props){
-  const [proof,setProof]=useState(receipt||''),[result,setResult]=useState<Progress>(),[copied,setCopied]=useState(false);
+  const [proof,setProof]=useState(''),[result,setResult]=useState<Progress>(),[copied,setCopied]=useState(false);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   async function lookup(){
     if(busy)return;
     setError('');setBusy(true);setCopied(false);
     try{
-      const [slug,key]=proof.trim().includes('.')?proof.trim().split('.'):[id,proof.trim()];
+      const value=receipt||proof.trim();
+      const [slug,key]=value.includes('.')?value.split('.'):[id,value];
       if(!validPublicId(slug)||!receiptId.test(key))throw new Error('Pega el comprobante que recibiste al inscribirte.');
       const row=await send({action:'progress',id,receipt:key});
       setResult(row);
@@ -44,7 +45,7 @@ export function PersonalPoints({id,plan=defaultPoints,receipt,open,send}:Props){
         <div className="flex flex-wrap items-center justify-between gap-2"><b className="text-2xl">#{String(result.ticketNumber).padStart(4,'0')}</b>
           <span className="inline-flex items-center gap-1 rounded-full bg-amber-200 px-3 py-1 font-bold text-amber-950"><Star size={16}/>{result.points} {result.points===1?'punto':'puntos'}</span></div>
         <progress value={result.points} max={next} className="block h-3 w-full accent-violet-700" aria-label="Avance hasta el siguiente nivel"/>
-        <p>Faltan {remaining} para llegar a {next} · {earned?plan.extra:plan.reward}</p>
+        <p>{remaining===1?'Falta 1 punto':'Faltan '+remaining+' puntos'} para llegar a {next} · {earned?plan.extra:plan.reward}</p>
         <p className="font-semibold">Reconocimientos ganados {earned} · Entregados {result.delivered}</p>
         {open&&<>
           <label className="block font-semibold">Mi enlace para invitar<input readOnly className="mt-1 min-h-11 w-full rounded-lg border border-violet-300 bg-white px-2 text-sm font-normal" value={url} onFocus={e=>e.target.select()}/></label>

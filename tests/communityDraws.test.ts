@@ -216,7 +216,11 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una Ã
  const existingNumber=(await pending()).draw.ticketNumbers[first.id];
  assert.ok(existingNumber>=1&&existingNumber<=9999);
  await assert.rejects(signupQueued(1),/otra inscripciÃ³n/);
- const registrations=await Promise.all([signupQueued(2),call({...signup(3),id:edit.shareSlug})]) as any[];
+ const previousProgress=()=>call({action:'progress',id:slug,tenantId,entryId:first.id},admin) as Promise<any>;
+ const invitation=(await previousProgress()).token;
+ const registrations=await Promise.all([signupQueued(2),call({...signup(3),id:edit.shareSlug,invitation})]) as any[];
+ assert.equal((await previousProgress()).points,1);
+ assert.equal((await call({action:'progress',id:slug,receipt:signup(3).receipt}) as any).points,0);
  const assigned=[existingNumber,...registrations.map(r=>r.ticketNumber)].sort();
  assert.equal(new Set(assigned).size,3);
  assert.ok(assigned.every(n=>n>=1&&n<=9999));
@@ -239,6 +243,7 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una Ã
  assert.equal(docs.get(previous)!.data.registered,3);
  await scheduledSync(wrapped,journal);
  assert.equal((await pending()).entries.length,0);assert.equal(data,undefined);
+ assert.equal((await previousProgress()).points,1);
  assert.equal((await db.pool(previous+'/participantes')).length,3);
  assert.equal((await db.pool(previous+'/comprobantes')).length,2);
  assert.equal((await open() as any).organization,start.organizer);
