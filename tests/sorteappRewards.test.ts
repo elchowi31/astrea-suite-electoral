@@ -1,3 +1,4 @@
+import {checkSorteappQueue} from '../src/server/sorteappPending.ts';
 import {prizeRoster,matchesPrizeFilter,confirmableAward} from '../src/lib/prizeRoster.ts';
 import {deliveryPoints,isDrawEntry,isFreeDraw,type Draw,type Entry} from '../src/lib/rewardMap.ts';
 import {groupMapMarkers} from '../src/lib/territorialMaps.ts';
@@ -262,4 +263,71 @@ test('el retiro anticipado prevalece sobre el alta y los resultados respetan la 
  await send(community());
  assert.equal(state().entries[0].status,'withdrawn');
  await assert.rejects(send({...results(),draw:{...results().draw,tenantId:'otra'}}),/habilitada/);
+});
+
+function pendingServer(events:unknown[],verified=true){
+ const mock=firestoreMock(),environment=rewardsEnvironment();
+ let queries=0;
+ const fetcher:typeof fetch=async(input,init:RequestInit={})=>{
+   const url=new URL(String(input));
+   if(url.host==='identitytoolkit.googleapis.com')
+     return Response.json({users:[{email:'expcal@expcal.net',emailVerified:verified}]});
+   if(url.host==='sorteapp-plataforma-rifas.vercel.app'){
+     queries++;
+     const {tenant,time,nonce}=JSON.parse(String(init.body));
+     assert.equal(tenant,'tenant-astrea-2026');
+     const expected=createHmac('sha256',environment.secret).update(JSON.stringify(['pending-v1',tenant,time,nonce])).digest('hex');
+     const headers=new Headers(init.headers);
+     assert.equal(headers.get('x-sorteapp-signature'),expected);
+     assert.equal(headers.has('authorization'),false);
+     assert.equal(init.redirect,'error');
+     return Response.json({events,more:false});
+   }
+   assert.equal(url.host,'firestore.googleapis.com');
+   assert.equal(new Headers(init.headers).get('authorization'),'Bearer sample-identity');
+   return mock.fetcher(input,init);
+ };
+ const options={auth:'Bearer sample-identity',apiKey:'test',projectId:'demo',databaseId:'(default)',environment,fetcher};
+ return {mock,options,get queries(){return queries;}};
+}
+
+test('cola automática y webhook comparten el recibo, sin duplicar fichas o reactivar retiros',async()=>{
+ const sample=withDelivery();
+ const {mock,options}=pendingServer([sample]);
+ const sync=()=>checkSorteappQueue({...options,view:'reconcile'});
+ const send=(raw:unknown)=>processSorteappRewardsEvent({...options,event:parseSorteappRewardsEvent(raw),bearerToken:'sample-identity'});
+ assert.deepEqual(await sync(),{recovered:1,duplicates:0,rejected:0,errors:0,more:false});
+ assert.equal((await send(sample)).duplicate,true);
+ assert.deepEqual(await sync(),{recovered:0,duplicates:1,rejected:0,errors:0,more:false});
+ assert.equal(mock.commits,1);
+ await send({schemaVersion:1,eventId:'withdraw-queue',eventType:'draw.entry.deleted',occurredAt:sample.occurredAt,draw:{id:sample.draw.id,tenantId:sample.draw.tenantId},entry:{id:sample.entry.id}});
+ await sync();
+ const path=[...mock.docs.keys()].find(key=>key.includes('/participantes/'))!;
+ const entry=decodeFields(mock.docs.get(path)!.fields);
+ assert.equal(entry.status,'withdrawn');assert.equal(entry.participant,undefined);
+});
+
+test('la cola valida cada inscripción comunitaria y excluye otra organización o autorización',async()=>{
+ const sample=created();
+ const community={...sample,draw:{...sample.draw,kind:'community_free'},consent:{...sample.consent,purpose:'community_reward_draw'}};
+ const {options,mock}=pendingServer([{}, {...sample,draw:{...sample.draw,tenantId:'otra'}},{...community,consent:sample.consent},community]);
+ const diagnostic=await checkSorteappQueue({...options,view:'pending',tenant:sample.draw.tenantId});
+ assert.ok('entries' in diagnostic && diagnostic.entries.length===1);
+ assert.equal(mock.commits,0);
+ const counts=await checkSorteappQueue({...options,view:'reconcile'});
+ assert.deepEqual(counts,{recovered:1,duplicates:0,rejected:3,errors:0,more:false});
+ assert.equal(mock.commits,1);
+});
+
+test('la recuperación exige administración verificada y organización habilitada y activa',async()=>{
+ const unauth=pendingServer([created()],false);
+ await assert.rejects(checkSorteappQueue({...unauth.options,view:'reconcile'}),(e:any)=>e.status===403);
+ assert.equal(unauth.queries,0);
+ const active=pendingServer([created()]);
+ await assert.rejects(checkSorteappQueue({...active.options,view:'pending',tenant:'otra'}),(e:any)=>e.status===403);
+ active.mock.docs.clear();
+ const report=await checkSorteappQueue({...active.options,view:'reconcile'});
+ assert.ok('errors' in report&&report.errors===1);
+ assert.equal(active.queries,0);
+ assert.equal(active.mock.commits,0);
 });
