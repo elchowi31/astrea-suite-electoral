@@ -4,14 +4,16 @@ Complementa [ENCUESTAS-Y-KOBO.md](ENCUESTAS-Y-KOBO.md).
 
 ## Cómo usarlo
 
-1. Abra **Territorio y campo → Mapa territorial → Encuestas**. También puede entrar por **Ver todas en el mapa** en Análisis → Encuestas y sondeos.
-2. Escriba parte del nombre de la encuesta o de la organización en **Buscar encuesta** y pulse **Cargar en el mapa** en el resultado. Puede buscar sin tildes. Para ver varias encuestas, elija **Todas las encuestas**. El mapa muestra hasta 25 juntas. Si un formulario tiene varias preguntas GPS, elija cuál usar.
+1. Abra **Territorio y campo → Mapa territorial**. Los puntos y las fichas de los archivos cargados están en **Emprendedores**. Pulse **Encuestas** para ver todos los envíos con ubicación de la organización indicada en el encabezado. También puede entrar por **Ver todas en el mapa** en Análisis → Encuestas y sondeos.
+2. Escriba parte del nombre de la encuesta o de la organización en **Buscar encuesta** y pulse **Cargar en el mapa** en el resultado. Puede buscar sin tildes. Para ver varias encuestas, elija **Todas las encuestas**. Cada encuesta aporta sus propios envíos, incluso si la organización tiene más de 25 formularios. Si un formulario tiene varias preguntas GPS, elija cuál usar.
 3. Filtre por fechas, origen (Kobo, app, Google Forms, archivo) o por las respuestas de una o varias preguntas. Los filtros son los mismos del tablero gerencial: se retiran las pruebas y se conserva el envío más reciente de cada hogar.
 4. Toque un punto o un envío de la lista para abrir su ficha. El número sobre un punto indica cuántos envíos comparten esa ubicación aproximada. Las flechas permiten pasar de una ficha a otra. **Encuadrar envíos** ajusta el mapa a los resultados.
+5. Cierre el panel para ampliar el mapa sin cambiar de vista. Pulse **Emprendedores** para recuperar todos los archivos y encuadrar sus ubicaciones. Al volver a **Encuestas** desde otra vista se muestran de nuevo todas las encuestas y fechas.
+6. El botón **Sorteos** de administración global muestra por separado las [entregas de Sorteapp](sorteapp-wellbeing-integration.md). Los equipos y las rutas conservan sus controles.
 
 ## Actualización de los puntos
 
-Al abrir una encuesta, Astrea consulta las respuestas de la organización en Firestore y mantiene la consulta activa mientras el mapa está abierto. Cuando el receptor de Kobo guarda un envío, se actualizan los totales y los puntos. El mapa encuadrado sigue los resultados sin desplazar una ficha abierta. En modo de prueba se ofrece pasar a datos reales.
+Al abrir una encuesta, Astrea consulta las respuestas de la organización en Firestore y mantiene la consulta activa mientras la vista Encuestas está activa. Cuando el receptor de Kobo guarda un envío, se actualizan los totales y los puntos. El mapa encuadrado sigue los resultados sin desplazar una ficha abierta. En modo de prueba se ofrece pasar a datos reales.
 
 El panel distingue los datos guardados en el dispositivo de los confirmados por el servidor de Astrea. La hora de la última carga de Kobo usa la zona horaria de Bogotá y corresponde al registro de carga más reciente entre las encuestas seleccionadas. El mapa no solicita el catálogo privado de Kobo ni vuelve a importar respuestas. Para revisar un envío que falta, compruebe la recepción automática en **Análisis y escenarios → Encuestas y sondeos**.
 
@@ -26,7 +28,7 @@ La ficha no muestra datos personales (no se guardan) ni identificadores del encu
 
 ## Encuestas de otra organización
 
-El mapa muestra las encuestas de la organización activa. El administrador global también puede buscar una encuesta de otra organización. Al pulsar **Cargar en el mapa**, se cambia a esa organización y se abre la encuesta elegida. Los demás perfiles conservan su alcance habitual.
+El administrador global puede buscar por organización o usar el selector del panel. El mapa consulta una organización por vez. Al abrir Encuestas da prioridad a la organización actual. Si no tiene formularios con campo GPS, busca una que los tenga. El encabezado identifica la organización mostrada. La selección no modifica la organización de la sesión ni la de los archivos de emprendedores. Administración de tenant y candidatos conservan el alcance de Análisis.
 
 ## Ubicación que llega desde Kobo
 

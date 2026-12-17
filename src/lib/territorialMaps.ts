@@ -2,10 +2,36 @@ import type { Leader, TransportVehicle } from '../types.js';
 
 export type Coordinate = { latitude: number; longitude: number };
 export type TerritoryPoint = Coordinate & {
-  id: string; recordId: string; type: 'leader' | 'vehicle' | 'import' | 'member' | 'survey'; name: string;
+  id: string; recordId: string; type: 'leader' | 'vehicle' | 'import' | 'member' | 'survey' | 'delivery'; name: string;
   subtitle: string; municipality: string; status: string; capturedAt?: string;
   layerId?: string; featureId?: string; color?: string;
 };
+/** Registros de la vista activa que comparten exactamente un mismo punto. */
+export function pointsAtSameLocation(points: TerritoryPoint[], point: Coordinate): TerritoryPoint[] {
+  return points.filter(item => item.latitude === point.latitude && item.longitude === point.longitude);
+}
+
+/** Solo agrupa coordenadas guardadas idénticas. La lista y las fichas conservan cada envío. */
+export function groupMapMarkers(points: TerritoryPoint[], selectedId: string, noun: string) {
+  const groups = new Map<string, {point: TerritoryPoint; count: number}>();
+  for (const point of points) {
+    const key = point.latitude + ',' + point.longitude;
+    const group = groups.get(key);
+    if (!group) groups.set(key, {point, count: 1});
+    else {
+      group.count++;
+      if (point.id === selectedId) group.point = point;
+    }
+  }
+  const labels: Record<string, string> = {};
+  const markers = Array.from(groups.values(), ({point, count}) => {
+    if (count === 1) return point;
+    labels[point.id] = String(count);
+    return {...point, name: count + ' ' + noun + ' en este punto · ' + point.name};
+  });
+  return {markers, labels};
+}
+
 export type RouteStop = Coordinate & { name: string };
 export type TerritorialRoute = {
   name: string; stops: RouteStop[]; geometry: Coordinate[];

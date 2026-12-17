@@ -8,7 +8,7 @@ Astrea recibe únicamente sorteos internos gratuitos (`employee_wellbeing_free`)
 - `sorteos_bienestar/{drawHash}/participantes/{entryHash}`
 - `integraciones_sorteapp_eventos/{eventHash}` para idempotencia y auditoría técnica
 
-Los identificadores externos se convierten en SHA-256 antes de guardarse como rutas. El webhook solo conserva nombre, un medio de contacto, fecha de inscripción y la constancia de consentimiento con su versión. Un retiro elimina del registro los datos personales y conserva únicamente un marcador mínimo con identificadores codificados para impedir que un reintento atrasado vuelva a crear la participación, más el recibo técnico.
+Los identificadores externos se convierten en SHA-256 antes de guardarse como rutas. El receptor conserva nombre, contacto, fecha de inscripción y constancia de consentimiento con su versión. Si el evento incluye el bloque opcional de entrega, también conserva los datos de entrega autorizados. Un retiro elimina del registro los datos personales y conserva únicamente un marcador mínimo con identificadores codificados para impedir que un reintento atrasado vuelva a crear la participación, más el recibo técnico.
 
 ## Endpoint de Astrea
 
@@ -76,7 +76,13 @@ El endpoint usa el token OIDC de la solicitud de Vercel para obtener un token de
 }
 ```
 
-`email` o `phone` puede omitirse; se requiere al menos uno. El consentimiento debe registrarse antes de la inscripción. El cuerpo no admite campos adicionales. No envíe fecha de nacimiento, documento, ubicación, partido, candidatura, intención de voto ni campos de pago.
+`email` o `phone` puede omitirse; se requiere al menos uno. El consentimiento debe registrarse antes de la inscripción. El cuerpo no admite campos adicionales. No envíe fecha de nacimiento, documento, partido, candidatura, intención de voto ni campos de pago. La ubicación solo se admite en el bloque opcional de entrega.
+
+### Entregas en Territorio y campo
+
+En **Mapa territorial → Sorteos**, administración global puede elegir un sorteo gratuito de una organización activa, buscar un participante o municipio y consultar las fichas de cada ubicación. Los marcadores numerados agrupan las inscripciones con las mismas coordenadas. La vista se actualiza al recibir inscripciones o retiros. Espera la confirmación del servidor antes de presentar los puntos.
+
+El receptor ya admite `entry.delivery` con dirección de Colombia y consentimiento para `reward_delivery`. Una dirección escrita sin GPS se contabiliza por separado. Para mostrar el punto se requiere `delivery.consent.scopes` con `address` y `location`, más `delivery.location` con `latitude`, `longitude`, `accuracyMeters`, `capturedAt`, `source: device_geolocation` y `confirmedForDelivery: true`. La captura debe ocurrir entre la aceptación y la inscripción. El contrato v1 solo informa inscripciones y retiros. No identifica ganadores.
 
 ### Retiro de una inscripción
 

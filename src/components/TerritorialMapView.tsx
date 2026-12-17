@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bus, MapPin, Navigation, Route, Users, X, ArrowLeft, SlidersHorizontal, Layers, ClipboardList } from 'lucide-react';
+import { Bus, MapPin, Navigation, Route, Users, X, ArrowLeft, SlidersHorizontal, Store, ClipboardList, Gift } from 'lucide-react';
 import {createPortal} from 'react-dom';
 import {GeographicFeatureCard} from './GeographicFeatureCard';
 import {mapTeams,matchesMapTeam} from '../lib/mapTeams';
@@ -23,10 +23,16 @@ import {EMPTY_GEOGRAPHIC_FILTERS,geographicAttributes,geographicFilterOptions,ma
 import {downloadText} from '../lib/statisticalData';
 import {canMapSurveys,SurveyMapDemoNotice,SurveyMapPanel,SurveySubmissionCard,useSurveyMapLayer} from './surveys/SurveyMapLayer';
 import {operatesSurveys} from '../lib/surveyAccess';
-import {surveyMarkers} from '../lib/surveyMap';
+import {ALL_SURVEYS,surveyMarkers} from '../lib/surveyMap';
+import {canMapDraws,RewardMapCard,RewardMapPanel,useRewardMapLayer} from './RewardMapLayer';
+
+type MapMode = 'layers' | 'surveys' | 'draws';
+type Drawer = MapMode | 'filters' | 'teams' | 'tools';
+const EMPTY_LAYERS:GeographicLayer[] = [];
+const NO_LABELS:Record<string,string> = {};
 
 interface Props {
-  candidates?:Candidate[]; tenants?:Tenant[]; initialSurveyId?:string; onSelectTenant?:(tenant:Tenant,surveyId:string)=>void; onExit?:()=>void;onUseRealData?:(draft?:GeographicImportDraft)=>void;initialImport?:GeographicImportDraft;onImportRestored?:()=>void;
+  candidates?:Candidate[]; tenants?:Tenant[]; initialSurveyTenant?:string; onExit?:()=>void;onUseRealData?:(draft?:GeographicImportDraft)=>void;initialImport?:GeographicImportDraft;onImportRestored?:()=>void;
   leaders?: Leader[]; vehicles?: TransportVehicle[]; tenantName?: string;
   tenantId: string; currentUser: UserProfile; userRole: UserRole; members?:UserProfile[]; readOnly?: boolean; onOpenTracking?: (routeId?:string) => void;
 }
@@ -34,7 +40,7 @@ const input = 'w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 p-
 const button = 'rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40';
 const section = 'rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5';
 const EMPTY_GEOMETRY: Coordinate[] = [];
-export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],initialSurveyId,onSelectTenant,onExit,onUseRealData,initialImport,onImportRestored,leaders = [], vehicles = [], members=[], tenantName = 'Organización', tenantId, currentUser, userRole, readOnly = false, onOpenTracking }) => {
+export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],initialSurveyTenant,onExit,onUseRealData,initialImport,onImportRestored,leaders = [], vehicles = [], members=[], tenantName = 'Organización', tenantId, currentUser, userRole, readOnly = false, onOpenTracking }) => {
   const scopedLeaders = useMemo(() => filterLeadersByScope(leaders, currentUser, userRole, tenantId), [leaders, currentUser, userRole, tenantId]);
   const scopedVehicles = useMemo(() => filterVehiclesByScope(vehicles, currentUser, userRole, tenantId), [vehicles, currentUser, userRole, tenantId]);
   const [geographicLayers,setGeographicLayers]=useState<GeographicLayer[]>([]);const [hiddenLayers,setHiddenLayers]=useState<Set<string>>(new Set());
@@ -46,11 +52,19 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
   const teams=useMemo(()=>teamLocations({viewer:administrator?currentUser:null,tenantId,leaders:scopedLeaders,vehicles:scopedVehicles,members,positions:live.positions,routes:tracking.routes,now:live.now}),[administrator,currentUser,tenantId,scopedLeaders,scopedVehicles,members,live.positions,tracking.routes,live.now]);
   const teamRows=useMemo(()=>mapTeams({viewer:currentUser,tenantId,leaders:scopedLeaders,members,positions:live.positions,teams,now:live.now}),[currentUser,tenantId,scopedLeaders,members,live.positions,teams,live.now]);
   const points = useMemo(() => [...(administrator?teamRows.flatMap(row=>row.point?[row.point]:[]):territoryPoints(scopedLeaders, scopedVehicles)),...importedPoints(shownLayers)], [administrator,teamRows,scopedLeaders, scopedVehicles,shownLayers]);
-  const [drawer,setDrawer]=useState<'filters'|'layers'|'teams'|'tools'|'surveys'|null>(initialImport?'layers':initialSurveyId?'surveys':null);
-  // Envíos de encuestas (Kobo y demás orígenes) como capa propia; no se mezclan con los filtros de equipos.
-  const surveyLayer=useSurveyMapLayer(tenantId,currentUser,canMapSurveys(currentUser,readOnly),initialSurveyId);
-  const [pendingSurvey,setPendingSurvey]=useState(initialSurveyId || '');
   const surveysAvailable=operatesSurveys(currentUser.role);
+  const drawsAvailable=canMapDraws(currentUser,readOnly);
+  const initialMode:MapMode=initialSurveyTenant!==undefined && surveysAvailable && !initialImport ? 'surveys' : 'layers';
+  // Cerrar las opciones deja la vista activa. La organización del archivo nunca cambia al buscar una encuesta.
+  const [mode,setMode]=useState<MapMode>(initialMode);
+  const [drawer,setDrawer]=useState<Drawer|null>(initialImport?'layers':initialMode==='surveys'?'surveys':null);
+  const businessMode=mode==='layers';
+  const surveying=mode==='surveys';
+  const surveyLayer=useSurveyMapLayer(tenantId,currentUser,surveying && canMapSurveys(currentUser,readOnly),initialSurveyTenant);
+  const rewards=useRewardMapLayer(mode==='draws',currentUser,readOnly,tenantId,tenants);
+  const visibleTenantId=surveying?surveyLayer.tenantId:mode==='draws'?rewards.draw?.tenantId:tenantId;
+  const visibleTenant=tenants.find(t=>t.tenantId===visibleTenantId)?.name || tenantName;
+  const [pendingSurvey,setPendingSurvey]=useState('');
   const [surveyPointId,setSurveyPointId]=useState('');
   const [surveyPlacing,setSurveyPlacing]=useState(false),[surveyPicked,setSurveyPicked]=useState<Coordinate|null>(null);
   const [candidate,setCandidate]=useState('all'),[leader,setLeader]=useState('all'),[source,setSource]=useState('all');
@@ -65,13 +79,14 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
   const [focus, setFocus] = useState<Coordinate | null>(null); const [recordId, setRecordId] = useState('');
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState('');
   const mounted = useRef(true);
+  const gpsRequest=useRef(0);
   const mapPanel = useRef<HTMLDivElement>(null);
   const layersPanel=useRef<HTMLDivElement>(null),plannerPanel=useRef<HTMLElement>(null);
-  const [mapSelection,setMapSelection]=useState<{label:string;coordinates:Coordinate[];kind:'layer'|'route'|'team'|'survey'}|null>(null);
+  const [mapSelection,setMapSelection]=useState<{label:string;coordinates:Coordinate[];kind:'layer'|'route'|'team'}|null>(null);
   const revealMap=()=>requestAnimationFrame(()=>{mapPanel.current?.scrollIntoView({block:'start',behavior:'instant'});mapPanel.current?.focus({preventScroll:true});});
   const clearFilters=()=>{setMunicipality('todos');setZone('todos');setType('all');setSearch('');setCandidate('all');setLeader('all');setSource('all');setBusinessFilters({...EMPTY_GEOGRAPHIC_FILTERS});};
   const viewLayer=(parts:GeographicLayer[])=>{const coordinates=layerCoordinates(parts);if(!coordinates.length)return;setHiddenLayers(previous=>{const next=new Set(previous);next.delete(parts[0].importId);return next;});clearFilters();setFocus({...coordinates[0]});setMapSelection({label:`Capa: ${parts[0].name} · ${parts[0].filename}`,coordinates,kind:'layer'});revealMap();};
-  const viewRoute=(saved:TerritorialRoute)=>{changeStops(saved.stops);setRoute(saved);setRouteName(saved.name);setFocus({...saved.geometry[0]});setMapSelection({label:`Ruta: ${saved.name}`,coordinates:[...saved.geometry],kind:'route'});revealMap();};
+  const viewRoute=(saved:TerritorialRoute)=>{setType('all');changeStops(saved.stops);setRoute(saved);setRouteName(saved.name);setFocus({...saved.geometry[0]});setMapSelection({label:`Ruta: ${saved.name}`,coordinates:[...saved.geometry],kind:'route'});revealMap();};
   const [stops, setStops] = useState<RouteStop[]>([]); const [stopChoice, setStopChoice] = useState('');
   const [route, setRoute] = useState<TerritorialRoute | null>(null); const [routeName, setRouteName] = useState('');
   const [routeVehicleId, setRouteVehicleId] = useState(''); const [routing, setRouting] = useState(false);
@@ -89,44 +104,73 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
     (type==='all'||type==='team'||point.type===type)&&(municipality==='todos'||point.municipality===municipality)&&(zone==='todos'||point.subtitle===zone)&&`${point.name} ${point.subtitle}`.toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es').trim()));
   const municipalities = [...new Set(points.map(item => item.municipality).filter(Boolean))].sort();
   const zones = [...new Set(points.filter(point => municipality === 'todos' || point.municipality === municipality).map(point => point.subtitle).filter(Boolean))].sort();
-  const selected = filtered.find(point => point.id === selectedId);
+  const selected = businessMode ? filtered.find(point => point.id === selectedId) : undefined;
   const places=useMemo(()=>surveyPointId?surveyMarkers(surveyLayer.points,surveyPointId):surveyLayer.places,
     [surveyLayer.points,surveyPointId,surveyLayer.places]);
-  const mapPoints=surveyLayer.points.length?[...filtered,...places.markers]:filtered;
-  const surveyPoint=surveyLayer.points.find(point=>point.id===surveyPointId);
-  const selectedLayer=displayLayers.find(layer=>layer.id===featureRef?.layerId),selectedFeature=selectedLayer?.features.find(feature=>feature.id===featureRef?.featureId);
-  const center = useMemo(() => focus || ASTREA_CENTER, [focus]);
-  const firstFit=useRef(false);
-  const fitSurveys=()=>{
-    firstFit.current=true;
-    surveyLayer.setVisible(true);
-    setSurveyPointId('');setSurveyPlacing(false);setSurveyPicked(null);
-    setSelectedId('');setFeatureRef(null);setPicked(null);
-    setMapSelection({label:'Encuestas',coordinates:[],kind:'survey'});
-    setDrawer(null);revealMap();
+  const mapPoints=businessMode?filtered:surveying?places.markers:rewards.places.markers;
+  const labels=businessMode?NO_LABELS:surveying?places.labels:rewards.places.labels;
+  const mapLayers=businessMode?displayLayers:EMPTY_LAYERS;
+  const showRoute=businessMode && type!=='import' && !!route;
+  const surveyPoint=surveying ? surveyLayer.points.find(point=>point.id===surveyPointId) : undefined;
+  const selectedLayer=mapLayers.find(layer=>layer.id===featureRef?.layerId),selectedFeature=selectedLayer?.features.find(feature=>feature.id===featureRef?.featureId);
+  const center = focus || ASTREA_CENTER;
+  const [fitRevision,refit]=React.useReducer((value:number)=>value+1,0);
+  useEffect(()=>{
+    const panel=mapPanel.current;
+    if(!panel)return;
+    const observer=new ResizeObserver(()=>refit());
+    observer.observe(panel);
+    return ()=>observer.disconnect();
+  },[]);
+  const clearSelection=()=>{
+    gpsRequest.current++;
+    setSurveyPointId('');setSurveyPlacing(false);setSurveyPicked(null);setPendingSurvey('');
+    rewards.select('');setSelectedId('');setFeatureRef(null);setPicked(null);setPlacing(false);
+    setFocus(null);setMapSelection(null);setRecordId('');setMessage('');
   };
-  // El encuadre sigue los puntos recibidos mientras se mira el conjunto, sin mover una ficha abierta.
-  const pauseSurveyFit=!!(surveyPoint||surveyPlacing||selected||selectedFeature||picked||placing||!surveyLayer.points.length);
-  const fitCoordinates=useMemo(()=>mapSelection?.kind==='survey'
-    ? (pauseSurveyFit?undefined:[...surveyLayer.places.markers])
-    : mapSelection?.coordinates,[mapSelection,pauseSurveyFit,surveyLayer.places.markers]);
+  const fitActive=()=>{clearSelection();refit();setDrawer(null);revealMap();};
+  const openPanel=(next:Drawer)=>{
+    if(next==='filters' && !businessMode)next=mode;
+    const target:MapMode=next==='surveys'||next==='draws'?next:'layers';
+    const closing=drawer===next;
+    if(target!==mode || next==='layers' || next==='surveys' || next==='draws' || next==='teams'){
+      clearSelection();refit();
+    }
+    if(target==='surveys' && !surveying) surveyLayer.setSurveyId(ALL_SURVEYS,'');
+    if(next==='layers' && !closing){
+      clearFilters();setHiddenLayers(new Set());setType('import');
+    } else if(next==='teams' && !closing) setType('team');
+    else if(next==='tools' && !closing && type==='import') setType('all');
+    setMode(target);setDrawer(closing?null:next);
+    if(layersPanel.current)layersPanel.current.scrollTop=0;
+  };
+  // Reencuadrar al cambiar de vista o recibir coordenadas, sin mover una ficha o una edición abierta.
+  const businessBounds=useMemo(()=>layerCoordinates(displayLayers),[displayLayers]);
+  // Un reporte de equipo en segundo plano no debe mover las otras vistas.
+  const teamKey=filtered.filter(p=>p.type!=='import').map(p=>p.latitude+','+p.longitude).join('|');
+  const resourceBounds=useMemo(()=>[...businessBounds,...filtered.filter(p=>p.type!=='import')],[businessBounds,teamKey]);
+  const activeBounds=surveying?surveyLayer.places.markers:mode==='draws'?rewards.places.markers:
+    mapSelection?.coordinates || (showRoute?route.geometry:resourceBounds);
+  const pauseFit=surveying?!!surveyPoint||surveyPlacing:mode==='draws'?!!rewards.point:!!(selectedId||featureRef||picked||placing);
+  const fitCoordinates=useMemo(()=>pauseFit?undefined:[...activeBounds],[pauseFit,activeBounds,fitRevision]);
   useEffect(()=>{
     if(!pendingSurvey)return;
     if(drawer!=='surveys'||surveyLayer.error||surveyLayer.surveyId!==pendingSurvey){setPendingSurvey('');return;}
     if(surveyLayer.loading)return;
     setPendingSurvey('');
-    if(surveyLayer.located.points.length)fitSurveys();
+    if(surveyLayer.located.points.length)fitActive();
   },[pendingSurvey,drawer,surveyLayer.surveyId,surveyLayer.loading,surveyLayer.error,surveyLayer.located.points.length]);
-  useEffect(()=>{if(!firstFit.current&&points.length){firstFit.current=true;setMapSelection({label:'Ubicaciones',coordinates:[...points],kind:'layer'});}},[points]);
-  // Si la organización aún no tiene otras ubicaciones, el mapa se encuadra en los envíos de encuestas al cargarlos.
-  useEffect(()=>{if(!firstFit.current&&!points.length&&surveyLayer.points.length){firstFit.current=true;setMapSelection({label:'Encuestas',coordinates:[],kind:'survey'});}},[points,surveyLayer.points]);
   useEffect(()=>{const previous=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{document.body.style.overflow=previous;};},[]);
   const selectFeature=(layerId:string,featureId:string)=>{setSurveyPointId('');setFeatureRef({layerId,featureId});setSelectedId('');setPicked(null);setDrawer(null);};
   const location = picked || selected || null;
   const records = [...scopedLeaders.map(item => ({ key: `leader-${item.id}`, id: item.id, type: 'leader' as const, name: item.fullName })),
     ...scopedVehicles.map(item => ({ key: `vehicle-${item.id}`, id: item.id, type: 'vehicle' as const, name: `${item.licensePlate} · ${item.driverName}` }))];
   const selectedRecord = records.find(item => item.key === recordId);
-  const selectPoint = (point: TerritoryPoint) => { if(point.type==='survey'){setSurveyPointId(point.id);setSelectedId('');setFeatureRef(null);setPicked(null);setDrawer(null);setFocus({latitude:point.latitude,longitude:point.longitude});return;} setSurveyPointId(''); setSelectedId(point.id);setFeatureRef(point.layerId&&point.featureId?{layerId:point.layerId,featureId:point.featureId}:null);setDrawer(null);setPicked(null);setFocus({...point});setRecordId(records.some(record=>record.key===point.id)?point.id:''); };
+  const selectPoint = (point: TerritoryPoint) => {
+    if(point.type==='delivery'){
+      rewards.select(point.id);setDrawer(null);setFocus({latitude:point.latitude,longitude:point.longitude});return;
+    }
+    if(point.type==='survey'){setSurveyPointId(point.id);setSelectedId('');setFeatureRef(null);setPicked(null);setDrawer(null);setFocus({latitude:point.latitude,longitude:point.longitude});return;} setSurveyPointId(''); setSelectedId(point.id);setFeatureRef(point.layerId&&point.featureId?{layerId:point.layerId,featureId:point.featureId}:null);setDrawer(null);setPicked(null);setFocus({...point});setRecordId(records.some(record=>record.key===point.id)?point.id:''); };
   const selectRecord = (key: string) => {
     setRecordId(key); setMessage('');
     // Conserve el punto nuevo que se está asignando; consultar otro registro nunca lo sustituye.
@@ -138,16 +182,17 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
       requestAnimationFrame(()=>mapPanel.current?.scrollIntoView({block:'start',behavior:'smooth'}));
     }
   };
-  const pickLocation = (point: Coordinate) => { if(surveyPlacing&&surveyPointId){setSurveyPicked(point);return;} if(!placing)return;setFeatureRef(null);setDrawer('tools');setPicked(point); setPickedSource('Mapa'); setSelectedId(''); };
+  const pickLocation = (point: Coordinate) => { if(surveyPlacing&&surveyPointId){setSurveyPicked(point);return;} if(!businessMode||!placing)return;setFeatureRef(null);setDrawer('tools');setPicked(point); setPickedSource('Mapa'); setSelectedId(''); };
   const changeStops = (next: RouteStop[]) => { routeRequest.current?.abort(); setStops(next); setRoute(null); setRouting(false); };
   const addStop = (point: Coordinate, name: string) => {
     if (stops.length >= 5) return setMessage('La ruta admite hasta cinco paradas.');
     changeStops([...stops, { latitude: point.latitude, longitude: point.longitude, name }]);
   };
   const useGPS = async () => {
+    const request=++gpsRequest.current;
     setBusy(true); setMessage('');
-    try { const point = await currentDeviceLocation(); if (mounted.current) { setPicked(point); setPickedSource('GPS'); setFocus(point); setSelectedId(''); setMessage(`GPS obtenido; precisión aproximada de ${Math.round(point.accuracy)} m. Seleccione un registro para guardar la ubicación.`); } }
-    catch (error) { if (mounted.current) setMessage((error as Error).message); } finally { if (mounted.current) setBusy(false); }
+    try { const point = await currentDeviceLocation(); if (mounted.current && request===gpsRequest.current) { setPicked(point); setPickedSource('GPS'); setFocus(point); setSelectedId(''); setMessage(`GPS obtenido; precisión aproximada de ${Math.round(point.accuracy)} m. Seleccione un registro para guardar la ubicación.`); } }
+    catch (error) { if (mounted.current && request===gpsRequest.current) setMessage((error as Error).message); } finally { if (mounted.current) setBusy(false); }
   };
   const calculate = async () => {
     routeRequest.current?.abort(); const controller = new AbortController(); routeRequest.current = controller;
@@ -157,26 +202,53 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
     finally { if (mounted.current && routeRequest.current === controller) setRouting(false); }
   };
 
+  const activeMode = businessMode && type!=='all' && type!=='import' ? 'teams' : mode;
+  const modeButton=(id:MapMode,label:string,Icon:typeof Store,active:string)=>(
+    <button type="button" aria-pressed={activeMode===id} aria-expanded={drawer===id} onClick={()=>openPanel(id)}
+      className={'flex min-h-11 flex-1 flex-col items-center justify-center gap-1 rounded-lg border px-1 text-[11px] font-semibold sm:flex-row sm:gap-2 sm:px-3 sm:text-xs '+(activeMode===id?active:'border-transparent text-slate-300 hover:bg-slate-800')}>
+      <Icon size={16} aria-hidden/>{label}
+    </button>
+  );
   return createPortal(<div className="fixed inset-0 z-[1600] flex h-[100dvh] min-h-0 flex-col bg-slate-950 text-slate-200" aria-label="Espacio de ubicaciones">
-    <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-700 bg-slate-950 px-3 py-2">
-      <button className={button} onClick={onExit} aria-label="Volver a la plataforma"><ArrowLeft size={18}/></button>
-      <div className="mr-auto"><h2 className="text-base font-bold text-white">Ubicaciones</h2><p className="text-[10px] text-slate-400">{tenantName}</p></div>
-      <select aria-label="Mapa base" className="rounded-lg border border-slate-700 bg-slate-900 p-2 text-xs" value={view} onChange={e=>setView(e.target.value as typeof view)}><option value="satellite">Satelital HD</option><option value="streets">Calles</option><option value="google">Google Maps</option></select>
-      <button aria-expanded={drawer==='filters'} className={button} onClick={()=>setDrawer(drawer==='filters'?null:'filters')}><SlidersHorizontal size={15} className="mr-1 inline"/>Filtros</button>
-      <button aria-expanded={drawer==='layers'} className={button} onClick={()=>setDrawer(drawer==='layers'?null:'layers')}><Layers size={15} className="mr-1 inline"/>Capas</button>
-      {!!previewLayers.length&&<button className={button} onClick={()=>{setPreviewLayers([]);setMapSelection(null);}}>Quitar vista previa</button>}
-      {surveysAvailable&&<button aria-expanded={drawer==='surveys'} className={button} onClick={()=>setDrawer(drawer==='surveys'?null:'surveys')}><ClipboardList size={15} className="mr-1 inline"/>Encuestas</button>}
-      {administrator&&<button aria-expanded={drawer==='teams'} className={button} onClick={()=>setDrawer(drawer==='teams'?null:'teams')}><Users size={15} className="mr-1 inline"/>Equipos</button>}
-      <button aria-expanded={drawer==='tools'} className={button} onClick={()=>setDrawer(drawer==='tools'?null:'tools')}><Route size={15} className="mr-1 inline"/>Rutas</button>
-    </header>
-    <main className="relative min-h-0 flex-1">
-      <div ref={mapPanel} tabIndex={-1} aria-label="Mapa territorial" className="h-full focus:outline-none">
-        {view==='google'?<GoogleTerritorialMap fill center={center} points={mapPoints} markerLabels={places.labels} route={route?.geometry||EMPTY_GEOMETRY} geographicLayers={displayLayers} fitCoordinates={fitCoordinates} pickedLocation={surveyPicked||picked} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>
-          :<SatelliteRadarCanvas fill center={center} points={mapPoints} markerLabels={places.labels} selectedId={selectedId||surveyPointId} layer={view} route={route?.geometry||EMPTY_GEOMETRY} geographicLayers={displayLayers} fitCoordinates={fitCoordinates} pickedLocation={surveyPicked||picked} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>}
+    <header className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-700 bg-slate-950 px-2 py-1.5 sm:gap-2 sm:px-3">
+      <button className={button+' min-h-11'} onClick={onExit} aria-label="Volver a la plataforma"><ArrowLeft size={18}/></button>
+      <div className="mr-auto min-w-28 flex-1"><h2 className="text-base font-bold text-white">Ubicaciones</h2><p className="truncate text-[11px] text-slate-400" title={visibleTenant}>{visibleTenant}</p></div>
+      <select aria-label="Mapa base" className="min-h-11 rounded-lg border border-slate-700 bg-slate-900 p-2 text-xs" value={view} onChange={e=>setView(e.target.value as typeof view)}><option value="satellite">Satelital HD</option><option value="streets">Calles</option><option value="google">Google Maps</option></select>
+      <div role="group" aria-label="Vistas del mapa" className="flex w-full gap-0.5 rounded-xl bg-slate-900 p-1 sm:w-auto sm:gap-1">
+        {modeButton('layers','Emprendedores',Store,'border-amber-400 bg-amber-950 text-amber-200')}
+        {surveysAvailable&&modeButton('surveys','Encuestas',ClipboardList,'border-rose-400 bg-rose-950 text-rose-200')}
+        {drawsAvailable&&modeButton('draws','Sorteos',Gift,'border-violet-400 bg-violet-950 text-violet-200')}
       </div>
-      <aside aria-label="Opciones del mapa" style={{display:drawer?undefined:'none'}} className="absolute bottom-3 left-3 top-3 z-[1100] flex w-[min(400px,calc(100%-24px))] flex-col overflow-hidden rounded-2xl border border-slate-600 bg-slate-950/95 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-700 p-3"><h3 className="font-bold">{drawer?({filters:'Qué mostrar',layers:'Capas y archivos',teams:'Equipos por aspirante',tools:'Rutas y ubicaciones',surveys:'Encuestas en el mapa'})[drawer]:'Capas y archivos'}</h3><button aria-label="Cerrar opciones" className="rounded-lg p-2 hover:bg-slate-800" onClick={()=>setDrawer(null)}><X size={18}/></button></div>
-        <div className="min-h-0 space-y-4 overflow-auto overscroll-contain p-3">
+      <div className="flex w-full gap-1 sm:w-auto">
+        <button aria-expanded={drawer===(businessMode?'filters':mode)} className={button+' min-h-11 flex-1 whitespace-nowrap'} onClick={()=>openPanel('filters')}><SlidersHorizontal size={15} className="mr-1 inline"/>Filtros</button>
+        {administrator&&<button aria-pressed={activeMode==='teams'} aria-expanded={drawer==='teams'} className={button+' aria-pressed:border-cyan-400 aria-pressed:text-cyan-200'+' min-h-11 flex-1 whitespace-nowrap'} onClick={()=>openPanel('teams')}><Users size={15} className="mr-1 inline"/>Equipos</button>}
+        <button aria-expanded={drawer==='tools'} className={button+' min-h-11 flex-1 whitespace-nowrap'} onClick={()=>openPanel('tools')}><Route size={15} className="mr-1 inline"/>Rutas</button>
+      </div>
+      {businessMode&&!!previewLayers.length&&<button className={button} onClick={()=>{setPreviewLayers([]);setMapSelection(null);}}>Quitar vista previa</button>}
+    </header>
+    <main className="relative flex min-h-0 flex-1 flex-col md:flex-row-reverse">
+      <div ref={mapPanel} tabIndex={-1} aria-label="Mapa territorial" className="flex min-h-0 min-w-0 flex-1 flex-col focus:outline-none">
+        <div className="relative min-h-0 flex-1">
+        {view==='google'?<GoogleTerritorialMap fill center={center} points={mapPoints} markerLabels={labels} route={showRoute?route.geometry:EMPTY_GEOMETRY} geographicLayers={mapLayers} fitCoordinates={fitCoordinates} pickedLocation={surveying?surveyPicked:businessMode?picked:null} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>
+          :<SatelliteRadarCanvas fill center={center} points={mapPoints} markerLabels={labels} selectedId={selectedId||surveyPointId||rewards.point?.id} layer={view} route={showRoute?route.geometry:EMPTY_GEOMETRY} geographicLayers={mapLayers} fitLabel="Ajustar ubicaciones" fitCoordinates={fitCoordinates} pickedLocation={surveying?surveyPicked:businessMode?picked:null} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>}
+        </div>
+        <div className="shrink-0 border-t border-slate-700 bg-slate-950 px-3 py-1.5 text-[11px]">
+          {surveying && <p className="font-semibold text-rose-200" role="status">
+            ● Encuestas · {surveyLayer.error?'No se pudieron cargar todos los envíos':!surveyLayer.enabled?'Datos de prueba':surveyLayer.loading?'Cargando…':
+              <>{surveyLayer.points.length} {surveyLayer.points.length === 1 ? 'envío' : 'envíos'} en {places.markers.length} {places.markers.length === 1 ? 'ubicación' : 'ubicaciones'}</>}
+          </p>}
+          {mode==='draws' && <p className="font-semibold text-violet-200" role="status">
+            ● Sorteos · {rewards.error || (rewards.loading?'Cargando…':rewards.draw?rewards.points.length+' con GPS en '+rewards.places.markers.length+(rewards.places.markers.length===1?' ubicación':' ubicaciones'):'Sin sorteos recibidos')}
+          </p>}
+          {businessMode && <p role="status">
+            {type==='all'||type==='import'?<span className="font-semibold text-amber-300">● Emprendedores · {importedVisible.size} {importedVisible.size===1?'ubicación':'ubicaciones'}</span>:null}
+            {type!=='import'&&<span className="text-slate-300"> ● Equipos · {filtered.length-importedVisible.size} puntos</span>}
+          </p>}
+        </div>
+      </div>
+      <aside aria-label="Opciones del mapa" style={{display:drawer?undefined:'none'}} className="z-[1100] flex h-[56%] w-full shrink-0 flex-col overflow-hidden border-t border-slate-700 bg-slate-950 shadow-xl md:h-full md:w-[min(25rem,42%)] md:border-r md:border-t-0">
+        <div className="flex items-center justify-between border-b border-slate-700 px-3 py-1"><h3 className="font-bold">{drawer?({filters:'Qué mostrar',layers:'Emprendedores',draws:'Sorteos · Sorteapp',teams:'Equipos por aspirante',tools:'Rutas y ubicaciones',surveys:'Encuestas en el mapa'})[drawer]:''}</h3><button aria-label="Cerrar opciones" className="flex min-h-11 min-w-11 items-center justify-center rounded-lg hover:bg-slate-800" onClick={()=>setDrawer(null)}><X size={18}/></button></div>
+        <div ref={layersPanel} className="min-h-0 space-y-4 overflow-auto overscroll-contain p-3">
           {(drawer==='filters'||drawer==='teams')&&<>
             <label className="block text-xs">Buscar<input aria-label="Buscar ubicación" className={'mt-1 '+input} value={search} onChange={e=>setSearch(e.target.value)} placeholder="Nombre, dato de la ficha, placa…"/></label>
             <label className="block text-xs">Mostrar<select aria-label="Recursos del mapa" className={'mt-1 '+input} value={type} onChange={e=>setType(e.target.value)}><option value="all">Emprendimientos y equipos</option><option value="import">Solo emprendimientos / importaciones</option><option value="team">Todos los equipos</option><option value="leader">Solo líderes</option><option value="member">Solo integrantes</option><option value="vehicle">Solo vehículos</option></select></label>
@@ -184,7 +256,7 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
               <label className="block text-xs">Aspirante<select aria-label="Aspirante del equipo" className={'mt-1 '+input} value={candidate} onChange={e=>{setCandidate(e.target.value);setLeader('all');}}><option value="all">Todos los aspirantes</option><option value="unassigned">Sin aspirante asignado</option>{candidates.filter(row=>row.tenantId===tenantId).map(row=><option key={row.id} value={row.id}>{row.fullName} · {row.chamber}</option>)}</select></label>
               <label className="block text-xs">Equipo / líder<select aria-label="Equipo del mapa" className={'mt-1 '+input} value={leader} onChange={e=>setLeader(e.target.value)}><option value="all">Todos los equipos</option>{scopedLeaders.filter(row=>candidate==='all'||(candidate==='unassigned'?!row.assignedCandidateId:row.assignedCandidateId===candidate)).map(row=><option key={row.id} value={row.id}>{row.fullName}</option>)}</select></label>
               <label className="block text-xs">Ubicación del equipo<select aria-label="Origen de ubicación" className={'mt-1 '+input} value={source} onChange={e=>setSource(e.target.value)}><option value="all">GPS y ubicaciones registradas</option><option value="gps">Reportes GPS</option><option value="registered">Ubicaciones registradas</option><option value="missing">Sin ubicación (ver lista)</option></select></label>
-              <p className="text-[11px] text-slate-400">Estos filtros se aplican a equipos. Los emprendimientos se controlan con «Mostrar» y «Capas».</p>
+              <p className="text-[11px] text-slate-400">Estos filtros se aplican a equipos. Los emprendimientos se controlan con «Mostrar» y «Emprendedores».</p>
             </div>}
             <div className="grid grid-cols-2 gap-2"><label className="text-xs">Municipio<select aria-label="Municipio del mapa" className={'mt-1 '+input} value={municipality} onChange={e=>{setMunicipality(e.target.value);setZone('todos');}}><option value="todos">Todos</option>{municipalities.map(item=><option key={item}>{item}</option>)}</select></label><label className="text-xs">Zona / vereda<select aria-label="Zona del mapa" className={'mt-1 '+input} value={zone} onChange={e=>setZone(e.target.value)}><option value="todos">Todas</option>{zones.map(item=><option key={item}>{item}</option>)}</select></label></div>
             {!!shownLayers.length&&<details open className="space-y-3 rounded-xl border border-amber-800/60 p-3"><summary className="text-sm font-semibold text-amber-200">Filtrar negocios importados</summary><p className="text-xs text-slate-400">Se conservan los campos del archivo. Sexo y condición de víctima corresponden únicamente al dato declarado.</p>{([['location','Ubicación del negocio'],['activity','Tipo de negocio / actividad'],['list','Lista original del KML'],['victim','Víctima · dato declarado'],['sex','Sexo · dato declarado']] as [keyof GeographicFilters,string][]).map(([key,label])=><label key={key} className="block text-xs">{label}<select aria-label={label} className={'mt-1 '+input} value={businessFilters[key]} onChange={event=>{setBusinessFilters(previous=>({...previous,[key]:event.target.value}));setType('import');}}><option value="all">Todos los valores</option>{businessOptions[key].map(value=><option key={value} value={value}>{value}</option>)}</select></label>)}<p className="text-xs">{displayLayers.reduce((sum,layer)=>sum+layer.features.length,0)} fichas coincidentes</p><button className={button} disabled={!displayLayers.length} onClick={()=>downloadText('negocios-filtrados.kml',geographicKml(displayLayers),'application/vnd.google-earth.kml+xml')}>Exportar KML filtrado</button></details>}
@@ -199,8 +271,14 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
             {!filteredTeams.length&&<p className="text-sm text-slate-400">No hay equipos que coincidan con los filtros.</p>}
           </>}
           {drawer==='surveys'&&surveysAvailable&&!surveyLayer.enabled&&<SurveyMapDemoNotice onUseRealData={onUseRealData?()=>onUseRealData():undefined}/>}
-          {drawer==='surveys'&&surveyLayer.enabled&&<SurveyMapPanel tenants={tenants} onSelectTenant={onSelectTenant} layer={surveyLayer} onSelect={selectPoint} onFit={fitSurveys}
-            onLoad={id=>{surveyLayer.setSurveyId(id);setPendingSurvey(id);}}/>}
+          {drawer==='surveys'&&surveyLayer.enabled&&<SurveyMapPanel tenants={tenants} layer={surveyLayer} onSelect={selectPoint} onFit={fitActive}
+            onLoad={(id,organization)=>{surveyLayer.setSurveyId(id,organization);setPendingSurvey(id);}}/>}
+          {drawer==='draws'&&drawsAvailable&&<RewardMapPanel layer={rewards} tenants={tenants} onFit={fitActive} onSelect={selectPoint}/>}
+          {drawer==='layers'&&<div className="space-y-2 text-xs">
+            <p className="text-slate-300">{displayLayers.reduce((sum,layer)=>sum+layer.features.length,0)} fichas · {importedVisible.size} ubicaciones en el mapa</p>
+            <div className="flex gap-2"><button className={button+' min-h-11'} onClick={fitActive}>Ver en el mapa</button>
+            <button className={button+' min-h-11'} onClick={()=>openPanel('filters')}>Buscar y filtrar</button></div>
+          </div>}
           <div hidden={drawer!=='layers'}><GeographicImportPanel tenantId={tenantId} layers={geographicLayers} hidden={hiddenLayers} onToggle={id=>setHiddenLayers(previous=>{const next=new Set(previous);next.has(id)?next.delete(id):next.add(id);return next;})} onViewLayer={parts=>{viewLayer(parts);setDrawer(null);}} onPreviewLayer={parts=>{setPreviewLayers(parts);if(parts.length){viewLayer(parts);setMessage('Vista previa local del archivo · todavía no se ha guardado.');setDrawer(null);}}} onRoute={saved=>{viewRoute(saved);setDrawer(null);}} readOnly={readOnly} onUseRealData={onUseRealData} initialImport={initialImport} onImportRestored={onImportRestored} canSave={canEditElectoralData(currentUser.role)}/></div>
           {drawer==='tools'&&<><div className="flex flex-wrap gap-2"><button className={button} aria-pressed={placing} onClick={()=>{setPlacing(!placing);setDrawer(null);}}>Elegir ubicación en mapa</button>{administrator&&<button className={button} onClick={()=>void useGPS()}>Mi ubicación GPS</button>}{administrator&&onOpenTracking&&<button className={button} onClick={()=>onOpenTracking()}>Recorridos y seguimiento</button>}</div>
                 <section className={section}>
@@ -231,19 +309,12 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
           </>}
         </div>
       </aside>
+      {mode==='draws'&&<RewardMapCard layer={rewards} onSelect={selectPoint}/>}
       {selectedFeature&&selectedLayer&&<div className="absolute bottom-3 right-3 top-20 z-[1200] w-[min(420px,calc(100%-24px))]"><GeographicFeatureCard key={selectedLayer.id+'-'+selectedFeature.id} layer={selectedLayer} feature={selectedFeature} readOnly={readOnly||previewLayers.some(layer=>layer.id===selectedLayer.id)||!canEditElectoralData(currentUser.role)} onClose={()=>{setFeatureRef(null);setSelectedId('');}}/></div>}
       {surveyPoint&&!selectedFeature&&<div className="absolute bottom-3 right-3 top-20 z-[1200] w-[min(420px,calc(100%-24px))]"><SurveySubmissionCard layer={surveyLayer} point={surveyPoint} onSelect={selectPoint} onClose={()=>{setSurveyPointId('');setSurveyPlacing(false);setSurveyPicked(null);}} placing={surveyPlacing} picked={surveyPicked} onPlacing={active=>{setSurveyPlacing(active);setSurveyPicked(null);if(active)setPlacing(false);}}/></div>}
       {selected&&selected.type!=='import'&&!drawer&&<article aria-label="Ficha del equipo" className="absolute bottom-12 right-3 z-[1100] w-[min(360px,calc(100%-24px))] rounded-xl border border-slate-600 bg-slate-900 p-4 shadow-2xl"><button aria-label="Cerrar ficha de equipo" className="float-right p-1" onClick={()=>setSelectedId('')}><X size={18}/></button><h3 className="pr-6 font-bold">{selected.name}</h3><p className="mt-1 text-xs text-slate-400">{selected.subtitle} · {selected.municipality}</p><p className="mt-2 text-sm text-cyan-200">{selected.status}</p>{selected.capturedAt&&<p className="mt-1 text-xs">Última actualización: {new Date(selected.capturedAt).toLocaleString('es-CO')}</p>}<div className="mt-3 flex gap-2"><button className={button} onClick={()=>{addStop(selected,selected.name);setDrawer('tools');}}>Añadir a ruta</button><a className={button} href={googleLocationUrl(selected)} target="_blank" rel="noreferrer">Google Maps</a></div></article>}
       {placing&&<div className="absolute left-1/2 top-3 z-[1050] flex max-w-[70%] -translate-x-1/2 items-center gap-2 rounded-xl bg-amber-950 p-3 text-xs text-amber-100">Toque el mapa para elegir una ubicación.<button className="underline" onClick={()=>setPlacing(false)}>Terminar</button></div>}
       {message&&<div role="status" className="absolute bottom-12 left-3 z-[1300] flex max-w-[calc(100%-24px)] items-center gap-3 rounded-xl border border-cyan-700 bg-slate-950 p-3 text-xs text-cyan-100">{message}<button aria-label="Cerrar mensaje" onClick={()=>setMessage('')}><X size={16}/></button></div>}
-      <div className="pointer-events-none absolute bottom-10 left-3 z-[1000] max-w-[calc(100%-24px)] rounded-lg bg-slate-950/90 px-3 py-2 text-[11px] text-slate-300">
-        {surveyLayer.points.length > 0 && <p className="font-semibold text-rose-200" role="status">
-          ● Encuestas · {surveyLayer.points.length} {surveyLayer.points.length === 1 ? 'envío' : 'envíos'} en {places.markers.length} {places.markers.length === 1 ? 'ubicación' : 'ubicaciones'}
-        </p>}
-        {(filtered.length > 0 || !surveyLayer.points.length) && <p>
-          {filtered.length} {filtered.length === 1 ? 'punto' : 'puntos'} de equipos y capas · <span className="text-amber-300">● Emprendimientos</span> · <span className="text-emerald-300">● Líderes</span> · <span className="text-purple-300">● Integrantes</span> · <span className="text-blue-300">● Vehículos</span>
-        </p>}
-      </div>
     </main>
   </div>,document.body);
 };

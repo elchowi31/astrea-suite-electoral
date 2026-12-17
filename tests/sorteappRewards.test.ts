@@ -1,3 +1,5 @@
+import {deliveryPoints,isDrawEntry,type Draw,type Entry} from '../src/lib/rewardMap.ts';
+import {groupMapMarkers} from '../src/lib/territorialMaps.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
@@ -26,6 +28,30 @@ test('delivery requires separate prior consent, valid coordinates and confirmati
   (event:any)=>event.entry.delivery.address.municipality='',
   (event:any)=>event.entry.delivery.address.politicalPreference='candidate',
  ]){const event=withDelivery();change(event);assert.throws(()=>parseSorteappRewardsEvent(event));}
+});
+
+test('el mapa solo ubica inscripciones activas del sorteo y organización con GPS confirmado para entrega',()=>{
+ const event=withDelivery();
+ const draw:Draw={...event.draw,source:'sorteapp',name:event.draw.title};
+ const entry:Entry={...event.entry,drawId:draw.id,tenantId:draw.tenantId,source:draw.source,kind:draw.kind,paid:false,entryPrice:0,consent:event.consent};
+ assert.equal(isDrawEntry(entry,draw),true);
+ for(const diff of [{status:'withdrawn' as const},{drawId:'otro'},{tenantId:'otro'},{paid:true},{entryPrice:1},{source:'otro'},{consent:undefined}])
+   assert.equal(isDrawEntry({...entry,...diff},draw),false);
+ assert.equal(isDrawEntry(entry,{...draw,paid:true}),false);
+ const {delivery}=event.entry;
+ for(const invalid of [undefined,{...delivery,location:undefined},{...delivery,consent:{...delivery.consent,scopes:['address']}},
+  {...delivery,consent:{...delivery.consent,purpose:'otro'}},...[
+   {confirmedForDelivery:false},{source:'otra'},{latitude:91},{longitude:NaN},{latitude:0,longitude:0},{accuracyMeters:-1},
+  ].map(change=>({...delivery,location:{...delivery.location,...change}}))])
+   assert.deepEqual(deliveryPoints([{...entry,delivery:invalid}]),[]);
+ const points=deliveryPoints([entry,{...entry,id:'segunda'}]);
+ assert.equal(points.length,2);
+ assert.equal(points[0].type,'delivery');
+ assert.equal(JSON.stringify(points).includes(event.entry.email),false);
+ const {labels,markers}=groupMapMarkers(points,'segunda','participantes');
+ assert.equal(markers.length,1);
+ assert.equal(labels.segunda,'2');
+ assert.match(markers[0].name,/2 participantes/);
 });
 
 test('Sorteapp signature authenticates the exact request bytes',()=>{
@@ -105,10 +131,14 @@ test('server-to-server persistence is idempotent and withdrawal removes particip
  const saved=decodeFields(mock.docs.get(entryPath)!.fields);assert.equal(saved.participant.name,'Participante de prueba');assert.equal(saved.consent.accepted,true);
  assert.equal(saved.delivery.address.municipality,'Astrea');assert.equal(saved.delivery.location.latitude,9.4981);assert.equal(saved.delivery.consent.purpose,'reward_delivery');
  assert.ok([...mock.docs.keys()].every(path=>!path.startsWith('votantes_rasos/')&&!path.startsWith('lideres/')));
+ const storedDraw=decodeFields(mock.docs.get(entryPath.split('/participantes/')[0])!.fields) as Draw;
+ assert.ok(isDrawEntry(saved as Entry,storedDraw));
+ assert.equal(deliveryPoints([saved as Entry]).length,1);
  const replayWithNewEvent=parseSorteappRewardsEvent({...created(),eventId:'event-002'});assert.deepEqual(await process(replayWithNewEvent),{accepted:true,duplicate:true});
  const deleted=parseSorteappRewardsEvent({schemaVersion:1,eventId:'event-delete-1',eventType:'draw.entry.deleted',occurredAt:new Date().toISOString(),draw:{id:'draw-001',tenantId:'tenant-astrea-2026'},entry:{id:'entry-001'}});
  assert.deepEqual(await process(deleted),{accepted:true,duplicate:false,deleted:true});
  const withdrawn=decodeFields(mock.docs.get(entryPath)!.fields);assert.equal(withdrawn.status,'withdrawn');assert.equal(withdrawn.participant,undefined);assert.equal(withdrawn.consent,undefined);
+ assert.equal(isDrawEntry(withdrawn as Entry,storedDraw),false);
  assert.equal(withdrawn.delivery,undefined);assert.equal(JSON.stringify([...mock.docs.entries()]).includes('Calle ficticia'),false);
  assert.deepEqual(await process(parseSorteappRewardsEvent({...withDelivery(),eventId:'delayed-event'})),{accepted:true,duplicate:true});assert.equal(decodeFields(mock.docs.get(entryPath)!.fields).delivery,undefined);
 });

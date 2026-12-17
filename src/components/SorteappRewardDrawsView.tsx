@@ -1,13 +1,11 @@
 import {DeliveryDetails,RewardDeliveryPanel} from './RewardDeliveryPanel';
-import type {RewardDelivery} from '../lib/rewardDelivery';
+import {isFreeDraw, isDrawEntry, type Draw, type Entry} from '../lib/rewardMap';
 import React,{useEffect,useMemo,useState} from 'react';
 import {collection,limit,onSnapshot,orderBy,query,where} from 'firebase/firestore';
 import {Gift,RefreshCw,ShieldCheck} from 'lucide-react';
 import {db} from '../lib/firebase';
 import type {UserProfile} from '../types';
 
-type Draw={id:string;tenantId:string;source?:string;kind?:string;paid?:boolean;name:string;prize:string;currency?:string;entryPrice?:number;updatedAt?:string};
-type Entry={id:string;tenantId:string;drawId:string;source?:string;kind?:string;paid?:boolean;status?:'withdrawn';participant?:{name:string;email?:string;phone?:string};consent?:{accepted:boolean;purpose:string;policyVersion:string;acceptedAt:string};registeredAt?:string;delivery?:RewardDelivery};
 const date=(value?:string)=>{const time=value?new Date(value).getTime():NaN;return Number.isFinite(time)?new Date(time).toLocaleString('es-CO',{dateStyle:'medium',timeStyle:'short'}):'—';};
 export function SorteappRewardDrawsView({user,tenantId}:{user:UserProfile;tenantId:string}){
  const [draws,setDraws]=useState<Draw[]>([]),[selectedId,setSelectedId]=useState(''),[entries,setEntries]=useState<Entry[]>([]),[busy,setBusy]=useState(true),[entriesBusy,setEntriesBusy]=useState(false),[error,setError]=useState(''),[entriesError,setEntriesError]=useState('');
@@ -15,7 +13,7 @@ export function SorteappRewardDrawsView({user,tenantId}:{user:UserProfile;tenant
   setDraws([]);setSelectedId('');setEntries([]);setBusy(true);setError('');
   if(user.role!=='AdminGlobal'||!tenantId){setBusy(false);setError('Este módulo está disponible para el administrador global.');return;}
   const stop=onSnapshot(query(collection(db,'sorteos_bienestar'),where('tenantId','==',tenantId),limit(100)),snapshot=>{
-   const next=snapshot.docs.map(item=>({...(item.data() as Omit<Draw,'id'>),id:item.id} as Draw)).filter(item=>item.source==='sorteapp'&&item.kind==='employee_wellbeing_free'&&item.paid===false).sort((a,b)=>(b.updatedAt||'').localeCompare(a.updatedAt||''));
+   const next=snapshot.docs.map(item=>({...(item.data() as Omit<Draw,'id'>),id:item.id} as Draw)).filter(isFreeDraw).sort((a,b)=>(b.updatedAt||'').localeCompare(a.updatedAt||''));
    setDraws(next);setSelectedId(current=>next.some(item=>item.id===current)?current:next[0]?.id||'');setBusy(false);setError('');
   },()=>{setBusy(false);setError('No se pudieron leer los sorteos de esta organización. Verifique el acceso de administrador.');});
   return()=>stop();
@@ -26,7 +24,7 @@ export function SorteappRewardDrawsView({user,tenantId}:{user:UserProfile;tenant
   if(!selected||user.role!=='AdminGlobal'){setEntriesBusy(false);return;}
   setEntriesBusy(true);
   const stop=onSnapshot(query(collection(db,'sorteos_bienestar',selected.id,'participantes'),orderBy('registeredAt','desc'),limit(200)),snapshot=>{
-   setEntries(snapshot.docs.map(item=>({...(item.data() as Omit<Entry,'id'>),id:item.id} as Entry)).filter(item=>item.status!=='withdrawn'&&item.tenantId===tenantId&&item.drawId===selected.id&&item.source==='sorteapp'&&item.kind==='employee_wellbeing_free'&&item.paid===false));setEntriesBusy(false);setEntriesError('');
+   setEntries(snapshot.docs.map(item=>({...(item.data() as Omit<Entry,'id'>),id:item.id} as Entry)).filter(item=>isDrawEntry(item,selected)));setEntriesBusy(false);setEntriesError('');
   },()=>{setEntriesBusy(false);setEntriesError('No se pudieron leer las inscripciones de este sorteo.');});
   return()=>stop();
  },[selected?.id,user.role,tenantId]);
