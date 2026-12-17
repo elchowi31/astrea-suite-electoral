@@ -41,11 +41,25 @@ La cola cifrada admite 650 inscripciones nuevas. El tablero y el mapa consultan 
 - El mapa distingue a los participantes en violeta, ganadores pendientes en dorado y entregas en verde. Naranja indica revisión. En la lista use **Gestionar entrega → Registrar entrega → Confirmar entrega**. La referencia de entrega es opcional.
 - La administración debe comunicar el resultado y coordinar la entrega. El formulario público no publica datos de los ganadores.
 
+## Puntos y reconocimientos por invitación
+
+Al inscribirse se genera una boleta y un enlace personal. **Copiar mi enlace para invitar** comparte solamente la invitación. Para volver al marcador, use **Ya me inscribí** en el formulario con el comprobante privado. El administrador también puede recuperar un enlace personal desde **Ver ficha**, incluso en una boleta anterior de Sorteapp.
+
+Cada nueva inscripción directa y aceptada por ese enlace suma un punto. Abrirlo, duplicar un celular o invitar indirectamente no suma. Un registro válido comprueba una inscripción por celular declarado, sin verificación por SMS. Los puntos no generan boletas ni dependen de una campaña.
+
+Por defecto hay un reconocimiento al llegar a 10 puntos y otro cada 5 adicionales. Con 20 puntos hay tres reconocimientos. Antes del primer punto el administrador puede cambiar las metas y describir la recompensa inicial y la adicional desde **Editar sorteo → Puntos y reconocimientos**. Después se conservan las condiciones. Use **Orden → Más puntos → Ver ficha → Registrar entrega de reconocimiento**. Cada nivel tiene su propia confirmación. Las entregas son manuales e independientes del kit.
+
 ## Incorporación al equipo
 
 En un sorteo propio, la estadística equivale a **100 × altas confirmadas con referencia voluntaria / inscripciones del sorteo**. Sin inscripciones aparece un guion. No se intenta identificar integrantes por su teléfono, dirección o cercanía geográfica.
 
 La persona que se incorporó posteriormente, con una cuenta de equipo activa en la misma organización, puede entrar por su menú de cuenta a **Mi perfil y acceso → Referencia voluntaria de un sorteo de Astrea**. Debe pegar su comprobante, autorizar el uso estadístico y confirmar. La referencia no crea la cuenta ni afecta la posibilidad de ganar. Se cuenta una vez por comprobante y cuenta dentro del sorteo. Es una medida histórica de incorporaciones declaradas, no de permanencia ni de causalidad. En sorteos continuados, el denominador incluye la lista activa completa. Solo las altas desde el formulario propio emiten comprobantes para una posible referencia voluntaria posterior.
+
+En **Conversión al equipo → Crear enlace de invitación por líder**, seleccione un líder de la organización del sorteo. Este enlace guarda la referencia de origen en el comprobante privado. Es distinto del enlace de puntos de una boleta. No se pasa la lista de participantes a la campaña.
+
+Al crear la cuenta desde **Usuarios y accesos**, registre el **Líder que gestionó el alta** cuando se conozca. La auditoría conserva ese dato aunque cambie el líder asignado. Solo cuando el titular aporta su comprobante con autorización se incluyen en **Línea de tiempo por líder** los días de inscripción, alta y confirmación en Colombia. Los grupos distinguen el mismo líder, otro líder, inscripciones sin enlace de líder y altas sin líder registrado. Una fecha previa y un comprobante voluntario no demuestran causalidad.
+
+Las inscripciones residen en `sorteos_bienestar`, los accesos en `usuarios` y las estadísticas autorizadas en `estadisticas_incorporacion`. Las nuevas estadísticas excluyen el nombre, contacto, ubicación, boleta e identificador de cuenta. Hay dos controles de duplicados separados, por cuenta y comprobante, con resúmenes autenticados. La interfaz administrativa es global. Conserve estable la variable de servidor `DRAW_INVITATION_KEY` de 32 bytes en hexadecimal. No incluirla en el cliente ni en archivos versionados.
 
 ## Puntos de referencia de líderes
 

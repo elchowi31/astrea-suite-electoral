@@ -55,7 +55,7 @@ export async function createPersonalOrganization(input: ProfileInput, password: 
 }
 
 /** A secondary Auth instance preserves the administrator's verified session. */
-export async function createTeamUser(input: ProfileInput, password: string, actor: UserProfile): Promise<UserProfile> {
+export async function createTeamUser(input: ProfileInput, password: string, actor: UserProfile, intakeLeaderId = ''): Promise<UserProfile> {
   requireOnlineMutation('Conéctese para crear y autorizar el acceso de otra persona. Se conserva el formulario.');
   checkInput(input, password);
   if (auth.currentUser?.uid !== actor.uid || !canManageUsers(actor) || !assignableRoles(actor).includes(input.role) || (actor.role !== 'AdminGlobal' && actor.tenantId !== input.tenantId)) throw new Error('No tiene permiso para crear ese acceso.');
@@ -68,9 +68,9 @@ export async function createTeamUser(input: ProfileInput, password: string, acto
     const now = new Date().toISOString();
     const profile: UserProfile = { ...input, uid: createdUser.uid, email: createdUser.email!, createdAt: now, active: true, accessVersion: 2 };
     const batch = writeBatch(db);
-    batch.set(doc(db, 'usuarios', profile.uid), { ...omitUndefined(profile), updatedAt: now, updatedBy: actor.uid });
     const auditId = crypto.randomUUID();
-    batch.set(doc(db, 'auditoria', auditId), { id: auditId, tenantId: profile.tenantId, actorId: actor.uid, entity: 'usuarios', entityId: profile.uid, action: 'create', createdAt: now });
+    batch.set(doc(db, 'usuarios', profile.uid), { ...omitUndefined(profile), updatedAt: now, updatedBy: actor.uid, intakeAuditId: auditId });
+    batch.set(doc(db, 'auditoria', auditId), { id: auditId, tenantId: profile.tenantId, actorId: actor.uid, entity: 'usuarios', entityId: profile.uid, action: 'create', intakeLeaderId, createdAt: now });
     await batch.commit();
     return profile;
   } catch (error) {

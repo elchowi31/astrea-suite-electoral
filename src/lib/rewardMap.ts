@@ -5,7 +5,7 @@ import {validLocation, type TerritoryPoint} from './territorialMaps.js';
 
 export type Draw={ticketNumbers?:Record<string,number>;awaitingStorage?:boolean;sorteappKind?:string;sourceDrawHash?:string;results?:DrawResults;id:string;tenantId:string;source?:string;kind?:string;paid?:boolean;name:string;prize:string;currency?:string;entryPrice?:number;updatedAt?:string};
 export type PendingRegistration={draw:Draw;entry:Entry};
-export type Entry={ticketNumber?:number;awaitingStorage?:boolean;id:string;tenantId:string;drawId:string;source?:string;kind?:string;paid?:boolean;entryPrice?:number;status?:'withdrawn';participant?:{name:string;email?:string;phone?:string};consent?:{accepted:boolean;purpose:string;policyVersion:string;acceptedAt:string};registeredAt?:string;receivedAt?:string;delivery?:RewardDelivery};
+export type Entry={recognitions?:{at:string;by:string;threshold:number;reward:string}[];ticketNumber?:number;awaitingStorage?:boolean;id:string;tenantId:string;drawId:string;source?:string;kind?:string;paid?:boolean;entryPrice?:number;status?:'withdrawn';participant?:{name:string;email?:string;phone?:string};consent?:{accepted:boolean;purpose:string;policyVersion:string;acceptedAt:string};registeredAt?:string;receivedAt?:string;delivery?:RewardDelivery};
 
 export const ticketLabel=(number?:number)=>number?'#'+String(number).padStart(4,'0'):'';
 

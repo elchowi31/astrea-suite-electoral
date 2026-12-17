@@ -1,3 +1,4 @@
+import {PersonalPoints,PointsGuide} from './DrawPoints';
 import React,{useEffect,useState} from 'react';
 import {CheckCircle2,CalendarDays,Copy,MapPin,Radio,ShieldCheck} from 'lucide-react';
 import {DrawBoard} from './DrawBoard';
@@ -20,7 +21,10 @@ export function PublicDrawForm({id}:{id:string}){
   const [watch,setWatch]=useState(()=>new URLSearchParams(window.location.search).has('en-vivo'));
   const [offline,setOffline]=useState(false);
   const [number,setNumber]=useState<number>();
+  const [invitation,setInvitation]=useState(()=>new URLSearchParams(window.location.search).get('invitacion')||'');
+  const [origin,setOrigin]=useState('');
   const [receipt]=useState(()=>crypto.randomUUID().replaceAll('-',''));
+  const voucher=id+'.'+receipt+(origin?'.'+origin:'');
   const [manual,setManual]=useState(false),[locating,setLocating]=useState(false);
   useEffect(()=>{
     let live=true;
@@ -73,8 +77,8 @@ export function PublicDrawForm({id}:{id:string}){
         finally{setLocating(false);}
       }
       const result=await send({action:'register',id,receipt,policy:communityPolicy,name:values.get('name'),phone:values.get('phone'),
-        accepted,deliveryAccepted:accepted,...delivery});
-      setNumber(result.ticketNumber);setDone(true);
+        accepted,invitation,deliveryAccepted:accepted,...delivery});
+      setOrigin(result.origin||'');setNumber(result.ticketNumber);setDone(true);
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -109,8 +113,9 @@ export function PublicDrawForm({id}:{id:string}){
           <h2 className="text-xl font-bold">Inscripción confirmada</h2>
           {number&&<DrawBoard digits={String(number).padStart(4,'0')} mode="ticket"/>}
           <p className="text-sm text-slate-600">Conserva tu comprobante privado. La organización podrá contactarte si ganas.</p>
-          <code className="block break-all rounded-lg bg-violet-50 p-3 text-xs text-violet-900 select-all">{id+'.'+receipt}</code>
-          <button type="button" className={btn} onClick={async()=>{try{await navigator.clipboard.writeText(id+'.'+receipt);setCopied(true);}catch{setError('Selecciona y copia el comprobante que aparece arriba.');}}}><Copy size={16}/>{copied?'Copiado':'Copiar comprobante'}</button>
+          <code className="block break-all rounded-lg bg-violet-50 p-3 text-xs text-violet-900 select-all">{voucher}</code>
+          <button type="button" className={btn} onClick={async()=>{try{await navigator.clipboard.writeText(voucher);setCopied(true);}catch{setError('Selecciona y copia el comprobante que aparece arriba.');}}}><Copy size={16}/>{copied?'Copiado':'Copiar comprobante'}</button>
+          {error&&<p role="alert">{error}</p>}
           <p className="text-xs text-slate-600">¡Gracias por participar!</p>
         </div>:info.state!=='open'?<p className="p-6" role="status">{info.state==='cancelled'?'Sorteo cancelado.':info.state==='drawn'?'Sorteo realizado. La organización contactará a las personas ganadoras.':info.state==='live'?'Sigue las cifras a medida que se publican.':'Inscripciones cerradas. Espera aquí el inicio del sorteo.'}</p>:watch?
         <p className="p-5 text-sm text-slate-600">El sorteo aún no comienza. Las cifras aparecerán aquí en directo.</p>:
@@ -120,6 +125,11 @@ export function PublicDrawForm({id}:{id:string}){
               <h2 className="text-xl font-bold">Inscríbete gratis</h2>
               <p className="text-slate-600">Una inscripción por celular. Al confirmar, recibirás un número aleatorio único de cuatro cifras.</p>
             </div>
+            <PointsGuide plan={info.pointPlan}/>
+            {invitation&&<div className="text-xs text-slate-700">
+              {invitation.startsWith('p')?'Tu inscripción sumará un punto a quien te invitó. No compartiremos tus datos con esa persona.':'El comprobante privado incluirá la referencia de esta invitación. Solo tú decides si lo usas después.'}
+              <button type="button" className="block min-h-11 font-semibold text-violet-800 underline" onClick={()=>{setInvitation('');setError('');}}>Continuar sin invitación</button>
+            </div>}
             <label className="block font-semibold">Nombre completo<input name="name" autoComplete="name" required maxLength={150} className={field}/></label>
             <label className="block font-semibold">Celular en Colombia<input name="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="300 000 0000" required maxLength={26} className={field}/></label>
             <div className="rounded-2xl border border-violet-100 bg-violet-50/60 px-4 pt-3">
@@ -139,6 +149,10 @@ export function PublicDrawForm({id}:{id:string}){
             <p className="flex gap-2 text-xs text-slate-600"><ShieldCheck className="shrink-0" size={16}/>Tus datos son privados y los administra la organización en Astrea.</p>
           </fieldset>
         </form>)}
+        {info&&info.state!=='cancelled'&&!watch&&<div className="space-y-3 px-5 pb-5">
+          <PersonalPoints id={id} receipt={done?receipt:undefined} send={send} open={info.state==='open'} plan={info.pointPlan}/>
+          {(done||info.state!=='open')&&<PointsGuide plan={info.pointPlan}/>}
+        </div>}
         {error&&!info&&<button className={btn+' m-4'} type="button" onClick={()=>window.location.reload()}>Volver a intentar</button>}
         {error&&(!info||done)&&<p className="m-4 rounded-xl bg-amber-100 p-3 text-sm text-amber-950" role="alert">{error}</p>}
       </section>
