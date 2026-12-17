@@ -99,7 +99,11 @@ async function commit(base:string,writes:unknown[],headers:Record<string,string>
  if(response.ok)return true;
  const data=await response.json().catch(()=>null);
  if(response.status===409||response.status===412||data?.error?.status==='ABORTED'||data?.error?.status==='FAILED_PRECONDITION'||data?.error?.status==='ALREADY_EXISTS')return false;
- throw new AgentError('Firestore no confirmó el registro de Sorteapp. Se puede reintentar el mismo aviso.',503);
+ const code=String(data?.error?.status||'');
+ const safeCode=/^[A-Z_]{1,40}$/.test(code)?code:'UNKNOWN';
+ const reason=String(data?.error?.message||'');
+ const category=reason.includes('name')?'document name':reason.includes('permission')?'permissions':reason.includes('Invalid JSON')?'JSON':reason.includes('field')?'field':'write';
+ throw new AgentError(`Firestore no confirmó el registro de Sorteapp (${response.status} ${safeCode}, ${category}). Se puede reintentar el mismo aviso.`,503);
 }
 const mapDocument=(base:string,path:string,fields:Record<string,unknown>,revision?:string)=>({update:{name:firestoreName(base,path),fields:encodeFields(fields)},currentDocument:revision?{updateTime:revision}:{exists:false}});
 function validateDrawScope(draw:Record<string,any>,tenantId:string,drawId:string){
