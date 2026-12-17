@@ -31,7 +31,7 @@ export function communityStore(project:string,database:string,token:string,reque
       const entries:Snapshot['data'][]=[];
       const params=new URLSearchParams({pageSize:'500'});
       if(includePhone)params.append('mask.fieldPaths','participant.phone');
-      for(const field of ['id','tenantId','drawId','source','status','kind','paid','entryPrice','consent'])
+      for(const field of ['id','tenantId','drawId','source','status','kind','paid','entryPrice','consent','registeredAt','receivedAt','ticketNumber'])
         params.append('mask.fieldPaths',field);
       do{
         const page=await read(path+'?'+params);

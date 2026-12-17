@@ -2,7 +2,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {collection, onSnapshot, query, where} from 'firebase/firestore';
 import {X} from 'lucide-react';
 import {authenticatedFetch,db} from '../lib/firebase';
-import {entriesWithPending,type PendingRegistration,isFreeDraw, type Draw, type Entry} from '../lib/rewardMap';
+import {ticketLabel,entriesWithPending,type PendingRegistration,isFreeDraw, type Draw, type Entry} from '../lib/rewardMap';
 import {groupMapMarkers, pointsAtSameLocation, type TerritoryPoint} from '../lib/territorialMaps';
 import type {Tenant, UserProfile} from '../types';
 import {prizeRoster,markerPriority,matchesPrizeFilter,type PrizeFilter,type PrizeReceipt} from '../lib/prizeRoster';
@@ -172,7 +172,7 @@ type Selection = {layer:Layer; onSelect:(point:TerritoryPoint)=>void};
 export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenants:Tenant[];onFit:()=>void}) {
   const {available,draw,error,loading,roster,members,points,places} = layer;
   const [search,setSearch] = useState('');
-  const matches=members.filter(({entry,prizes})=>[entry.participant?.name,entry.delivery?.address.municipality,...prizes.map(p=>p.prize)]
+  const matches=members.filter(({entry,prizes})=>[ticketLabel(entry.ticketNumber),entry.participant?.phone,entry.participant?.name,entry.delivery?.address.municipality,...prizes.map(p=>p.prize)]
     .join(' ').toLocaleLowerCase('es').includes(search.trim().toLocaleLowerCase('es')));
   return <section className="space-y-3 text-xs text-slate-300">
     {roster&&<RegistrationSummary roster={roster} draw={draw!}/>}
@@ -201,15 +201,15 @@ export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenan
         <p role="status">{members.length} {members.length===1?'inscripción':'inscripciones'} · {points.length} con GPS en {places.markers.length} {places.markers.length===1?'ubicación':'ubicaciones'} · {members.length-points.length} sin GPS confirmado</p>
         <div className="flex flex-wrap gap-x-3 gap-y-1"><span className="text-violet-300">● Participante</span>{draw.results && <><span className="text-amber-300">● Ganador pendiente</span><span className="text-emerald-300">● Entregado</span><span className="text-orange-300">● Revisar</span></>}</div>
         {points.length>0 && <button className={button+' w-full'} onClick={onFit}>Ver en el mapa</button>}
-        <label className="block">Buscar participante, municipio o premio
+        <label className="block">Buscar número, nombre, celular o municipio
           <input type="search" className={button+' mt-1 w-full'} value={search} onChange={e=>setSearch(e.target.value)}/>
         </label>
         {!matches.length && <p>Sin coincidencias.</p>}
         {matches.map(member=><article key={draw.id+member.entry.id} className="space-y-2 rounded-xl border border-slate-700 p-3">
-          <strong className="block break-words">{member.entry.participant?.name || 'Participante'}</strong>
+          <strong className="block break-words">{member.entry.ticketNumber&&<span className="mr-2 text-cyan-200 tabular-nums">{ticketLabel(member.entry.ticketNumber)}</span>}{member.entry.participant?.name || 'Participante'}</strong>
           {member.entry.awaitingStorage && <p className="text-amber-200">En espera de guardado</p>}
           {member.entry.registeredAt && <p className="text-slate-400">{new Date(member.entry.registeredAt).toLocaleString('es-CO',{timeZone:'America/Bogota'})}</p>}
-          {member.prizes.map(item=><p className="break-words text-amber-200" key={item.prizeKey}>#{item.position} · {item.prize} · {item.state==='delivered'?'Entregado':item.state==='pending'?'Pendiente':'Revisar'}</p>)}
+          {member.prizes.map(item=><p className="break-words text-amber-200" key={item.prizeKey}>Puesto {item.position} · {item.prize} · {item.state==='delivered'?'Entregado':item.state==='pending'?'Pendiente':'Revisar'}</p>)}
           {member.point?<button className={button+' w-full'} onClick={()=>onSelect(member.point!)}>Ver ubicación y ficha</button>:
             <p className="text-slate-400">Sin GPS confirmado</p>}
           <details><summary className="cursor-pointer py-2 text-cyan-200">{member.prizes.length?'Gestionar entrega':'Ver ficha'}</summary>

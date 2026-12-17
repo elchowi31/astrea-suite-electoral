@@ -8,9 +8,12 @@ export const validPublicId=(id:string)=>nativeDrawId.test(id)||publicSlug.test(i
 export const publicHost='sorteos-comunitarios-astrea.vercel.app';
 export const receiptId=/^[a-f0-9]{32}$/;
 export const communityPolicy='comunidad-2';
-export type PublicDraw={name:string;organization:string;prize:string;quantity:number;state:'open'|'closed'|'drawn'|'cancelled'};
+export type PublicDraw={name:string;organization:string;prize:string;quantity:number;state:'open'|'closed'|'live'|'drawn'|'cancelled';scheduledAt?:string;revealed?:string};
 export type NativeDraw=Draw & {source:'astrea';kind:'community_free';state:PublicDraw['state'];quantity:number;registered:number;
-  organizer?:string;publicTitle?:string;publicSlug?:string;createdBy:string;createdAt:string;closedAt?:string;closedBy?:string;drawnBy?:string;cancelledBy?:string};
+  organizer?:string;publicTitle?:string;publicSlug?:string;shareSlug?:string;sorteappPrize?:string;
+  scheduledAt?:string;revealed?:string;liveStartedAt?:string;
+  editRevision?:number;editedAt?:string;editedBy?:string;
+  createdBy:string;createdAt:string;closedAt?:string;closedBy?:string;drawnBy?:string;cancelledBy?:string};
 export const registrationPath=(id:string)=>'/sorteos/'+id;
 export function nativeDrawPath(path:string){
   const id=path.match(/^\/sorteos\/([^/]+)\/?$/)?.[1];
@@ -43,3 +46,8 @@ export function deliveryForRegistration(input:NativeSignup,now:string):RewardDel
     ...(gps?{location:{latitude:gps.latitude,longitude:gps.longitude,accuracyMeters:gps.accuracyMeters,
       capturedAt:new Date(gps.capturedAt).toISOString(),source:'device_geolocation' as const,confirmedForDelivery:true as const}}:{})};
 }
+
+// El formulario administrativo utiliza siempre la hora civil de Bogotá.
+export const drawDate=(value?:string)=>value?
+  new Date(value).toLocaleString('es-CO',{dateStyle:'long',timeStyle:'short',timeZone:'America/Bogota',hour12:true}):'Fecha por confirmar';
+export const drawDateInput=(value?:string)=>value?new Date(Date.parse(value)-5*3600000).toISOString().slice(0,16):'';

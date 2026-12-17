@@ -5,6 +5,7 @@ import {AgentError} from '../lib/requestAgent.js';
 import {googleFederatedFirestoreToken,readGoogleFederationEnvironment,type GoogleFederationEnvironment} from './googleFederation.js';
 import {decodeFields,encodeFields} from './requestAgent.js';
 import {privateJournal} from './drawQueueBlob.js';
+import {allocateTickets} from './drawTickets.js';
 import {drawPhoneKey} from './drawPhone.js';
 import {continuedDraw,type Draw} from '../lib/rewardMap.js';
 import {drawPurposes,isDrawKind,type DrawKind,type DrawResults} from '../lib/sorteappContract.js';
@@ -250,14 +251,16 @@ export async function processSorteappRewardsEvent(options:{projectId:string;data
   }
   const managed=previous&&continuedDraw(previous as Draw);
   if(managed&&(previous.state!=='open'||previous.results))throw new AgentError('Las inscripciones están cerradas en Astrea.',409);
-  if(managed&&previous.prize!==drawEvent.draw.prize)throw new AgentError('El premio difiere del sorteo activo.',409);
+  if(managed&&(previous.sorteappPrize||previous.prize)!==drawEvent.draw.prize&&previous.prize!==drawEvent.draw.prize)throw new AgentError('El premio difiere del sorteo activo.',409);
   const phone=managed&&drawPhoneKey(drawKey,drawEvent.entry.phone);
   if(phone&&await getDocument(base,drawPath+'/celulares/'+phone,headers,request)){
     await createReceipt(base,receiptPath,receiptFields('duplicate_entry'),headers,request);return {accepted:true,duplicate:true};
   }
-  const mergedDraw=managed?{...previous,registered:Number(previous.registered)+1,updatedAt:now}:{...drawData,...(previous?.results?{results:previous.results}:{}),
+  const ticketNumbers=managed?allocateTickets(previous.ticketNumbers,[entryKey]):undefined;
+  const ticketNumber=ticketNumbers?.[entryKey];
+  const mergedDraw=managed?{...previous,ticketNumbers,registered:Number(previous.registered)+1,updatedAt:now}:{...drawData,...(previous?.results?{results:previous.results}:{}),
     createdAt:previous?.createdAt||now,updatedAt:new Date().toISOString()};
-  const writes=[mapDocument(base,drawPath,mergedDraw,existingDraw?.updateTime),mapDocument(base,entryPath,entryData),mapDocument(base,receiptPath,receiptFields('created'))];
+  const writes=[mapDocument(base,drawPath,mergedDraw,existingDraw?.updateTime),mapDocument(base,entryPath,ticketNumber?{...entryData,ticketNumber}:entryData),mapDocument(base,receiptPath,receiptFields('created'))];
   if(phone)writes.push(mapDocument(base,drawPath+'/celulares/'+phone,{reserved:true}));
   if(await commit(base,writes,headers,request))return {accepted:true,duplicate:false};
  }

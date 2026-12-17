@@ -1,5 +1,6 @@
 import {CommunityDrawControls,ContinueDraw,CreateCommunityDraw} from './CommunityDrawControls';
 import type {NativeDraw} from '../lib/communityDraws';
+import {ticketLabel} from '../lib/rewardMap';
 import {authenticatedFetch} from '../lib/firebase';
 import React,{useState} from 'react';
 import {Gift,MapPin,Search} from 'lucide-react';
@@ -17,11 +18,13 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
   const layer=useRewardMapLayer(!!tenantId,user,false,tenantId,tenants);
   const {available,draw,roster,loading,error,members}=layer;
   const [search,setSearch]=useState('');
+  const [order,setOrder]=useState('recent');
   const [detail,setDetail]=useState('');
   if(user.role!=='AdminGlobal')return <p>Este módulo está reservado al administrador global.</p>;
   const term=normalize(search);
-  const matches=term?members.filter(({entry,prizes})=>normalize([entry.participant?.name,
-    entry.delivery?.address.municipality,...prizes.map(item=>item.prize)].join(' ')).includes(term)):members;
+  const matches=term?members.filter(({entry,prizes})=>normalize([ticketLabel(entry.ticketNumber),entry.participant?.name,entry.participant?.phone,
+    entry.delivery?.address.municipality,...prizes.map(item=>item.prize)].join(' ')).includes(term)):members.slice();
+  if(order==='number')matches.sort((a,b)=>(a.entry.ticketNumber??Infinity)-(b.entry.ticketNumber??Infinity));
   return <section className="space-y-4 pb-12 text-slate-100">
     <header className="flex items-start gap-3 rounded-2xl border border-violet-800/60 bg-slate-900 p-4">
       <Gift size={24} className="mt-1 shrink-0 text-violet-300" aria-hidden/>
@@ -49,7 +52,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
         </div>}
         {draw && roster && <>
           <RegistrationSummary roster={roster} draw={draw}/>
-          {draw.source==='astrea'&&<CommunityDrawControls draw={draw as NativeDraw} key={draw.id}/>}
+          {draw.source==='astrea'&&<CommunityDrawControls draw={draw as NativeDraw} key={draw.id} refresh={layer.refreshPrivateQueue}/>}
           {draw.source==='sorteapp'&&!roster.members.some(m=>m.entry.awaitingStorage)&&<ContinueDraw draw={draw} count={roster.members.length} onActivated={layer.refreshPrivateQueue} key={draw.id}/>}
           <PrizeSummary draw={draw} roster={roster}/>
         </>}
@@ -62,14 +65,21 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
           <div className="flex flex-col gap-2 sm:flex-row">
             <label className="relative min-w-0 flex-1">
               <Search size={16} className="absolute left-3 top-3.5 text-slate-400" aria-hidden/>
-              <input type="search" className={field+' pl-9'} aria-label="Buscar participante" placeholder="Nombre, municipio o premio" value={search} onChange={e=>setSearch(e.target.value)}/>
+              <input type="search" className={field+' pl-9'} aria-label="Buscar participante" placeholder="Número, nombre, celular o municipio" value={search} onChange={e=>setSearch(e.target.value)}/>
             </label>
             <select aria-label="Estado de premios" className={field+' sm:max-w-44'} value={layer.filter}
               onChange={e=>{setDetail('');layer.setFilter(e.target.value as PrizeFilter);}}>
               {filters.map(([key,label])=><option key={key} value={key}>{label} ({roster.members.filter(item=>matchesPrizeFilter(item,key)).length})</option>)}
             </select>
           </div>
-          <p className="text-xs text-slate-400">{matches.length} de {roster.members.length} {roster.members.length===1?'inscripción':'inscripciones · Las más recientes primero'}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+            <p>{matches.length} de {roster.members.length} {roster.members.length===1?'inscripción':'inscripciones'}</p>
+            {draw.source==='astrea'&&<label className="inline-flex items-center gap-2">Orden
+              <select className={field} value={order} onChange={e=>setOrder(e.target.value)}>
+                <option value="recent">Más recientes</option><option value="number">Por número</option>
+              </select>
+            </label>}
+          </div>
           {layer.points.length>0 && <RewardDeliveryPanel key={draw.id} entries={members.map(m=>m.entry)} markers={layer.points}/>}
           {matches.length===0 && <p className="text-sm text-slate-300">{roster.members.length?'Sin coincidencias para estos filtros.':'Aún no hay inscripciones activas.'}</p>}
           <ul aria-label="Participantes del sorteo" className="divide-y divide-slate-700">
@@ -79,7 +89,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
               return <li key={entry.id} className="min-w-0 space-y-2 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0 flex-auto break-words">
-                    <h3 className="break-words text-sm font-semibold">{entry.participant?.name}</h3>
+                    <h3 className="break-words text-sm font-semibold">{entry.ticketNumber&&<span className="mr-2 inline-block rounded-md border border-cyan-800 bg-cyan-950 px-2 py-1 text-cyan-200 tabular-nums">{ticketLabel(entry.ticketNumber)}</span>}{entry.participant?.name}</h3>
                     <p className="text-xs text-slate-400">{date(entry.registeredAt)} · {member.point?'Con GPS':'Sin GPS confirmado'}</p>
                     {entry.awaitingStorage && <p className="text-xs text-amber-200">En espera de guardado</p>}
                     {entry.delivery?.address.municipality && <p className="mt-1 text-xs text-slate-300"><MapPin aria-hidden size={13} className="mr-1 inline"/>{entry.delivery.address.municipality}</p>}
@@ -88,7 +98,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
                     onClick={()=>setDetail(active?'':draw.id+entry.id)}>{active?'Cerrar ficha':prizes.length?'Gestionar entrega':'Ver ficha'}</button>
                 </div>
                 {prizes.map(item=><p key={item.prizeKey} className={'break-words text-xs '+(item.state==='delivered'?'text-emerald-300':'text-amber-200')}>
-                  Ganador · #{item.position} · {item.prize} · {item.state==='review'?'Revisar':item.state==='pending'?'Pendiente':'Entregado'}
+                  Ganador · Puesto {item.position} · {item.prize} · {item.state==='review'?'Revisar':item.state==='pending'?'Pendiente':'Entregado'}
                 </p>)}
                 {active&&<div className="space-y-3 rounded-xl bg-slate-800 p-3">
                   <MemberDetails member={member} user={user} draw={draw}/>

@@ -1,7 +1,7 @@
 import React,{useState} from 'react';
 import {CheckCircle2,Gift} from 'lucide-react';
 import type {UserProfile} from '../types';
-import type {Draw} from '../lib/rewardMap';
+import {ticketLabel,type Draw} from '../lib/rewardMap';
 import type {Member,PrizeItem,PrizeReceipt,prizeRoster} from '../lib/prizeRoster';
 import {registerPrizeDelivery} from '../lib/prizeStore';
 import {DeliveryDetails} from './RewardDeliveryPanel';
@@ -96,6 +96,7 @@ function SinglePrize({draw,member,user,item}:Props & {item:PrizeItem;key?:React.
 export function MemberDetails({draw,member,user}:Props) {
   const {entry,prizes}=member;
   return <div className="space-y-3 break-words text-xs text-slate-200">
+    {entry.ticketNumber&&<p className="font-semibold text-cyan-200">Número de participación · {ticketLabel(entry.ticketNumber)}</p>}
     {entry.awaitingStorage&&<p className="font-semibold text-amber-200">Inscripción de {entry.source==='astrea'?'Astrea':'Sorteapp'} en espera de sincronización.</p>}
     {prizes.length>0 && <p className="font-bold text-amber-200">Ganador · {prizes.length} {prizes.length===1?'premio':'premios'}</p>}
     {entry.participant?.phone && <p>Teléfono · +{entry.participant.phone}</p>}

@@ -10,11 +10,23 @@
 
 El formulario público de producción abre en `https://sorteos-comunitarios-astrea.vercel.app/sorteos/…`. Tiene página y vista previa independientes del panel. El enlace no incluye comprobantes ni datos personales.
 
+## Editar un sorteo y buscar los números
+
+En **Otros proyectos → Sorteos gratuitos**, seleccione la actividad y pulse **Editar sorteo**. El administrador global puede corregir el título y el premio y definir la cantidad de ganadores antes de sortear o cancelar. Para entregar un kit a una sola persona, incluya todos los artículos en el premio y deje un ganador. **Guardar cambios** mantiene las inscripciones, el organizador, la organización interna y los enlaces compartidos. Puede añadir un segundo enlace corto una sola vez. La edición en Astrea no modifica la página externa de Sorteapp.
+
+En **Personas inscritas**, elija **Orden → Por número**. La búsqueda acepta número, celular, nombre o municipio. **Ver ficha** muestra el contacto disponible. Cada número identifica una inscripción dentro del mismo sorteo, independientemente del orden de la lista. El servidor asigna números aleatorios sin repetir del **0001** al **9999**, incluidos los registros de Sorteapp del sorteo continuado. El comprobante privado y la posición del premio son distintos del número de participación. El formulario muestra el número al confirmar una inscripción nueva. Los inscritos previos se numeran en Astrea sin tener que volver a registrarse.
+
 ## Continuar un sorteo de Sorteapp
 
 En un sorteo gratuito sin resultados ni avisos pendientes, **Continuar en Astrea** permite definir un organizador responsable, título y final del enlace. Confirme que corresponde a un único premio. El tablero conserva el identificador, la organización interna, todas las altas anteriores y sus autorizaciones originales. La operación admite hasta 498 celulares previos sin repetición. La administración del resultado pasa a Astrea. No realice otro sorteo en Sorteapp.
 
 Comparta el nuevo enlace. El enlace anterior sigue bajo el control de Sorteapp. Los avisos firmados de inscripción se aceptan hasta el cierre y los retiros continúan disponibles. Si ambos canales aportan el mismo celular colombiano se evita una nueva inscripción. Una inscripción externa sin celular no se puede comprobar por este método.
+
+## Sorteo en vivo
+
+En **Editar sorteo**, indique fecha y hora de Colombia. El enlace público muestra la fecha y permite entrar en **Ver sorteo en vivo**. Al completar su inscripción cada persona recibe un número. La animación presenta el número registrado. **Ensayar sorteo** muestra una secuencia ficticia solo en la pantalla del administrador, sin modificar el sorteo.
+
+El administrador debe cerrar inscripciones y pulsar **Iniciar sorteo en vivo** cuando llegue la hora. Al confirmar, el servidor selecciona al azar una sola vez entre los inscritos activos y bloquea los cambios. Cada pulsación de **Revelar cifra** publica un dígito. Se requieren cuatro pulsaciones por ganador. Una reconexión recupera el avance. Al terminar se habilitan los ganadores y las entregas. La sala pública solo muestra las cifras reveladas. Los datos personales se mantienen en el tablero del administrador.
 
 ## Si se agota la cuota al continuar un sorteo
 
@@ -25,7 +37,7 @@ La cola cifrada admite 650 inscripciones nuevas. El tablero y el mapa consultan 
 ## Tablero, mapa y entrega
 
 - **Todos** muestra los inscritos, incluso sin ubicación. Use **Ver mapa de entregas** o **Territorio y campo → Mapa territorial → Sorteos**. Los botones **Satelital HD**, **Calles** y **Google Maps** cambian el fondo del mapa. La resolución depende de la zona y del proveedor. Las opciones que consultan imágenes necesitan conexión.
-- Pulse **Cerrar inscripciones**. Puede reabrirlas antes de sortear. Al pulsar **Realizar sorteo**, revise el total y confirme. El servidor elige al azar sin reemplazo. No intervienen las ubicaciones ni la incorporación al equipo. El resultado es definitivo. La cancelación previa también es definitiva.
+- Pulse **Cerrar inscripciones**. Puede reabrirlas antes de sortear. Al pulsar **Iniciar sorteo en vivo**, revise el total y confirme. El servidor elige al azar sin reemplazo. No intervienen las ubicaciones ni la incorporación al equipo. El resultado es definitivo. La cancelación previa también es definitiva.
 - El mapa distingue a los participantes en violeta, ganadores pendientes en dorado y entregas en verde. Naranja indica revisión. En la lista use **Gestionar entrega → Registrar entrega → Confirmar entrega**. La referencia de entrega es opcional.
 - La administración debe comunicar el resultado y coordinar la entrega. El formulario público no publica datos de los ganadores.
 
