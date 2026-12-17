@@ -1,7 +1,7 @@
 import React,{lazy,Suspense,useState} from 'react';
 import {MapPin} from 'lucide-react';
 import {authenticatedFetch} from '../lib/firebase';
-import {communityPolicy,nativeDrawId,receiptId,teamMemberRole} from '../lib/communityDraws';
+import {communityPolicy,validPublicId,receiptId,teamMemberRole} from '../lib/communityDraws';
 import type {Leader,UserProfile} from '../types';
 
 const LocationDialog=lazy(()=>import('./LeaderLocationDialog').then(m=>({default:m.LeaderLocationDialog})));
@@ -17,7 +17,7 @@ export function ProfileParticipation({user,leaders}:{user:UserProfile;leaders:Le
     e.preventDefault();if(busy)return;
     const data=new FormData(e.currentTarget);
     const [id,receipt,...extra]=String(data.get('receipt')||'').trim().split('.');
-    if(!nativeDrawId.test(id)||!receiptId.test(receipt)||extra.length){setError('Pegue el comprobante completo del sorteo de Astrea.');return;}
+    if(!validPublicId(id)||!receiptId.test(receipt)||extra.length){setError('Pegue el comprobante completo del sorteo de Astrea.');return;}
     setBusy(true);setError('');
     try{
       const res=await authenticatedFetch('/api/community/draws',{method:'POST',body:JSON.stringify({

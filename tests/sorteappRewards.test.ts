@@ -355,3 +355,27 @@ test('un fallo de escritura conserva la vista con GPS sin duplicar, reactivar ni
  assert.equal(prizeRoster(draw,withdrawn,[]).members.length,0);
  assert.equal(entriesWithPending({...draw,tenantId:'otra'},[],result.waiting).length,0);
 });
+
+test('un sorteo continuado admite avisos sin perder el formulario, respeta retiros y bloquea un resultado externo',async()=>{
+ const mock=firestoreMock(),environment=rewardsEnvironment(),example=created();
+ const send=(body:unknown)=>processSorteappRewardsEvent({projectId:'demo',databaseId:'(default)',environment,
+   event:parseSorteappRewardsEvent(body),fetcher:mock.fetcher,bearerToken:'test-only-token'});
+ await send(example);
+ const key=[...mock.docs.keys()].find(k=>k.startsWith('sorteos_bienestar/')&&!k.includes('participantes'))!;
+ const read=()=>decodeFields(mock.docs.get(key)!.fields);
+ const update=(fields:object)=>mock.docs.set(key,{fields:encodeFields({...read(),...fields}),updateTime:'updated'});
+ update({source:'astrea',sorteappKind:example.draw.kind,kind:'community_free',state:'open',publicSlug:'plancha',registered:1});
+ const next={...example,eventId:'event-002',entry:{...example.entry,id:'entry-002',phone:'3000000009'}};
+ await send(next);
+ assert.equal(read().registered,2);assert.equal(read().publicSlug,'plancha');assert.equal(read().source,'astrea');
+ const duplicate=await send({...next,eventId:'event-003',entry:{...next.entry,id:'entry-003'}});
+ assert.equal(duplicate.duplicate,true);assert.equal(read().registered,2);
+ const draw={id:example.draw.id,tenantId:example.draw.tenantId};
+ await assert.rejects(send({schemaVersion:2,eventId:'result-003',eventType:'draw.results.published',occurredAt:example.occurredAt,
+   draw,revision:1,status:'confirmed',winners:[{entryId:next.entry.id,prizeId:'a1',prize:example.draw.prize,position:1}]}),/Astrea/);
+ update({state:'closed'});
+ await assert.rejects(send({...next,eventId:'event-004',entry:{...next.entry,id:'entry-004'}}),/cerradas/);
+ await send({schemaVersion:1,eventId:'delete-002',eventType:'draw.entry.deleted',occurredAt:example.occurredAt,draw,entry:{id:next.entry.id}});
+ assert.equal(read().registered,1);assert.equal(read().state,'closed');
+ assert.equal([...mock.docs.keys()].some(k=>k.includes('/celulares/')),false);
+});

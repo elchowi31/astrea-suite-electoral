@@ -1,4 +1,4 @@
-import {CommunityDrawControls,CreateCommunityDraw} from './CommunityDrawControls';
+import {CommunityDrawControls,ContinueDraw,CreateCommunityDraw} from './CommunityDrawControls';
 import type {NativeDraw} from '../lib/communityDraws';
 import {authenticatedFetch} from '../lib/firebase';
 import React,{useState} from 'react';
@@ -49,6 +49,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
         {draw && roster && <>
           <RegistrationSummary roster={roster} draw={draw}/>
           {draw.source==='astrea'&&<CommunityDrawControls draw={draw as NativeDraw} key={draw.id}/>}
+          {draw.source==='sorteapp'&&!roster.members.some(m=>m.entry.awaitingStorage)&&<ContinueDraw draw={draw} count={roster.members.length} key={draw.id}/>}
           <PrizeSummary draw={draw} roster={roster}/>
         </>}
       </aside>

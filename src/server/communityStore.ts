@@ -6,7 +6,7 @@ export type Snapshot={data:Record<string,any>;version:string};
 export type Change={path:string;value:Record<string,unknown>;version?:string};
 export type DrawStorage={
   get:(path:string)=>Promise<Snapshot|null>;
-  pool:(path:string)=>Promise<Snapshot['data'][]>;
+  pool:(path:string,includePhone?:boolean)=>Promise<Snapshot['data'][]>;
   commit:(writes:Change[])=>Promise<boolean>;
 };
 export function communityStore(project:string,database:string,token:string,request=fetch):DrawStorage {
@@ -24,9 +24,10 @@ export function communityStore(project:string,database:string,token:string,reque
       const doc=await read(path);
       return doc?{data:decodeFields(doc.fields),version:doc.updateTime}:null;
     },
-    async pool(path){
+    async pool(path,includePhone=false){
       const entries:Snapshot['data'][]=[];
       const params=new URLSearchParams({pageSize:'500'});
+      if(includePhone)params.append('mask.fieldPaths','participant.phone');
       for(const field of ['id','tenantId','drawId','source','status','kind','paid','entryPrice','consent'])
         params.append('mask.fieldPaths',field);
       do{

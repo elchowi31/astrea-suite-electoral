@@ -10,8 +10,8 @@ import {parseLocation} from '../src/lib/territorialMaps.ts';
 const admin={uid:'qa-admin',admin:true};
 const id='astrea-'+'1'.repeat(32),tenantId='qa-community',path='sorteos_bienestar/'+id;
 const create={id,tenantId,action:'create',name:'Sorteo ficticio',prize:'Premio de prueba',quantity:2};
-const signup=(n:number)=>({id,action:'register',phone:'300000000'+n,name:'Ejemplo '+n,accepted:true,receipt:String(n).repeat(32),policy:communityPolicy});
-const withGPS={...signup(1),deliveryAccepted:true,location:{source:'device_geolocation',confirmedForDelivery:true,latitude:9.5,longitude:-74,accuracyMeters:8,capturedAt:'2026-01-10T00:00:00Z'}};
+const signup=(n:number)=>({id,action:'register',address:'Calle de ejemplo',municipality:'Municipio ficticio',deliveryAccepted:true,phone:'300000000'+n,name:'Ejemplo '+n,accepted:true,receipt:String(n).repeat(32),policy:communityPolicy});
+const withGPS={...signup(1),address:undefined,municipality:undefined,location:{source:'device_geolocation',confirmedForDelivery:true,latitude:9.5,longitude:-74,accuracyMeters:8,capturedAt:'2026-01-10T00:00:00Z'}};
 function store(){
  const docs=new Map<string,Snapshot>();let version=0;
  function set(key:string,data:Record<string,any>){docs.set(key,{version:String(++version),data:structuredClone(data)});}
@@ -35,8 +35,11 @@ test('el enlace público solo incluye información pública y la inscripción re
  await communityAction(db,create,admin);
  await assert.rejects(communityAction(db,{...signup(1),accepted:false}),/autorización/);
  await assert.rejects(communityAction(db,{...withGPS,deliveryAccepted:false}),/Autorice/);
- await assert.rejects(communityAction(db,{...withGPS,location:{...withGPS.location,confirmedForDelivery:false}}),/punto/);
- await assert.rejects(communityAction(db,{...withGPS,location:{...withGPS.location,latitude:999}}),/punto/);
+ await assert.rejects(communityAction(db,{...withGPS,location:{...withGPS.location,confirmedForDelivery:false}}),/ubicación/);
+ await assert.rejects(communityAction(db,{...withGPS,location:{...withGPS.location,latitude:999}}),/ubicación/);
+ await assert.rejects(communityAction(db,{...signup(1),address:''}),/lugar de entrega/);
+ await assert.rejects(communityAction(db,{...signup(1),municipality:''}),/lugar de entrega/);
+ await assert.rejects(communityAction(db,{...withGPS,location:undefined}),/lugar de entrega/);
  await communityAction(db,withGPS);
  await communityAction(db,{...withGPS,phone:'+57 300 000 0001'});
  await assert.rejects(communityAction(db,{...signup(2),phone:withGPS.phone}),/otra inscripción/);
@@ -111,4 +114,38 @@ test('coordenadas opcionales del líder admiten un par o ningún valor',()=>{
  assert.throws(()=>parseLocation('9.5',''));
  assert.throws(()=>parseLocation('92','-74'));
  assert.deepEqual(parseLocation('9.5','-74'),{latitude:9.5,longitude:-74});
+});
+
+test('continuar el mismo sorteo conserva registros y su finalidad, protege el alias y reúne las dos fuentes',async()=>{
+ const {db,set}=store(),legacy='a'.repeat(64),slug='plancha',oldPath='sorteos_bienestar/'+legacy;
+ const draw={id:legacy,tenantId,source:'sorteapp',sourceDrawHash:legacy,kind:'employee_wellbeing_free',
+   name:'Sorteo anterior',prize:'Plancha',paid:false,entryPrice:0};
+ const first={id:'b'.repeat(64),drawId:legacy,source:'sorteapp',tenantId,kind:draw.kind,paid:false,entryPrice:0,
+   participant:{name:'Ejemplo',phone:'573000000001'},consent:{accepted:true,purpose:'employee_reward_draw'}};
+ const original=oldPath+'/participantes/'+first.id;
+ set(oldPath,draw);set(original,first);
+ const activate={id:legacy,action:'continue',slug,publicTitle:'Inscripción de ensayo',organizer:'Responsable de prueba',tenantId,expected:1};
+ const view=()=>communityAction(db,{action:'info',id:slug});
+ assert.equal(nativeDrawPath('/sorteos/'+slug),slug);
+ await assert.rejects(view());
+ await assert.rejects(communityAction(db,activate));
+ for(const diff of [{tenantId:'otro'},{slug:'../privado'},{expected:2},{organizer:''}]){
+   await assert.rejects(communityAction(db,{...activate,...diff},admin));
+ }
+ set(oldPath,{...draw,results:{status:'confirmed'}});
+ await assert.rejects(communityAction(db,activate,admin));set(oldPath,draw);
+ await communityAction(db,activate,admin);
+ await assert.rejects(communityAction(db,activate,admin));
+ assert.deepEqual(await view(),{name:activate.publicTitle,organization:activate.organizer,prize:draw.prize,quantity:1,state:'open'});
+ assert.deepEqual((await db.get(original))?.data,first);
+ await assert.rejects(communityAction(db,{...signup(1),id:slug}),/otra inscripción/);
+ await communityAction(db,{...signup(2),id:slug});
+ const current=(await db.get(oldPath))!.data as NativeDraw;
+ const entries=await db.pool(oldPath+'/participantes') as Entry[];
+ assert.equal(current.registered,2);assert.equal(prizeRoster(current,entries,[]).members.length,2);
+ assert.equal(isDrawEntry({...first,consent:{...first.consent,acceptedAt:'',policyVersion:'',purpose:'community_reward_draw'}},current),false);
+ for(const action of ['close','pick'])await communityAction(db,{action,id:slug,expected:2,tenantId},admin);
+ assert.equal((await db.get(oldPath))!.data.results.winners.length,1);
+ set('enlaces_sorteos/'+slug,{id:legacy,tenantId:'otro'});
+ await assert.rejects(view());
 });

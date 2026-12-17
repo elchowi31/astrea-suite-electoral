@@ -16,7 +16,7 @@ export function RegistrationSummary({roster,draw}:{roster:ReturnType<typeof priz
   const latest=roster.members[0]?.entry;
   const time=latest?.receivedAt||latest?.registeredAt;
   return <div aria-label="Inscripciones en vivo" className="space-y-2 rounded-xl border border-cyan-900 bg-slate-900 p-3 text-xs">
-    <p className="font-semibold text-emerald-300">● En vivo · Inscripciones de {draw.source==='astrea'?'Astrea':'Sorteapp'}</p>
+    <p className="font-semibold text-emerald-300">● En vivo · Inscripciones de {draw.sorteappKind?'Astrea y Sorteapp':draw.source==='astrea'?'Astrea':'Sorteapp'}</p>
     <dl aria-live="polite" className="grid grid-cols-3 gap-1 text-center text-slate-300">
       <div><dt>Inscritos</dt><dd className="text-xl font-bold text-white">{roster.members.length}</dd></div>
       <div><dt>Con GPS</dt><dd className="text-xl font-bold text-cyan-300">{roster.located}</dd></div>

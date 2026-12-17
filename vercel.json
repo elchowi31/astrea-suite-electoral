@@ -4,7 +4,12 @@
   "installCommand": "npm ci --no-audit --no-fund --fetch-timeout=60000 --fetch-retries=1",
   "outputDirectory": "dist",
   "functions": {"api/community-draws.ts": {"maxDuration": 60}, "api/whatsapp-pilot.ts": {"maxDuration": 300}, "api/whatsapp-cloud.ts": {"maxDuration": 300}, "api/sorteapp-rewards.ts": {"maxDuration": 60}},
+  "redirects": [
+    {"source":"/","has":[{"type":"host","value":"sorteos-comunitarios-astrea.vercel.app"}],"destination":"/sorteos","permanent":false},
+    {"source":"/index.html","has":[{"type":"host","value":"sorteos-comunitarios-astrea.vercel.app"}],"destination":"/sorteos","permanent":false}
+  ],
   "rewrites": [
+    {"source":"/sorteos/:path*","destination":"/sorteos.html"},
     {"source":"/api/community/draws","destination":"/api/community-draws"},
     {"source":"/api/whatsapp/pilot","destination":"/api/whatsapp-pilot"},
     {"source":"/api/whatsapp/cloud","destination":"/api/whatsapp-cloud"},
@@ -14,6 +19,7 @@
       "source": "/api/:path*",
       "destination": "/api/index"
     },
+    {"source":"/(.*)","has":[{"type":"host","value":"sorteos-comunitarios-astrea.vercel.app"}],"destination":"/sorteos.html"},
     {
       "source": "/(.*)",
       "destination": "/index.html"

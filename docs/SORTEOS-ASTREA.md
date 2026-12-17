@@ -6,9 +6,15 @@
 2. Elija la organización activa, escriba el nombre del sorteo, el premio por persona y la cantidad de ganadores. La versión inicial admite de 1 a 100 unidades del mismo premio.
 3. Pulse **Crear y obtener enlace**. Se abre la inscripción. **Abrir formulario** muestra la vista de los participantes. **Copiar enlace** permite distribuirlo por el canal que elija. Astrea no envía mensajes.
 4. El enlace público no exige una cuenta ni muestra la lista. Se admite una inscripción por celular colombiano por sorteo. El formulario registra el nombre, celular y autorización. El teléfono es declarado y no se verifica mediante SMS.
-5. La dirección y el GPS de entrega son opcionales. La persona puede registrar el lugar, revisarlo, confirmarlo o quitarlo antes de enviar. Al terminar debe conservar su comprobante privado. El comprobante no se publica ni se envía en el enlace de inscripción.
+5. La nueva inscripción requiere un lugar de entrega. Al autorizar el uso y pulsar **Enviar dirección** el navegador solicita una posición puntual y envía la inscripción. Si la persona prefiere otro lugar o falla el GPS, puede escribir municipio y dirección o referencia. Una dirección escrita queda en la ficha sin generar un marcador inventado. Al terminar debe conservar su comprobante privado.
 
-Los sorteos de **Astrea** funcionan con su propio formulario y servidor. **Sorteapp** conserva sus inscripciones, resultados y modalidad. Cada opción del selector identifica el origen y la organización.
+El formulario público de producción abre en `https://sorteos-comunitarios-astrea.vercel.app/sorteos/…`. Tiene página y vista previa independientes del panel. El enlace no incluye comprobantes ni datos personales.
+
+## Continuar un sorteo de Sorteapp
+
+En un sorteo gratuito sin resultados ni avisos pendientes, **Continuar en Astrea** permite definir un organizador responsable, título y final del enlace. Confirme que corresponde a un único premio. El tablero conserva el identificador, la organización interna, todas las altas anteriores y sus autorizaciones originales. La operación admite hasta 498 celulares previos sin repetición. La administración del resultado pasa a Astrea. No realice otro sorteo en Sorteapp.
+
+Comparta el nuevo enlace. El enlace anterior sigue bajo el control de Sorteapp. Los avisos firmados de inscripción se aceptan hasta el cierre y los retiros continúan disponibles. Si ambos canales aportan el mismo celular colombiano se evita una nueva inscripción. Una inscripción externa sin celular no se puede comprobar por este método.
 
 ## Tablero, mapa y entrega
 
@@ -21,7 +27,7 @@ Los sorteos de **Astrea** funcionan con su propio formulario y servidor. **Sorte
 
 En un sorteo propio, la estadística equivale a **100 × altas confirmadas con referencia voluntaria / inscripciones del sorteo**. Sin inscripciones aparece un guion. No se intenta identificar integrantes por su teléfono, dirección o cercanía geográfica.
 
-La persona que se incorporó posteriormente, con una cuenta de equipo activa en la misma organización, puede entrar por su menú de cuenta a **Mi perfil y acceso → Referencia voluntaria de un sorteo de Astrea**. Debe pegar su comprobante, autorizar el uso estadístico y confirmar. La referencia no crea la cuenta ni afecta la posibilidad de ganar. Se cuenta una vez por comprobante y cuenta dentro del sorteo. Es una medida histórica de incorporaciones declaradas, no de permanencia ni de causalidad. Las inscripciones de Sorteapp no tienen comprobante nativo y se mantienen fuera del indicador.
+La persona que se incorporó posteriormente, con una cuenta de equipo activa en la misma organización, puede entrar por su menú de cuenta a **Mi perfil y acceso → Referencia voluntaria de un sorteo de Astrea**. Debe pegar su comprobante, autorizar el uso estadístico y confirmar. La referencia no crea la cuenta ni afecta la posibilidad de ganar. Se cuenta una vez por comprobante y cuenta dentro del sorteo. Es una medida histórica de incorporaciones declaradas, no de permanencia ni de causalidad. En sorteos continuados, el denominador incluye la lista activa completa. Solo las altas desde el formulario propio emiten comprobantes para una posible referencia voluntaria posterior.
 
 ## Puntos de referencia de líderes
 

@@ -64,6 +64,7 @@ async function configureFrontend() {
     if (filePath.endsWith('service-worker.js')) { res.setHeader('Cache-Control', 'no-cache'); res.setHeader('Service-Worker-Allowed', '/'); }
     if (filePath.endsWith('.webmanifest')) res.setHeader('Content-Type', 'application/manifest+json');
   } }));
+  app.get(/^\/sorteos(?:\/.*)?$/, (_req,res)=>res.sendFile(path.join(distPath,'sorteos.html')));
   app.get(/.*/, (req, res) => {
     if (path.extname(req.path) && req.path !== '/index.html') {
       res.status(404).end();

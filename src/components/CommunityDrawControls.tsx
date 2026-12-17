@@ -2,7 +2,8 @@ import React,{useEffect,useState} from 'react';
 import {Check,Copy,ExternalLink,Gift,Plus,Users} from 'lucide-react';
 import {collection,onSnapshot} from 'firebase/firestore';
 import {authenticatedFetch,API_BASE_URL,db} from '../lib/firebase';
-import {conversionPercent,registrationPath,type NativeDraw} from '../lib/communityDraws';
+import {conversionPercent,publicHost,registrationPath,type NativeDraw} from '../lib/communityDraws';
+import type {Draw} from '../lib/rewardMap';
 import type {Tenant} from '../types';
 
 const field='mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-600 bg-slate-950 px-3 text-sm text-white';
@@ -57,7 +58,9 @@ export function CommunityDrawControls({draw}:{draw:NativeDraw;key?:string}){
   const [confirm,setConfirm]=useState<Operation|null>(null),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[copied,setCopied]=useState(false);
   const [total,setTotal]=useState<number|null>(null),[failed,setFailed]=useState(false);
-  const url=(API_BASE_URL||window.location.origin)+registrationPath(draw.id);
+  const publicId=draw.publicSlug||draw.id;
+  const origin=API_BASE_URL||window.location.hostname==='astrea-suite-electoral.vercel.app'?'https://'+publicHost:window.location.origin;
+  const url=origin+registrationPath(publicId);
   useEffect(()=>onSnapshot(collection(db,'sorteos_bienestar',draw.id,'referencias'),{includeMetadataChanges:true},snap=>{
     if(!snap.metadata.fromCache)setTotal(snap.docs.filter(doc=>doc.data().tenantId===draw.tenantId&&doc.data().voluntary===true).length);
   },()=>setFailed(true)),[draw.id,draw.tenantId]);
@@ -65,7 +68,7 @@ export function CommunityDrawControls({draw}:{draw:NativeDraw;key?:string}){
   async function act(op:Operation){
     if(busy)return;
     setBusy(true);setError('');
-    try{await request({action:op,id:draw.id,tenantId:draw.tenantId,expected:draw.registered});setConfirm(null);}
+    try{await request({action:op,id:publicId,tenantId:draw.tenantId,expected:draw.registered});setConfirm(null);}
     catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -76,6 +79,7 @@ export function CommunityDrawControls({draw}:{draw:NativeDraw;key?:string}){
       <div className="flex flex-wrap justify-between gap-2"><strong className="text-violet-200">{labels[draw.state]}</strong>
         <span>{draw.quantity} {draw.quantity===1?'premio':'premios'}</span></div>
       {draw.state==='open'&&<>
+        {draw.organizer&&<p className="break-words">Organiza {draw.organizer} · {draw.publicTitle}</p>}
         <label className="block">Enlace público de inscripción<input readOnly value={url} className={field} onFocus={e=>e.target.select()}/></label>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={primary} onClick={async()=>{
@@ -109,7 +113,38 @@ export function CommunityDrawControls({draw}:{draw:NativeDraw;key?:string}){
         <p className="text-2xl font-bold">{conversionPercent(total,draw.registered)}</p>
         <p>{total} altas con referencia voluntaria de {draw.registered} inscripciones</p>
       </>}
+      {draw.sorteappKind&&<p>El total incluye las inscripciones de Sorteapp. Solo el formulario de Astrea emite comprobantes.</p>}
       <p className="text-slate-400">Cuenta el alta posterior en esta organización cuando el integrante aporta su comprobante desde Mi perfil y acceso. No interviene en el resultado.</p>
     </section>
   </>;
+}
+
+export function ContinueDraw({draw,count}:{draw:Draw;count:number;key?:string}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  if(draw.results||!count||draw.source!=='sorteapp')return null;
+  async function activate(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    if(busy)return;
+    const values=new FormData(event.currentTarget);
+    setBusy(true);setError('');
+    try{
+      await request({action:'continue',id:draw.id,tenantId:draw.tenantId,expected:count,
+        organizer:values.get('organizer'),publicTitle:values.get('title'),slug:values.get('slug')});
+    }catch(e){setError((e as Error).message);}
+    finally{setBusy(false);}
+  }
+  return <details className="rounded-xl border border-violet-700 bg-slate-900 p-3 text-xs">
+    <summary className="cursor-pointer py-2 font-semibold text-violet-200">Continuar en Astrea</summary>
+    <form onSubmit={activate}>
+      <fieldset className="min-w-0 space-y-3" disabled={busy}>
+        <p>Se conservará la lista actual ({count}) en esta organización. El público podrá participar gratis y sin cuenta. Los avisos de Sorteapp se admitirán hasta el cierre.</p>
+        <label className="block">Organizador responsable<input className={field} name="organizer" maxLength={150} required/></label>
+        <label className="block">Título público<input className={field} name="title" maxLength={150} required defaultValue={draw.name}/></label>
+        <label className="block">Final del enlace<input className={field} name="slug" placeholder="premio-comunitario" pattern="[a-z][a-z0-9\-]{4,38}[a-z0-9]" minLength={6} maxLength={40} required/></label>
+        <label className="flex gap-2"><input type="checkbox" className="size-5 shrink-0" required/>Confirmo un solo premio ({draw.prize}) y un único sorteo en Astrea. El enlace antiguo de Sorteapp no se modifica.</label>
+        {error&&<p role="alert" className="text-amber-200">{error}</p>}
+        <button className={primary} disabled={busy}>{busy?'Activando…':'Activar inscripción pública'}</button>
+      </fieldset>
+    </form>
+  </details>;
 }
