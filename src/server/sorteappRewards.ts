@@ -5,6 +5,7 @@ import {AgentError} from '../lib/requestAgent.js';
 import {googleFederatedFirestoreToken,readGoogleFederationEnvironment,type GoogleFederationEnvironment} from './googleFederation.js';
 import {decodeFields,encodeFields} from './requestAgent.js';
 import {privateJournal} from './drawQueueBlob.js';
+import {allocateTickets} from './drawTickets.js';
 import {drawPhoneKey} from './drawPhone.js';
 import {continuedDraw,type Draw} from '../lib/rewardMap.js';
 import {drawPurposes,isDrawKind,type DrawKind,type DrawResults} from '../lib/sorteappContract.js';
@@ -255,8 +256,9 @@ export async function processSorteappRewardsEvent(options:{projectId:string;data
   if(phone&&await getDocument(base,drawPath+'/celulares/'+phone,headers,request)){
     await createReceipt(base,receiptPath,receiptFields('duplicate_entry'),headers,request);return {accepted:true,duplicate:true};
   }
-  const ticketNumber=managed?Number(previous.lastTicket??previous.registered)+1:0;
-  const mergedDraw=managed?{...previous,lastTicket:ticketNumber,registered:Number(previous.registered)+1,updatedAt:now}:{...drawData,...(previous?.results?{results:previous.results}:{}),
+  const ticketNumbers=managed?allocateTickets(previous.ticketNumbers,[entryKey]):undefined;
+  const ticketNumber=ticketNumbers?.[entryKey];
+  const mergedDraw=managed?{...previous,ticketNumbers,registered:Number(previous.registered)+1,updatedAt:now}:{...drawData,...(previous?.results?{results:previous.results}:{}),
     createdAt:previous?.createdAt||now,updatedAt:new Date().toISOString()};
   const writes=[mapDocument(base,drawPath,mergedDraw,existingDraw?.updateTime),mapDocument(base,entryPath,ticketNumber?{...entryData,ticketNumber}:entryData),mapDocument(base,receiptPath,receiptFields('created'))];
   if(phone)writes.push(mapDocument(base,drawPath+'/celulares/'+phone,{reserved:true}));

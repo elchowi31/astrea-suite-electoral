@@ -19,7 +19,7 @@ const states = {
 
 export function prizeRoster(draw:Draw,rows:Entry[],receipts:PrizeReceipt[]) {
   const entries=rows.filter(item=>isDrawEntry(item,draw)).map(entry=>{
-    const number=draw.legacyTickets?.[entry.id];
+    const number=draw.ticketNumbers?.[entry.id];
     return number&&!entry.ticketNumber?{...entry,ticketNumber:number}:entry;
   });
   const byId=new Map(entries.filter(entry=>!entry.awaitingStorage).map(entry=>[entry.id,entry]));

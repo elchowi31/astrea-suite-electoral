@@ -10,6 +10,14 @@ import {deliveryPoints,isDrawEntry,type Entry} from '../src/lib/rewardMap.ts';
 import {prizeRoster,confirmableAward} from '../src/lib/prizeRoster.ts';
 import {parseLocation} from '../src/lib/territorialMaps.ts';
 
+async function revealAll(db:DrawStorage,id:string,tenantId:string,total:number){
+ for(let step=0;step<total*4;step++){
+   const body={action:'reveal',id,tenantId,step};
+   await communityAction(db,body,admin);
+   await assert.rejects(communityAction(db,body,admin));
+ }
+}
+
 const admin={uid:'qa-admin',admin:true};
 const id='astrea-'+'1'.repeat(32),tenantId='qa-community',path='sorteos_bienestar/'+id;
 const create={id,tenantId,action:'create',name:'Sorteo ficticio',prize:'Premio de prueba',quantity:2};
@@ -70,6 +78,7 @@ test('cierres y resultados son atómicos, sin repetición de participantes ni se
  const result=await Promise.allSettled([op('pick'),op('pick')]);
  assert.equal(result.filter(x=>x.status==='fulfilled').length,1);
  await assert.rejects(op('reopen'));await assert.rejects(op('cancel'));await assert.rejects(op('pick'));
+ await revealAll(db,id,tenantId,2);
  const draw=(await db.get(path))!.data as NativeDraw;
  const roster=prizeRoster(draw,await db.pool(path+'/participantes') as Entry[],[]);
  assert.equal(roster.winners,2);assert.equal(roster.members.length,3);
@@ -148,6 +157,7 @@ test('continuar el mismo sorteo conserva registros y su finalidad, protege el al
  assert.equal(current.registered,2);assert.equal(prizeRoster(current,entries,[]).members.length,2);
  assert.equal(isDrawEntry({...first,consent:{...first.consent,acceptedAt:'',policyVersion:'',purpose:'community_reward_draw'}},current),false);
  for(const action of ['close','pick'])await communityAction(db,{action,id:slug,expected:2,tenantId},admin);
+ await revealAll(db,slug,tenantId,1);
  assert.equal((await db.get(oldPath))!.data.results.winners.length,1);
  set('enlaces_sorteos/'+slug,{id:legacy,tenantId:'otro'});
  await assert.rejects(view());
@@ -187,8 +197,7 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una �
  await call(start,admin);
  // La continuación publicada antes de existir la numeración aún no tiene contador.
  const prior=(await journal.read())!;
- delete prior.value.activation[0].value.lastTicket;
- delete prior.value.activation[0].value.legacyTickets;
+ delete prior.value.activation[0].value.ticketNumbers;
  await journal.save(prior.value,prior.version);
  assert.deepEqual(await open(),{name:start.publicTitle,organization:start.organizer,prize:base.prize,quantity:1,state:'open'});
  assert.equal((await pending()).draw.registered,1);
@@ -200,10 +209,13 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una �
  await assert.rejects(call(edit,admin));
  assert.deepEqual(await open(),await call({action:'info',id:edit.shareSlug}));
  assert.equal((await pending()).draw.registered,1);
- assert.equal((await pending()).draw.legacyTickets[first.id],1);
+ const existingNumber=(await pending()).draw.ticketNumbers[first.id];
+ assert.ok(existingNumber>=1&&existingNumber<=9999);
  await assert.rejects(signupQueued(1),/otra inscripción/);
  const registrations=await Promise.all([signupQueued(2),call({...signup(3),id:edit.shareSlug})]) as any[];
- assert.deepEqual(registrations.map(r=>r.ticketNumber).sort(),[2,3]);
+ const assigned=[existingNumber,...registrations.map(r=>r.ticketNumber)].sort();
+ assert.equal(new Set(assigned).size,3);
+ assert.ok(assigned.every(n=>n>=1&&n<=9999));
  assert.deepEqual(await signupQueued(2),registrations[0]);
  await call({...edit,revision:1,title:'Kit final'},admin);
  await assert.rejects(call({id:slug,action:'close',tenantId},admin),/pendientes/);
@@ -231,7 +243,7 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una �
  assert.equal((await open() as any).prize,'Cuatro artículos');
  assert.equal((await db.get(previous))!.data.sorteappPrize,base.prize);
  const members=prizeRoster(docs.get(previous)!.data as NativeDraw,await db.pool(previous+'/participantes') as Entry[],[]).members;
- assert.deepEqual(members.map(m=>m.entry.ticketNumber).sort(),[1,2,3]);
+ assert.deepEqual(members.map(m=>m.entry.ticketNumber).sort(),assigned);
  assert.deepEqual(await signupQueued(2),registrations[0]);
  assert.equal(docs.get(previous)!.data.registered,3);
  await call({id:slug,action:'close',tenantId},admin);
@@ -241,8 +253,8 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una �
 test('el editor conserva los enlaces y los números, y queda bloqueado al realizar el sorteo',async()=>{
  const {db}=store();
  await communityAction(db,create,admin);
- const first=await communityAction(db,signup(1));
- assert.deepEqual(first,{registered:true,ticketNumber:1});
+ const first=await communityAction(db,signup(1)) as any;
+ assert.ok(first.registered&&first.ticketNumber>=1&&first.ticketNumber<=9999);
  const edit={action:'edit',id,title:'Kit de prueba',prize:'Artículos de prueba',quantity:1,tenantId,shareSlug:'kit-ensayo',revision:0};
  for(const diff of [{tenantId:'incorrecto'},{quantity:0},{quantity:1.5},{title:'  '},{prize:''},{revision:2}]){
    await assert.rejects(communityAction(db,{...edit,...diff},admin));
@@ -252,10 +264,44 @@ test('el editor conserva los enlaces y los números, y queda bloqueado al realiz
  await assert.rejects(communityAction(db,edit,admin));
  assert.deepEqual(await communityAction(db,{id,action:'info'}),await communityAction(db,{id:edit.shareSlug,action:'info'}));
  assert.deepEqual(await communityAction(db,{...signup(1),id:edit.shareSlug}),first);
- assert.deepEqual(await communityAction(db,{...signup(2),id:edit.shareSlug}),{registered:true,ticketNumber:2});
+ const second=await communityAction(db,{...signup(2),id:edit.shareSlug}) as any;
+ assert.ok(second.registered&&second.ticketNumber!==first.ticketNumber);
  await communityAction(db,{action:'close',tenantId,id},admin);
  await communityAction(db,{action:'pick',tenantId,id,expected:2},admin);
  await assert.rejects(communityAction(db,{...edit,revision:1},admin));
+ await revealAll(db,id,tenantId,1);
  const winners=(await db.get(path))!.data.results.winners;
  assert.equal(winners.length,1);assert.equal(winners[0].prize,edit.prize);
+});
+
+test('sala en vivo solo muestra las cifras publicadas, conserva ceros e impide adelantar, repetir o reabrir',async()=>{
+ const {db,set}=store();
+ const schedule='2099-12-29T19:00';
+ await communityAction(db,{...create,quantity:1,schedule},admin);
+ await communityAction(db,signup(1));
+ const info=async()=>await communityAction(db,{id,action:'info'}) as any;
+ const act=(action:string,extra={})=>communityAction(db,{id,tenantId,action,expected:1,...extra},admin);
+ assert.equal((await info()).scheduledAt,'2099-12-30T00:00:00.000Z');
+ await act('close');await assert.rejects(act('pick'),/hora/);
+ await act('edit',{title:'Kit de prueba',prize:'Uno',quantity:1,schedule:'2020-12-29T19:00',revision:0});
+ const entryId=(await db.pool(path+'/participantes'))[0].id;
+ set(path,{...(await db.get(path))!.data,ticketNumbers:{[entryId]:72}});
+ await act('pick');
+ assert.equal((await info()).state,'live');
+ assert.equal((await info()).revealed,undefined);
+ assert.equal((await db.get(path))!.data.results,undefined);
+ for(const action of ['pick','cancel','reopen','edit'])await assert.rejects(act(action));
+ await assert.rejects(act('reveal',{step:3}));
+ await assert.rejects(communityAction(db,{action:'reveal',id,tenantId,step:0}));
+ const attempts=await Promise.allSettled([act('reveal',{step:0}),act('reveal',{step:0})]);
+ assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);
+ for(let step=1;step<4;step++){
+   const data=await info();
+   assert.equal(data.state,'live');assert.equal(data.revealed,'0072'.slice(0,step));
+   assert.equal(data.ticketNumbers,undefined);assert.equal(data.winners,undefined);assert.equal(data.results,undefined);
+   await act('reveal',{step});
+ }
+ assert.equal((await info()).state,'drawn');assert.equal((await info()).revealed,'0072');
+ assert.equal((await db.get(path))!.data.results.winners[0].entryKey,entryId);
+ await assert.rejects(act('reveal',{step:4}));
 });

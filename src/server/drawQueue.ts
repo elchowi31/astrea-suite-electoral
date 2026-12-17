@@ -1,3 +1,4 @@
+import {allocateTickets} from './drawTickets.js';
 import {randomUUID} from 'node:crypto';
 import {AgentError} from '../lib/requestAgent.js';
 import type {NativeDraw} from '../lib/communityDraws.js';
@@ -48,21 +49,16 @@ async function sync(db:DrawStorage,store:JournalStore,current:Current){
       organizer:draw.organizer,publicTitle:draw.publicTitle},{uid:String(q.activation[0].value.continuedBy),admin:true});
   }
   if(base.state!=='open'||base.publicSlug!==draw.publicSlug)throw busy();
-  if(draw.lastTicket!==undefined){
-    // Conservar los números que ya vieron los inscritos. Los avisos de
-    // Sorteapp posteriores a la activación no desplazan las boletas entregadas.
-    let lastTicket=Math.max(draw.lastTicket,applied?Number(base.lastTicket||0):0);
-    const legacyTickets={...draw.legacyTickets,...(applied?base.legacyTickets:{})};
-    for(const key of Object.keys(base.legacyTickets||{})){
-      if(!legacyTickets[key])legacyTickets[key]=++lastTicket;
-    }
-    base={...base,lastTicket,legacyTickets};
+  if(draw.ticketNumbers){
+    // Las altas que llegaron mientras se sincronizaba conservan su número.
+    const assigned=applied?{...base.ticketNumbers,...draw.ticketNumbers}:draw.ticketNumbers;
+    base={...base,ticketNumbers:allocateTickets(assigned,Object.keys(base.ticketNumbers||{}))};
   }
   if(pendingEdit){
     // Una edición puede llegar durante una sincronización parcial. Hay que
     // conservar el contador real y aplicar la revisión más reciente del título.
     base={...base,name:draw.name,publicTitle:draw.publicTitle,prize:draw.prize,quantity:draw.quantity,
-      sorteappPrize:draw.sorteappPrize,editRevision:draw.editRevision,editedAt:draw.editedAt,editedBy:draw.editedBy};
+      scheduledAt:draw.scheduledAt||'',sorteappPrize:draw.sorteappPrize,editRevision:draw.editRevision,editedAt:draw.editedAt,editedBy:draw.editedBy};
     if(draw.shareSlug&&!base.shareSlug){
       const alias=q.activation.find(c=>c.path==='enlaces_sorteos/'+draw.shareSlug);
       if(!alias)throw busy();
@@ -170,8 +166,8 @@ export async function queuedAction(db:DrawStorage,store:JournalStore|undefined,b
         if((counts[ipHash]||0)>=30)throw new AgentError('Espere un minuto para enviar otra inscripción.',429);
         counts[ipHash]=(counts[ipHash]||0)+1;
         if(q.rows.length>=650)throw new AgentError('Hay muchas inscripciones pendientes. Inténtalo más tarde.',503);
-        const {lastTicket,legacyTickets}=writes[0].value;
-        const activation=[{...q.activation[0],value:{...draw,lastTicket,legacyTickets}},...q.activation.slice(1)];
+        const {ticketNumbers}=writes[0].value;
+        const activation=[{...q.activation[0],value:{...draw,ticketNumbers}},...q.activation.slice(1)];
         const written=await store.save({...q,activation,minute,counts,rows:[...q.rows,writes.slice(1)]},current.version);
         if(!written)throw retry;
         return true;

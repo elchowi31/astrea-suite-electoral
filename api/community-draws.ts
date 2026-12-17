@@ -35,6 +35,18 @@ export default async function handler(req:IncomingMessage,res:ServerResponse){
       return {store:communityStore(projectId,databaseId,token),token};
     }
     if(req.method==='GET'){
+      const id=new URL(req.url||'/','https://localhost').searchParams.get('live');
+      if(id&&validPublicId(id)){
+        const {store}=await connect();
+        const info=await queuedAction(store,privateJournal(),{action:'info',id},undefined,'',async()=>{});
+        // Solo la proyección pública del evento se comparte entre espectadores.
+        const ttl='state' in info&&info.state==='live'?2:5;
+        res.setHeader('Content-Type','application/json; charset=utf-8');
+        res.setHeader('X-Content-Type-Options','nosniff');
+        res.setHeader('Cache-Control','public, max-age=0, must-revalidate');
+        res.setHeader('Vercel-CDN-Cache-Control','public, s-maxage='+ttl);
+        res.statusCode=200;res.end(JSON.stringify(info));return;
+      }
       const auth=Buffer.from(req.headers.authorization||''),expected=Buffer.from('Bearer '+process.env.CRON_SECRET);
       if(!process.env.CRON_SECRET||auth.length!==expected.length||!timingSafeEqual(auth,expected))return reply(401,{error:'Acceso restringido.'});
       await scheduledSync((await connect()).store,privateJournal());
@@ -45,7 +57,7 @@ export default async function handler(req:IncomingMessage,res:ServerResponse){
     const bytes=await boundedRawBody(req,12000,'La solicitud');
     let body;
     try{body=JSON.parse(bytes.toString('utf8'));}catch{throw new AgentError('Solicitud no válida.',400);}
-    if(!body||typeof body.action!=='string'||!['info','register','create','edit','continue','pending','close','pick','cancel','attribute','reopen'].includes(body.action))
+    if(!body||typeof body.action!=='string'||!['info','register','create','edit','continue','pending','close','pick','reveal','cancel','attribute','reopen'].includes(body.action))
       throw new AgentError('Operación no admitida.',400);
     if(['info','register'].includes(body.action)&&(typeof body.id!=='string'||!validPublicId(body.id)))
       throw new AgentError('El sorteo no está disponible.',404);

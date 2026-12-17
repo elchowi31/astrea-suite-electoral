@@ -1,7 +1,8 @@
 import {createHash,randomInt} from 'node:crypto';
 import {AgentError} from '../lib/requestAgent.js';
 import {drawPhoneKey} from './drawPhone.js';
-import {continuedDraw,initialTickets,isDrawEntry,isFreeDraw,type Draw,type Entry} from '../lib/rewardMap.js';
+import {allocateTickets} from './drawTickets.js';
+import {continuedDraw,isDrawEntry,isFreeDraw,type Draw,type Entry} from '../lib/rewardMap.js';
 import {nativeDrawId,sorteappDrawId,publicSlug,validPublicId,receiptId,communityPolicy,deliveryForRegistration,teamMemberRole,type NativeDraw,type NativeSignup,type PublicDraw} from '../lib/communityDraws.js';
 import type {Change,DrawStorage} from './communityStore.js';
 
@@ -19,6 +20,15 @@ async function organization(db:DrawStorage,tenantId:string){
   const org=await db.get('organizaciones/'+tenantId);
   if(org?.data.active!==true||org.data.tenantId!==tenantId)throw unavailable();
   return org.data.name as string;
+}
+function scheduledTime(local:unknown){
+  if(!local)return '';
+  if(typeof local!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(local))
+    throw new AgentError('Revise la fecha y hora de Colombia.',422);
+  const ms=Date.parse(local+':00-05:00');
+  if(!Number.isFinite(ms)||new Date(ms-18000000).toISOString().slice(0,16)!==local)
+    throw new AgentError('La fecha del sorteo no es válida.',422);
+  return new Date(ms).toISOString();
 }
 function phoneId(raw:unknown){
   const digits=text(raw,26).replace(/[\s+()-]/g,'');
@@ -74,7 +84,7 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
       throw new AgentError('Revise si hay teléfonos repetidos o más de 498 celulares previos antes de continuar.',409);
     const draw={...previous,source:'astrea',kind:'community_free',sorteappKind:previous.kind,
       organizer:text(body.organizer,150),publicTitle:text(body.publicTitle,150),publicSlug:body.slug,
-      quantity:1,state:'open',...initialTickets(active),registered:active.length,continuedBy:actor!.uid,continuedAt:now,updatedAt:now};
+      quantity:1,state:'open',ticketNumbers:allocateTickets(undefined,active.map(e=>e.id)),registered:active.length,continuedBy:actor!.uid,continuedAt:now,updatedAt:now};
     const alias='enlaces_sorteos/'+body.slug;
     if(await db.get(alias))throw new AgentError('El enlace ya existe. Elija otro.',409);
     // Mantener inscritos, sus consentimientos y su organización intactos. Un único premio y resultado.
@@ -96,7 +106,7 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
     if(body.paid||body.entryPrice||body.kind&&body.kind!=='community_free')throw new AgentError('Solo se admiten sorteos comunitarios gratuitos.',422);
     if(!Number.isInteger(quantity)||quantity<1||quantity>100)throw new AgentError('Indique de 1 a 100 premios.',422);
     const draw:NativeDraw={id,tenantId,source:'astrea',kind:'community_free',paid:false,entryPrice:0,currency:'COP',
-      name:text(body.name,150),prize:text(body.prize,150),quantity,state:'open',lastTicket:0,registered:0,createdBy:actor!.uid,createdAt:now,updatedAt:now};
+      name:text(body.name,150),prize:text(body.prize,150),scheduledAt:scheduledTime(body.schedule),quantity,state:'open',ticketNumbers:{},registered:0,createdBy:actor!.uid,createdAt:now,updatedAt:now};
     if(!await db.commit([{path,value:draw}])){
       const previous=(await db.get(path))?.data;
       if(previous?.source!=='astrea'||previous.createdBy!==actor!.uid||previous.tenantId!==tenantId||
@@ -115,14 +125,16 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
   let {draw,version}=await readDraw();
   const tenantId=draw.tenantId,org=await organization(db,tenantId);
   if(action==='info'){
-    const info:PublicDraw={organization:draw.organizer||org,name:draw.publicTitle||draw.name,prize:draw.prize,state:draw.state,quantity:draw.quantity};
+    const info:PublicDraw={organization:draw.organizer||org,name:draw.publicTitle||draw.name,prize:draw.prize,state:draw.state,quantity:draw.quantity,
+      ...(draw.scheduledAt?{scheduledAt:draw.scheduledAt}:{}),
+      ...(draw.revealed?{revealed:draw.revealed}:{})};
     return info;
   }
   async function withTickets(current:NativeDraw){
-    if(current.lastTicket!==undefined)return current;
+    if(current.ticketNumbers&&Object.keys(current.ticketNumbers).length>=current.registered)return current;
     const entries=(await db.pool(path+'/participantes') as Entry[]).filter(row=>isDrawEntry(row,current));
     if(entries.length!==current.registered)throw conflict();
-    return {...current,...initialTickets(entries)};
+    return {...current,ticketNumbers:allocateTickets(current.ticketNumbers,entries.map(entry=>entry.id))};
   }
   if(action==='edit'){
     if(!actor?.admin||body.tenantId!==tenantId||draw.results||!['open','closed'].includes(draw.state)||
@@ -130,6 +142,7 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
     const title=text(body.title,150),prize=text(body.prize,150),quantity=body.quantity;
     if(!Number.isInteger(quantity)||quantity<1||quantity>100)throw new AgentError('Indique de 1 a 100 premios.',422);
     const next:NativeDraw={...await withTickets(draw),name:title,publicTitle:title,prize,quantity,
+      scheduledAt:body.schedule===undefined?(draw.scheduledAt||''):scheduledTime(body.schedule),
       ...(continuedDraw(draw)?{sorteappPrize:draw.sorteappPrize||draw.prize}:{}),
       editRevision:body.revision+1,editedBy:actor.uid,editedAt:now,updatedAt:now};
     const changes:Change[]=[{path,version,value:next}];
@@ -154,15 +167,16 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
       if(draw.tenantId!==tenantId)throw unavailable();
       const existing=await db.get(receipt);
       if(existing?.data.entryId===entry.id){
-        const ticketNumber=existing.data.ticketNumber||draw.legacyTickets?.[entry.id];
+        const ticketNumber=existing.data.ticketNumber||draw.ticketNumbers?.[entry.id];
         return {registered:true,ticketNumber};
       }
       if(draw.state!=='open'||draw.results)throw new AgentError('Las inscripciones están cerradas.',409);
       if(existing||await db.get(entryPath)||(continuedDraw(draw)&&await db.get(path+'/celulares/'+entry.id)))throw new AgentError('No se pudo agregar otra inscripción con estos datos. Si ya participó, conserve su comprobante.',409);
       const numbered=await withTickets(draw);
-      const ticketNumber=numbered.lastTicket!+1;
+      const ticketNumbers=allocateTickets(numbered.ticketNumbers,[entry.id]);
+      const ticketNumber=ticketNumbers[entry.id];
       if(await db.commit([
-        {path,version,value:{...numbered,lastTicket:ticketNumber,registered:draw.registered+1,updatedAt:now}},
+        {path,version,value:{...numbered,ticketNumbers,registered:draw.registered+1,updatedAt:now}},
         {path:entryPath,value:{...entry,ticketNumber}},
         ...(continuedDraw(draw)?[{path:path+'/celulares/'+entry.id,value:{reserved:true}}]:[]),
         {path:receipt,value:{entryId:entry.id,tenantId,registeredAt:now,ticketNumber}},
@@ -200,11 +214,35 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
   }else if(action==='cancel'&&['open','closed'].includes(draw.state)){
     draw={...draw,state:'cancelled',cancelledBy:actor!.uid};
   }else if(action==='pick'&&draw.state==='closed'){
+    if(draw.scheduledAt&&Date.now()<Date.parse(draw.scheduledAt))
+      throw new AgentError('Aún no es la hora anunciada. Puede ensayar sin afectar el sorteo.',409);
     const pool=await db.pool(path+'/participantes');
     const ids=pool.filter(item=>isDrawEntry(item as Entry,draw)).map(item=>item.id as string);
     if(ids.length!==draw.registered||body.expected!==draw.registered)throw conflict();
     const winners=pickWinners(ids,draw.quantity,draw.prize);
-    draw={...draw,state:'drawn',drawnBy:actor!.uid,results:{status:'confirmed',revision:1,occurredAt:now,winners}};
+    const ticketNumbers=allocateTickets(draw.ticketNumbers,ids);
+    // La selección se fija una sola vez. El documento que escucha el tablero
+    // solo recibe las cifras publicadas, incluso si el presentador se reconecta.
+    const live={...draw,ticketNumbers,state:'live',revealed:'',liveStartedAt:now,drawnBy:actor!.uid,updatedAt:now};
+    if(!await db.commit([{path,version,value:live},{path:path+'/seleccion/enVivo',value:{tenantId,id,winners,selectedAt:now}}]))throw conflict();
+    return {state:'live'};
+  }else if(action==='reveal'&&draw.state==='live'){
+    const shown=draw.revealed||'';
+    if(body.step!==shown.length||shown.length>=draw.quantity*4)throw conflict();
+    const sealed=(await db.get(path+'/seleccion/enVivo'))?.data;
+    if(!sealed||sealed.id!==id||sealed.tenantId!==tenantId||sealed.winners?.length!==draw.quantity)throw conflict();
+    const winners=sealed.winners as ReturnType<typeof pickWinners>;
+    const digits=winners.map(winner=>{
+      const number=draw.ticketNumbers?.[winner.entryKey];
+      if(!number)throw conflict();
+      return String(number).padStart(4,'0');
+    }).join('');
+    if(!digits.startsWith(shown))throw conflict();
+    const revealed=digits.slice(0,shown.length+1);
+    draw={...draw,revealed};
+    if(revealed===digits)
+      draw={...draw,state:'drawn',results:{status:'confirmed',revision:1,occurredAt:now,winners}};
+
   }else throw conflict();
   if(!await db.commit([{path,version,value:{...draw,updatedAt:now}}]))throw conflict();
   return {state:draw.state};

@@ -1,8 +1,9 @@
 import React,{useEffect,useState} from 'react';
-import {Check,Copy,ExternalLink,Gift,Pencil,Plus,Users} from 'lucide-react';
+import {Check,Copy,ExternalLink,Gift,Pencil,Plus,Radio,Users} from 'lucide-react';
 import {collection,onSnapshot} from 'firebase/firestore';
 import {authenticatedFetch,API_BASE_URL,db} from '../lib/firebase';
-import {conversionPercent,publicHost,registrationPath,type NativeDraw} from '../lib/communityDraws';
+import {conversionPercent,drawDate,drawDateInput,publicHost,registrationPath,type NativeDraw} from '../lib/communityDraws';
+import {DrawBoard} from './DrawBoard';
 import type {Draw} from '../lib/rewardMap';
 import type {Tenant} from '../types';
 
@@ -27,7 +28,7 @@ export function CreateCommunityDraw({tenants,home,onCreated}:{tenants:Tenant[];h
     setBusy(true);setError('');
     try{
       const data=await request({action:'create',id,name:values.get('name'),prize:values.get('prize'),
-        tenantId:values.get('tenant'),quantity:Number(values.get('quantity'))});
+        tenantId:values.get('tenant'),schedule:values.get('schedule'),quantity:Number(values.get('quantity'))});
       onCreated(data.id);setOpen(false);
     }catch(err){setError((err as Error).message);}
     finally{setBusy(false);}
@@ -41,6 +42,7 @@ export function CreateCommunityDraw({tenants,home,onCreated}:{tenants:Tenant[];h
       <label className="min-w-0">Nombre del sorteo<input className={field} name="name" maxLength={150} required/></label>
       <label className="min-w-0">Premio por persona<input className={field} name="prize" maxLength={150} required/></label>
       <label className="min-w-0">Ganadores<input className={field} type="number" min={1} max={100} step={1} name="quantity" defaultValue={1} required/></label>
+      <label className="min-w-0 sm:col-span-2">Fecha y hora del sorteo en Colombia<input className={field} name="schedule" type="datetime-local"/></label>
     </fieldset>
     <p className="text-xs text-slate-300">Al crear el sorteo se abre la inscripción por enlace. Una participación por celular y un premio por ganador. El enlace se comparte de forma manual.</p>
     {error&&<p role="alert" className="text-sm text-amber-200">{error}</p>}
@@ -51,8 +53,8 @@ export function CreateCommunityDraw({tenants,home,onCreated}:{tenants:Tenant[];h
   </form>;
 }
 
-const labels={open:'Inscripciones abiertas',closed:'Inscripciones cerradas',drawn:'Sorteo realizado',cancelled:'Sorteo cancelado'};
-const operations={close:'Cerrar inscripciones',reopen:'Reabrir inscripciones',pick:'Realizar sorteo',cancel:'Cancelar sorteo'};
+const labels={live:'En vivo',open:'Inscripciones abiertas',closed:'Inscripciones cerradas',drawn:'Sorteo realizado',cancelled:'Sorteo cancelado'};
+const operations={close:'Cerrar inscripciones',reopen:'Reabrir inscripciones',pick:'Iniciar sorteo en vivo',cancel:'Cancelar sorteo'};
 type Operation=keyof typeof operations;
 function DrawEditor({draw,refresh}:{draw:NativeDraw;refresh:()=>void}){
   const [revision,setRevision]=useState<number|null>(null);
@@ -64,7 +66,7 @@ function DrawEditor({draw,refresh}:{draw:NativeDraw;refresh:()=>void}){
     setBusy(true);setError('');
     try{
       await request({action:'edit',id:draw.publicSlug||draw.id,tenantId:draw.tenantId,revision,
-        title:fields.get('title'),prize:fields.get('prize'),quantity:Number(fields.get('quantity')),
+        title:fields.get('title'),schedule:fields.get('schedule'),prize:fields.get('prize'),quantity:Number(fields.get('quantity')),
         shareSlug:String(fields.get('link')||'').trim()});
       setRevision(null);setSaved(true);
       if(draw.awaitingStorage)refresh();
@@ -84,6 +86,8 @@ function DrawEditor({draw,refresh}:{draw:NativeDraw;refresh:()=>void}){
       <label className="block">Premio por ganador<textarea name="prize" required maxLength={150}
         className={field+' min-h-24 py-2'} defaultValue={draw.prize}/></label>
       <label className="block">Cantidad de ganadores<input type="number" name="quantity" min={1} max={100} step={1} required defaultValue={draw.quantity} className={field}/></label>
+      <label className="block">Fecha y hora del sorteo en Colombia<input type="datetime-local" name="schedule" className={field}
+        defaultValue={drawDateInput(draw.scheduledAt)}/></label>
       <p className="text-slate-300">Para un kit, escribe todos los artículos en el premio y deja un ganador.</p>
       {!draw.shareSlug&&<label className="block">Nuevo enlace corto (opcional)
         <input name="link" className={field} minLength={6} maxLength={40} placeholder="kit-de-soluciones" autoCapitalize="none" spellCheck={false}/>
@@ -99,9 +103,51 @@ function DrawEditor({draw,refresh}:{draw:NativeDraw;refresh:()=>void}){
   </form>;
 }
 
+function LiveConsole({draw,url}:{draw:NativeDraw;url:string}){
+  const [demo,setDemo]=useState<number|null>(null);
+  const [error,setError]=useState(''),[waiting,setWaiting]=useState(false);
+  const step=draw.revealed?.length||0;
+  const live=draw.state==='live',final=draw.state==='drawn';
+  async function reveal(){
+    if(waiting||!live)return;
+    setWaiting(true);setError('');
+    try{
+      await request({action:'reveal',id:draw.publicSlug||draw.id,tenantId:draw.tenantId,step});
+      window.setTimeout(()=>setWaiting(false),3800);
+    }catch(e){setWaiting(false);setError((e as Error).message);}
+  }
+  if(draw.state==='cancelled')return null;
+  return <section className="space-y-3 rounded-xl border border-violet-800 bg-slate-900 p-3 text-xs">
+    <h3 className="flex items-center gap-2 font-bold text-violet-200"><Radio size={17}/>Sorteo en vivo · 4 cifras</h3>
+    <p className="font-semibold">{drawDate(draw.scheduledAt)}{draw.scheduledAt?' · Colombia':''}</p>
+    {(live||final)&&<DrawBoard mode={live?'live':'drawn'} quantity={draw.quantity} digits={draw.revealed||''}/>}
+    {live&&<button className={primary+' w-full'} type="button" disabled={waiting} onClick={reveal}>
+      {waiting?'Publicando…':'Revelar cifra '+(step%4+1)+' de 4'}</button>}
+    {!live&&!final&&demo!==null&&<>
+      <DrawBoard mode="preview" digits={'4072'.slice(0,demo)}/>
+      <p>Simulación local. No elige ganadores ni se transmite.</p>
+      <button type="button" className={primary+' w-full'} onClick={()=>setDemo(demo===4?0:demo+1)}>
+        {demo===4?'Repetir ensayo':'Probar cifra '+(demo+1)+' de 4'}</button>
+    </>}
+    <div className="flex flex-wrap gap-2">
+      {!live&&!final&&<button className={button} type="button" onClick={()=>setDemo(demo===null?0:null)}>{demo===null?'Ensayar sorteo':'Salir del ensayo'}</button>}
+      <a className={button} href={url+'?en-vivo=1'} target="_blank" rel="noreferrer">Abrir sala pública</a>
+    </div>
+    {error&&<p role="alert" className="text-amber-200">{error}</p>}
+  </section>;
+}
+
 export function CommunityDrawControls({draw,refresh}:{draw:NativeDraw;key?:string;refresh:()=>void}){
   const [confirm,setConfirm]=useState<Operation|null>(null),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[copied,setCopied]=useState(false);
+  const [now,setNow]=useState(()=>Date.now());
+  useEffect(()=>{
+    setNow(Date.now());
+    if(!draw.scheduledAt||draw.state!=='closed')return;
+    const timer=window.setInterval(()=>setNow(Date.now()),5000);
+    return ()=>window.clearInterval(timer);
+  },[draw.scheduledAt,draw.state]);
+  const early=!!draw.scheduledAt&&now<Date.parse(draw.scheduledAt);
   const [total,setTotal]=useState<number|null>(null),[failed,setFailed]=useState(false);
   const publicId=draw.publicSlug||draw.id;
   const origin=API_BASE_URL||window.location.hostname==='astrea-suite-electoral.vercel.app'?'https://'+publicHost:window.location.origin;
@@ -117,7 +163,7 @@ export function CommunityDrawControls({draw,refresh}:{draw:NativeDraw;key?:strin
     catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }
-  const action=(op:Operation)=><button className={op==='pick'?primary:button} type="button" disabled={busy||(op==='pick'&&draw.registered<draw.quantity)}
+  const action=(op:Operation)=><button className={op==='pick'?primary:button} type="button" disabled={busy||(op==='pick'&&(draw.registered<draw.quantity||early))}
     onClick={()=>{setError('');setConfirm(op);}}>{op==='pick'&&<Gift size={15}/>}{operations[op]}</button>;
   return <>
     <section className="space-y-3 rounded-xl border border-violet-800 bg-slate-900 p-3 text-xs">
@@ -142,10 +188,11 @@ export function CommunityDrawControls({draw,refresh}:{draw:NativeDraw;key?:strin
         {draw.state==='closed'&&<>{action('pick')}{action('reopen')}</>}
         {(draw.state==='open'||draw.state==='closed')&&action('cancel')}
       </div>}
+      {draw.state==='closed'&&early&&<p>El inicio manual se habilitará a la hora anunciada.</p>}
       {draw.state==='closed'&&draw.registered<draw.quantity&&<p className="text-amber-200">Faltan participantes. Reabra el sorteo para completar los cupos.</p>}
       {confirm&&<div className="space-y-3 rounded-lg border border-amber-700 bg-amber-950/30 p-3">
         <p className="font-bold">{operations[confirm]} · {draw.name}</p>
-        <p>{confirm==='pick'?'Se elegirán al azar '+draw.quantity+' de '+draw.registered+' personas sin repetir. El resultado es definitivo.':
+        <p>{confirm==='pick'?'Se elegirán al azar '+draw.quantity+' de '+draw.registered+' personas sin repetir. La selección quedará fijada y podrás revelar cada cifra. El inicio es definitivo.':
           confirm==='cancel'?'El enlace dejará de admitir inscripciones. La cancelación es definitiva.':
           confirm==='close'?'Se pausarán las inscripciones hasta que reabra el registro o realice el sorteo.':'Se podrán registrar más participantes.'}</p>
         <div className="flex flex-wrap gap-2">
@@ -155,6 +202,7 @@ export function CommunityDrawControls({draw,refresh}:{draw:NativeDraw;key?:strin
       </div>}
       {error&&<p role="alert" className="text-amber-200">{error}</p>}
     </section>
+    <LiveConsole draw={draw} url={url}/>
     <section className="space-y-2 rounded-xl border border-teal-900 bg-slate-900 p-3 text-xs">
       <h3 className="flex items-center gap-2 font-semibold text-teal-200"><Users size={16}/>Incorporación al equipo</h3>
       {failed?<p>No se pudo consultar el indicador.</p>:total===null?<p>Consultando altas…</p>:<>

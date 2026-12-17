@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
-import {CheckCircle2,Copy,MapPin,ShieldCheck} from 'lucide-react';
-import {ticketLabel} from '../lib/rewardMap';
-import {communityPolicy,type PublicDraw} from '../lib/communityDraws';
+import {CheckCircle2,CalendarDays,Copy,MapPin,Radio,ShieldCheck} from 'lucide-react';
+import {DrawBoard} from './DrawBoard';
+import {communityPolicy,drawDate,type PublicDraw} from '../lib/communityDraws';
 import {captureRewardLocation} from '../lib/rewardDelivery';
 
 async function send(body:object){
@@ -17,6 +17,8 @@ const btn='inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bor
 export function PublicDrawForm({id}:{id:string}){
   const [info,setInfo]=useState<PublicDraw|null>(null),[error,setError]=useState('');
   const [done,setDone]=useState(false),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false);
+  const [watch,setWatch]=useState(()=>new URLSearchParams(window.location.search).has('en-vivo'));
+  const [offline,setOffline]=useState(false);
   const [number,setNumber]=useState<number>();
   const [receipt]=useState(()=>crypto.randomUUID().replaceAll('-',''));
   const [manual,setManual]=useState(false),[locating,setLocating]=useState(false);
@@ -25,6 +27,32 @@ export function PublicDrawForm({id}:{id:string}){
     send({action:'info',id}).then(result=>{if(live){setInfo(result);document.title=result.name+' · '+result.organization;}}).catch(e=>{if(live)setError(e.message);});
     return ()=>{live=false;};
   },[id]);
+  useEffect(()=>{
+    if(!info||info.state==='cancelled'||info.state==='drawn')return;
+    let closed=false,loading=false,timer:number|undefined;
+    const delay=info.state==='live'?2500:watch||info.state==='closed'?6500:45000;
+    function schedule(){timer=window.setTimeout(refresh,delay);}
+    async function refresh(){
+      if(closed||loading||document.hidden)return;
+      window.clearTimeout(timer);loading=true;
+      try{
+        const response=await fetch('/api/community/draws?live='+encodeURIComponent(id),{credentials:'omit'});
+        if(!response.ok)throw new Error();
+        const next:PublicDraw=await response.json();
+        if(!closed){
+          setOffline(false);
+          setInfo(previous=>previous&&((previous.revealed?.length||0)>(next.revealed?.length||0)||
+            previous.state==='live'&&['open','closed'].includes(next.state))?previous:next);
+          document.title=next.name+' · '+next.organization;
+        }
+      }catch{if(!closed)setOffline(true);}
+      finally{loading=false;if(!closed)schedule();}
+    }
+    schedule();
+    document.addEventListener('visibilitychange',refresh);
+    window.addEventListener('online',refresh);
+    return ()=>{closed=true;window.clearTimeout(timer);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('online',refresh);};
+  },[id,watch,info?.state]);
   async function register(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();if(busy)return;
     const values=new FormData(event.currentTarget);
@@ -63,23 +91,34 @@ export function PublicDrawForm({id}:{id:string}){
           </div>
           {info&&<p className="mt-4 break-words border-t border-white/20 pt-3 text-sm font-semibold text-white">{info.quantity===1?'Premio':'Premios'} · {info.quantity>1?info.quantity+' × ':''}{info.prize}</p>}
         </header>
+        {info&&<div className="space-y-3 bg-violet-50 px-5 py-4 text-sm text-violet-950 sm:px-6">
+          <div className="flex items-start gap-3">
+            <CalendarDays size={21} className="mt-0.5 shrink-0 text-violet-700"/>
+            <div><p className="font-bold">{drawDate(info.scheduledAt)}</p>
+              <p className="text-xs text-violet-800">{info.scheduledAt?'Hora de Colombia · ':''}Sorteo en vivo de cuatro cifras</p>
+            </div>
+          </div>
+          {info.state==='open'&&<button type="button" className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-violet-300 bg-white px-3 font-bold text-violet-800 hover:bg-violet-100"
+            onClick={()=>setWatch(!watch)}><Radio size={17}/>{watch?(done?'Volver a mi comprobante':'Volver a la inscripción'):'Ver sorteo en vivo'}</button>}
+          {info.state!=='cancelled'&&(watch||info.state!=='open')&&
+            <DrawBoard digits={info.revealed||''} mode={info.state==='drawn'?'drawn':info.state==='live'?'live':'waiting'} quantity={info.quantity}/>}
+          {offline&&<p role="status">Se interrumpió la actualización. Intentando reconectar…</p>}
+        </div>}
         {info&&(done?<div className="space-y-4 p-5" role="status">
           <CheckCircle2 className="text-emerald-700" size={35}/>
           <h2 className="text-xl font-bold">Inscripción confirmada</h2>
-          {number&&<div className="rounded-xl border border-violet-200 bg-violet-50 p-4 text-center text-violet-900">
-            <p className="text-sm font-medium">Tu número para el sorteo</p>
-            <strong className="text-4xl tracking-wide tabular-nums">{ticketLabel(number)}</strong>
-          </div>}
+          {number&&<DrawBoard digits={String(number).padStart(4,'0')} mode="ticket"/>}
           <p className="text-sm text-slate-600">Conserva tu comprobante privado. La organización podrá contactarte si ganas.</p>
           <code className="block break-all rounded-lg bg-violet-50 p-3 text-xs text-violet-900 select-all">{id+'.'+receipt}</code>
           <button type="button" className={btn} onClick={async()=>{try{await navigator.clipboard.writeText(id+'.'+receipt);setCopied(true);}catch{setError('Selecciona y copia el comprobante que aparece arriba.');}}}><Copy size={16}/>{copied?'Copiado':'Copiar comprobante'}</button>
           <p className="text-xs text-slate-600">¡Gracias por participar!</p>
-        </div>:info.state!=='open'?<p className="p-6" role="status">{info.state==='cancelled'?'Sorteo cancelado.':info.state==='drawn'?'Sorteo realizado. La organización contactará a las personas ganadoras.':'Inscripciones cerradas.'}</p>:
+        </div>:info.state!=='open'?<p className="p-6" role="status">{info.state==='cancelled'?'Sorteo cancelado.':info.state==='drawn'?'Sorteo realizado. La organización contactará a las personas ganadoras.':info.state==='live'?'Sigue las cifras a medida que se publican.':'Inscripciones cerradas. Espera aquí el inicio del sorteo.'}</p>:watch?
+        <p className="p-5 text-sm text-slate-600">El sorteo aún no comienza. Las cifras aparecerán aquí en directo.</p>:
         <form onSubmit={register} className="p-5 sm:p-6">
           <fieldset className="min-w-0 space-y-4 text-sm" disabled={busy}>
             <div className="space-y-1">
               <h2 className="text-xl font-bold">Inscríbete gratis</h2>
-              <p className="text-slate-600">Una inscripción por celular. La selección será al azar.</p>
+              <p className="text-slate-600">Una inscripción por celular. Al confirmar, recibirás un número aleatorio único de cuatro cifras.</p>
             </div>
             <label className="block font-semibold">Nombre completo<input name="name" autoComplete="name" required maxLength={150} className={field}/></label>
             <label className="block font-semibold">Celular en Colombia<input name="phone" type="tel" inputMode="tel" autoComplete="tel" placeholder="300 000 0000" required maxLength={26} className={field}/></label>
@@ -95,7 +134,7 @@ export function PublicDrawForm({id}:{id:string}){
             <label className="flex items-start gap-3"><input type="checkbox" name="accepted" required className={checkbox}/>Autorizo a {info.organization} a registrar mi nombre y celular para el sorteo y {manual?'mi dirección':'mi ubicación actual'} para la entrega del premio si gano.</label>
             {error&&<p className="rounded-xl bg-amber-100 p-3 text-amber-950" role="alert">{error}</p>}
             <button type="submit" className={btn+' w-full border-violet-700 bg-violet-700 text-white hover:bg-violet-800'} disabled={busy}>
-              <MapPin size={17}/>{locating?'Obteniendo ubicación…':busy?'Confirmando inscripción…':'Enviar dirección'}
+              <MapPin size={17}/>{locating?'Obteniendo ubicación…':busy?'Confirmando inscripción…':'Enviar dirección y obtener mi número'}
             </button>
             <p className="flex gap-2 text-xs text-slate-600"><ShieldCheck className="shrink-0" size={16}/>Tus datos son privados y los administra la organización en Astrea.</p>
           </fieldset>
