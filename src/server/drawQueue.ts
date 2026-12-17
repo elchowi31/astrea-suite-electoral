@@ -54,6 +54,8 @@ async function sync(db:DrawStorage,store:JournalStore,current:Current){
     const assigned=applied?{...base.ticketNumbers,...draw.ticketNumbers}:draw.ticketNumbers;
     base={...base,ticketNumbers:allocateTickets(assigned,Object.keys(base.ticketNumbers||{}))};
   }
+  if(draw.invites)base={...base,invites:draw.invites};
+  if(draw.pointPlan)base={...base,pointPlan:draw.pointPlan};
   if(pendingEdit){
     // Una edición puede llegar durante una sincronización parcial. Hay que
     // conservar el contador real y aplicar la revisión más reciente del título.
@@ -144,7 +146,7 @@ export async function queuedAction(db:DrawStorage,store:JournalStore|undefined,b
     }))};
     if(body.action==='continue'&&actor?.admin&&body.id===draw.id&&body.tenantId===draw.tenantId&&body.slug===draw.publicSlug)
       return {id:draw.id,slug:draw.publicSlug};
-    if(!['info','register','edit'].includes(body.action))throw busy();
+    if(!['info','register','edit','progress','invitation'].includes(body.action))throw busy();
     const pending=new Map([...q.activation,...q.rows.flat()].map(w=>[w.path,w.value]));
     pending.set(q.activation[0].path,projection(q));
     const staged:DrawStorage={
@@ -165,7 +167,7 @@ export async function queuedAction(db:DrawStorage,store:JournalStore|undefined,b
         return db.get(path);
       },
       async commit(writes){
-        if(writes[0].path!==q.activation[0].path||writes[0].version!==current.version)throw busy();
+        if(writes[0].path!==q.activation[0].path||writes[0].version!==current.version)throw new AgentError('El registro del sorteo cambió. Actualice la vista.',409);
         if(body.action==='edit'){
           if(!actor?.admin||body.tenantId!==draw.tenantId)throw busy();
           const {awaitingStorage:_,...fields}=writes[0].value;
@@ -179,8 +181,8 @@ export async function queuedAction(db:DrawStorage,store:JournalStore|undefined,b
         if((counts[ipHash]||0)>=30)throw new AgentError('Espere un minuto para enviar otra inscripción.',429);
         counts[ipHash]=(counts[ipHash]||0)+1;
         if(q.rows.length>=650)throw new AgentError('Hay muchas inscripciones pendientes. Inténtalo más tarde.',503);
-        const {ticketNumbers}=writes[0].value;
-        const activation=[{...q.activation[0],value:{...draw,ticketNumbers}},...q.activation.slice(1)];
+        const {ticketNumbers,invites}=writes[0].value;
+        const activation=[{...q.activation[0],value:{...draw,ticketNumbers,...(invites?{invites}:{})}},...q.activation.slice(1)];
         const written=await store.save({...q,activation,minute,counts,rows:[...q.rows,writes.slice(1)]},current.version);
         if(!written)throw retry;
         return true;
@@ -189,6 +191,6 @@ export async function queuedAction(db:DrawStorage,store:JournalStore|undefined,b
     try{return await communityAction(staged,body,actor);}
     catch(error){if(error!==retry)throw error;}
   }
-  throw busy();
+  throw new AgentError('No se pudo confirmar la versión de la cola. Vuelve a intentarlo.',409);
 }
 const retry=Symbol('reload-queue');

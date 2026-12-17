@@ -1,3 +1,5 @@
+import {RecognitionPanel,score} from './DrawRecognition';
+import {defaultPoints,pointProgress} from '../lib/drawProgress';
 import {CommunityDrawControls,ContinueDraw,CreateCommunityDraw} from './CommunityDrawControls';
 import type {NativeDraw} from '../lib/communityDraws';
 import {ticketLabel} from '../lib/rewardMap';
@@ -25,6 +27,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
   const matches=term?members.filter(({entry,prizes})=>normalize([ticketLabel(entry.ticketNumber),entry.participant?.name,entry.participant?.phone,
     entry.delivery?.address.municipality,...prizes.map(item=>item.prize)].join(' ')).includes(term)):members.slice();
   if(order==='number')matches.sort((a,b)=>(a.entry.ticketNumber??Infinity)-(b.entry.ticketNumber??Infinity));
+  if(order==='points'&&draw?.source==='astrea')matches.sort((a,b)=>score(draw as NativeDraw,b.entry)-score(draw as NativeDraw,a.entry));
   return <section className="space-y-4 pb-12 text-slate-100">
     <header className="flex items-start gap-3 rounded-2xl border border-violet-800/60 bg-slate-900 p-4">
       <Gift size={24} className="mt-1 shrink-0 text-violet-300" aria-hidden/>
@@ -76,21 +79,28 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
             <p>{matches.length} de {roster.members.length} {roster.members.length===1?'inscripción':'inscripciones'}</p>
             {draw.source==='astrea'&&<label className="inline-flex items-center gap-2">Orden
               <select className={field} value={order} onChange={e=>setOrder(e.target.value)}>
-                <option value="recent">Más recientes</option><option value="number">Por número</option>
+                <option value="recent">Más recientes</option><option value="number">Por número</option><option value="points">Más puntos</option>
               </select>
             </label>}
           </div>
+          {draw.source==='astrea'&&<div className="rounded-lg border border-amber-700/60 bg-amber-950/30 p-3 text-xs text-amber-100">
+            <p className="font-bold">Reconocimientos por invitaciones</p>
+            <p className="mt-1">Cada inscripción directa válida suma 1 punto. Meta de {(draw as NativeDraw).pointPlan?.goal||defaultPoints.goal} y otro reconocimiento cada {(draw as NativeDraw).pointPlan?.step||defaultPoints.step} puntos más. Las entregas se registran desde la ficha.</p>
+          </div>}
           {layer.points.length>0 && <RewardDeliveryPanel key={draw.id} entries={members.map(m=>m.entry)} markers={layer.points}/>}
           {matches.length===0 && <p className="text-sm text-slate-300">{roster.members.length?'Sin coincidencias para estos filtros.':'Aún no hay inscripciones activas.'}</p>}
           <ul aria-label="Participantes del sorteo" className="divide-y divide-slate-700">
             {matches.map(member=>{
               const {entry,prizes}=member;
+              const points=score(draw as NativeDraw,entry);
+              const pending=pointProgress(points,(draw as NativeDraw).pointPlan).earned-(entry.recognitions?.length||0);
               const active=detail===draw.id+entry.id;
               return <li key={entry.id} className="min-w-0 space-y-2 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0 flex-auto break-words">
                     <h3 className="break-words text-sm font-semibold">{entry.ticketNumber&&<span className="mr-2 inline-block rounded-md border border-cyan-800 bg-cyan-950 px-2 py-1 text-cyan-200 tabular-nums">{ticketLabel(entry.ticketNumber)}</span>}{entry.participant?.name}</h3>
                     <p className="text-xs text-slate-400">{date(entry.registeredAt)} · {member.point?'Con GPS':'Sin GPS confirmado'}</p>
+                    {draw.source==='astrea'&&<p className="mt-1 text-xs font-semibold text-amber-200">{points} {points===1?'punto':'puntos'}{pending>0?' · '+pending+' por entregar':''}</p>}
                     {entry.awaitingStorage && <p className="text-xs text-amber-200">En espera de guardado</p>}
                     {entry.delivery?.address.municipality && <p className="mt-1 text-xs text-slate-300"><MapPin aria-hidden size={13} className="mr-1 inline"/>{entry.delivery.address.municipality}</p>}
                   </div>
@@ -101,6 +111,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
                   Ganador · Puesto {item.position} · {item.prize} · {item.state==='review'?'Revisar':item.state==='pending'?'Pendiente':'Entregado'}
                 </p>)}
                 {active&&<div className="space-y-3 rounded-xl bg-slate-800 p-3">
+                  {draw.source==='astrea'&&<RecognitionPanel draw={draw as NativeDraw} entry={entry}/>}
                   <MemberDetails member={member} user={user} draw={draw}/>
                   <p className="text-xs text-slate-400">Autorización de inscripción · {entry.consent?.policyVersion} · {date(entry.consent?.acceptedAt)}</p>
                 </div>}

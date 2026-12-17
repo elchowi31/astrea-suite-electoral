@@ -1,3 +1,5 @@
+import {decodeLeader,intakeLeader,invitationFor,leaderOf,leaderToken,personalToken,proofHash} from './drawInvitations.js';
+import {defaultPoints,pointProgress,referencePolicy} from '../lib/drawProgress.js';
 import {createHash,randomInt} from 'node:crypto';
 import {AgentError} from '../lib/requestAgent.js';
 import {drawPhoneKey} from './drawPhone.js';
@@ -65,7 +67,7 @@ export function pickWinners(ids:string[],quantity:number,prize:string){
 export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Actor,limit?:()=>Promise<void>){
   const {action,id:requested}=body;
   const now=new Date().toISOString();
-  if(!['info','register','attribute'].includes(action)&&!actor?.admin)throw new AgentError('Se requiere administración global.',403);
+  if(!['info','register','attribute','progress'].includes(action)&&!actor?.admin)throw new AgentError('Se requiere administración global.',403);
   if(typeof requested!=='string')throw unavailable();
   if(action==='continue'){
     if(!sorteappDrawId.test(requested)||typeof body.slug!=='string'||!publicSlug.test(body.slug))
@@ -126,6 +128,7 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
   const tenantId=draw.tenantId,org=await organization(db,tenantId);
   if(action==='info'){
     const info:PublicDraw={organization:draw.organizer||org,name:draw.publicTitle||draw.name,prize:draw.prize,state:draw.state,quantity:draw.quantity,
+      ...(draw.pointPlan?{pointPlan:draw.pointPlan}:{}),
       ...(draw.scheduledAt?{scheduledAt:draw.scheduledAt}:{}),
       ...(draw.revealed?{revealed:draw.revealed}:{})};
     return info;
@@ -145,6 +148,15 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
       scheduledAt:body.schedule===undefined?(draw.scheduledAt||''):scheduledTime(body.schedule),
       ...(continuedDraw(draw)?{sorteappPrize:draw.sorteappPrize||draw.prize}:{}),
       editRevision:body.revision+1,editedBy:actor.uid,editedAt:now,updatedAt:now};
+    if(body.pointPlan){
+      const {goal,step,reward,extra}=body.pointPlan;
+      if(![goal,step].every(n=>Number.isInteger(n)&&n>=1&&n<=9999))throw new AgentError('Usa metas enteras entre 1 y 9999.',422);
+      const proposed={goal,step,reward:text(reward,100),extra:text(extra,100)};
+      const plan=draw.pointPlan||defaultPoints;
+      if(Object.keys(draw.invites||{}).length&&Object.keys(proposed).some(k=>proposed[k as keyof typeof proposed]!==plan[k as keyof typeof plan]))
+        throw new AgentError('Ya se otorgaron puntos. Se conservan las condiciones anunciadas.',409);
+      next.pointPlan=proposed;
+    }
     const changes:Change[]=[{path,version,value:next}];
     if(body.shareSlug&&body.shareSlug!==draw.publicSlug&&body.shareSlug!==draw.shareSlug){
       if(draw.shareSlug||typeof body.shareSlug!=='string'||!publicSlug.test(body.shareSlug))
@@ -157,6 +169,37 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
     if(!await db.commit(changes))throw conflict();
     return {updated:true,revision:next.editRevision};
   }
+  const stats='estadisticas_incorporacion/'+id;
+  if(action==='invitation'){
+    if(!actor?.admin||body.tenantId!==tenantId||draw.state!=='open')throw unavailable();
+    const leader=await leaderOf(db,draw,body.leaderId);
+    if(!leader)throw new AgentError('Selecciona un líder de esta organización.',422);
+    return {token:leaderToken(draw,leader)};
+  }
+  if(action==='progress'||action==='recognize'){
+    let key=body.entryId;
+    if(action==='progress'&&!actor?.admin){
+      if(typeof body.receipt!=='string'||!receiptId.test(body.receipt))throw unavailable();
+      const proof=(await db.get(path+'/comprobantes/'+digest(id+'/'+body.receipt)))?.data;
+      if(proof?.tenantId!==tenantId)throw unavailable();
+      key=proof.entryId;
+    }else if(!actor?.admin||body.tenantId!==tenantId)throw unavailable();
+    if(typeof key!=='string'||!sorteappDrawId.test(key)||draw.state==='cancelled')throw unavailable();
+    const memberPath=path+'/participantes/'+key;
+    const snap=await db.get(memberPath);
+    if(!snap||!isDrawEntry(snap.data as Entry,draw))throw unavailable();
+    const ticketNumber=draw.ticketNumbers?.[key];
+    if(!ticketNumber)throw new AgentError('La boleta aún no tiene número. Solicita la actualización al organizador.',409);
+    const points=draw.invites?.[ticketNumber]||0;
+    const plan=draw.pointPlan||defaultPoints;
+    const {earned}=pointProgress(points,plan);
+    const awards=snap.data.recognitions||[];
+    if(action==='progress')return {ticketNumber,points,delivered:awards.length,token:personalToken(draw,key)};
+    if(!actor?.admin||!earned||body.index!==awards.length||awards.length>=earned)throw conflict();
+    const record={at:now,by:actor.uid,threshold:plan.goal+plan.step*awards.length,reward:awards.length?plan.extra:plan.reward};
+    if(!await db.commit([{path:memberPath,version:snap.version,value:{...snap.data,recognitions:[...awards,record]}}]))throw conflict();
+    return {delivered:awards.length+1};
+  }
   if(action==='register'){
     const entry=validateSignup(body as unknown as NativeSignup,draw,now);
     const receipt=path+'/comprobantes/'+digest(id+'/'+body.receipt);
@@ -168,19 +211,23 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
       const existing=await db.get(receipt);
       if(existing?.data.entryId===entry.id){
         const ticketNumber=existing.data.ticketNumber||draw.ticketNumbers?.[entry.id];
-        return {registered:true,ticketNumber};
+        if(existing.data.originProof&&(!body.invitation||existing.data.originProof!==proofHash(draw,'origen',entry.id+'/'+body.invitation)))
+          throw new AgentError('Usa la invitación original para recuperar tu comprobante.',409);
+        return {registered:true,ticketNumber,...(existing.data.originProof?{origin:body.invitation}:{})};
       }
       if(draw.state!=='open'||draw.results)throw new AgentError('Las inscripciones están cerradas.',409);
       if(existing||await db.get(entryPath)||(continuedDraw(draw)&&await db.get(path+'/celulares/'+entry.id)))throw new AgentError('No se pudo agregar otra inscripción con estos datos. Si ya participó, conserve su comprobante.',409);
       const numbered=await withTickets(draw);
+      const {ticket,originProof}=await invitationFor(db,numbered,body.invitation,entry.id);
+      const points=ticket?{invites:{...numbered.invites,[ticket]:(numbered.invites?.[ticket]||0)+1}}:{};
       const ticketNumbers=allocateTickets(numbered.ticketNumbers,[entry.id]);
       const ticketNumber=ticketNumbers[entry.id];
       if(await db.commit([
-        {path,version,value:{...numbered,ticketNumbers,registered:draw.registered+1,updatedAt:now}},
+        {path,version,value:{...numbered,...points,ticketNumbers,registered:draw.registered+1,updatedAt:now}},
         {path:entryPath,value:{...entry,ticketNumber}},
         ...(continuedDraw(draw)?[{path:path+'/celulares/'+entry.id,value:{reserved:true}}]:[]),
-        {path:receipt,value:{entryId:entry.id,tenantId,registeredAt:now,ticketNumber}},
-      ]))return {registered:true,ticketNumber};
+        {path:receipt,value:{entryId:entry.id,tenantId,registeredAt:now,ticketNumber,...(originProof?{originProof}:{})}},
+      ]))return {registered:true,ticketNumber,...(originProof?{origin:body.invitation}:{})};
     }
     throw conflict();
   }
@@ -191,18 +238,30 @@ export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Act
     if(!profile||profile.uid!==actor.uid||profile.tenantId!==tenantId||profile.accessVersion!==2||
        profile.active!==true||!teamMemberRole(profile.role))throw new AgentError('Se necesita un alta activa del equipo de la misma organización.',403);
     const receiptPath=path+'/comprobantes/'+digest(id+'/'+body.receipt);
-    const refPath=path+'/referencias/'+digest(id+'/equipo/'+actor.uid);
+    if(body.referencePolicy!==referencePolicy)throw new AgentError('Revisa y confirma el uso estadístico de tu comprobante.',422);
+    const oldPath=path+'/referencias/'+digest(id+'/equipo/'+actor.uid);
+    const refPath=stats+'/altas/'+proofHash(draw,'miembro',actor.uid);
+    const claimPath=stats+'/canjes/'+proofHash(draw,'comprobante',body.receipt);
     const receipt=await db.get(receiptPath);
     if(!receipt||receipt.data.tenantId!==tenantId||draw.state==='cancelled')throw new AgentError('El comprobante no está disponible.',422);
     const entry=(await db.get(path+'/participantes/'+receipt.data.entryId))?.data as Entry|undefined;
     if(!entry||!isDrawEntry(entry,draw)||!(Date.parse(profile.createdAt)>Date.parse(entry.registeredAt!))||
        Date.parse(profile.createdAt)>Date.now())throw new AgentError('El alta en el equipo debe ser posterior a la inscripción.',422);
-    if(await db.get(refPath))return {confirmed:true};
-    if(receipt.data.used)throw new AgentError('Esta referencia ya se contabilizó.',409);
-    // Sin nombres, teléfonos ni ubicaciones en las referencias. Una cuenta y un comprobante por alta.
+    if(await db.get(oldPath)||await db.get(refPath))return {confirmed:true};
+    if(receipt.data.used||await db.get(claimPath))throw new AgentError('Esta referencia ya se contabilizó.',409);
+    let origin='';
+    if(receipt.data.originProof||body.origin){
+      if(typeof body.origin!=='string'||receipt.data.originProof!==proofHash(draw,'origen',entry.id+'/'+body.origin))
+        throw new AgentError('Copia el comprobante completo, incluida la invitación original.',422);
+      origin=decodeLeader(draw,body.origin);
+    }
+    const intake=await intakeLeader(db,draw,profile);
+    const day=(time:string)=>new Date(Date.parse(time)-18000000).toISOString().slice(0,10);
+    // Dos reservas independientes. No se escribe nada en la cuenta, la boleta ni la lista de inscritos.
     if(!await db.commit([
-      {path:receiptPath,version:receipt.version,value:{...receipt.data,used:true}},
-      {path:refPath,value:{tenantId,confirmedAt:now,voluntary:true,policy:communityPolicy}},
+      {path:claimPath,value:{used:true}},
+      {path:refPath,value:{tenantId,registeredOn:day(entry.registeredAt!),joinedOn:day(profile.createdAt),
+        confirmedOn:day(now),origin,intake,voluntary:true,policy:referencePolicy}},
     ]))throw conflict();
     return {confirmed:true};
   }

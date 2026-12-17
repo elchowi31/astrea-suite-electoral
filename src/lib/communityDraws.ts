@@ -1,3 +1,4 @@
+import type {PointPlan} from './drawProgress.js';
 import type {RewardDelivery,RewardLocation} from './rewardDelivery.js';
 import type {Draw} from './rewardMap.js';
 
@@ -8,8 +9,9 @@ export const validPublicId=(id:string)=>nativeDrawId.test(id)||publicSlug.test(i
 export const publicHost='sorteos-comunitarios-astrea.vercel.app';
 export const receiptId=/^[a-f0-9]{32}$/;
 export const communityPolicy='comunidad-2';
-export type PublicDraw={name:string;organization:string;prize:string;quantity:number;state:'open'|'closed'|'live'|'drawn'|'cancelled';scheduledAt?:string;revealed?:string};
+export type PublicDraw={pointPlan?:PointPlan;name:string;organization:string;prize:string;quantity:number;state:'open'|'closed'|'live'|'drawn'|'cancelled';scheduledAt?:string;revealed?:string};
 export type NativeDraw=Draw & {source:'astrea';kind:'community_free';state:PublicDraw['state'];quantity:number;registered:number;
+  pointPlan?:PointPlan;invites?:Record<number,number>;
   organizer?:string;publicTitle?:string;publicSlug?:string;shareSlug?:string;sorteappPrize?:string;
   scheduledAt?:string;revealed?:string;liveStartedAt?:string;
   editRevision?:number;editedAt?:string;editedBy?:string;

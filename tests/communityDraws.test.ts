@@ -1,3 +1,4 @@
+import {pointProgress,referencePolicy,routeOf,summarizeConversions} from '../src/lib/drawProgress.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {communityAction,pickWinners} from '../src/server/communityDraws.ts';
@@ -19,6 +20,7 @@ async function revealAll(db:DrawStorage,id:string,tenantId:string,total:number){
  }
 }
 
+process.env.DRAW_INVITATION_KEY='b'.repeat(64);
 const admin={uid:'qa-admin',admin:true};
 const id='astrea-'+'1'.repeat(32),tenantId='qa-community',path='sorteos_bienestar/'+id;
 const create={id,tenantId,action:'create',name:'Sorteo ficticio',prize:'Premio de prueba',quantity:2};
@@ -96,8 +98,8 @@ test('el alta es voluntaria, posterior, de la misma organización, una sola vez 
  await new Promise(resolve=>setTimeout(resolve,5));
  const member={uid:'usuario1',admin:false};
  const profile={uid:member.uid,tenantId,active:true,role:'LiderVeredal',accessVersion:2,createdAt:new Date().toISOString()};
- const ref={id,receipt:signup(1).receipt,action:'attribute',voluntary:true,policy:communityPolicy};
- const entries=()=>db.pool(path+'/referencias');
+ const ref={id,receipt:signup(1).receipt,action:'attribute',referencePolicy,voluntary:true,policy:communityPolicy};
+ const entries=()=>db.pool('estadisticas_incorporacion/'+id+'/altas');
  assert.deepEqual(await entries(),[]);
  await assert.rejects(communityAction(db,ref));
  for(const diff of [{active:false},{tenantId:'otra'},{role:'Consulta'},{createdAt:'2001-01-01T00:00:00Z'}]){
@@ -113,7 +115,7 @@ test('el alta es voluntaria, posterior, de la misma organización, una sola vez 
  await assert.rejects(communityAction(db,ref,{...member,uid:'otro'}));
  const rows=await entries();
  assert.equal(rows.length,1);
- assert.deepEqual(Object.keys(rows[0]).sort(),['confirmedAt','policy','tenantId','voluntary']);
+ assert.deepEqual(Object.keys(rows[0]).sort(),['confirmedOn','intake','joinedOn','origin','policy','registeredOn','tenantId','voluntary']);
  assert.equal(conversionPercent(1,2),'50 %');assert.equal(conversionPercent(0,0),'—');
 });
 test('un sorteo externo no se puede modificar como propio ni aceptar inscripciones nativas',async()=>{
@@ -214,7 +216,11 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una �
  const existingNumber=(await pending()).draw.ticketNumbers[first.id];
  assert.ok(existingNumber>=1&&existingNumber<=9999);
  await assert.rejects(signupQueued(1),/otra inscripción/);
- const registrations=await Promise.all([signupQueued(2),call({...signup(3),id:edit.shareSlug})]) as any[];
+ const previousProgress=()=>call({action:'progress',id:slug,tenantId,entryId:first.id},admin) as Promise<any>;
+ const invitation=(await previousProgress()).token;
+ const registrations=await Promise.all([signupQueued(2),call({...signup(3),id:edit.shareSlug,invitation})]) as any[];
+ assert.equal((await previousProgress()).points,1);
+ assert.equal((await call({action:'progress',id:slug,receipt:signup(3).receipt}) as any).points,0);
  const assigned=[existingNumber,...registrations.map(r=>r.ticketNumber)].sort();
  assert.equal(new Set(assigned).size,3);
  assert.ok(assigned.every(n=>n>=1&&n<=9999));
@@ -237,6 +243,7 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una �
  assert.equal(docs.get(previous)!.data.registered,3);
  await scheduledSync(wrapped,journal);
  assert.equal((await pending()).entries.length,0);assert.equal(data,undefined);
+ assert.equal((await previousProgress()).points,1);
  assert.equal((await db.pool(previous+'/participantes')).length,3);
  assert.equal((await db.pool(previous+'/comprobantes')).length,2);
  assert.equal((await open() as any).organization,start.organizer);
@@ -316,4 +323,80 @@ test('normaliza ETags equivalentes sin sobrescribir una inscripción concurrente
  seen.length=0;
  assert.equal(await conditionalWrite('"A"',write,async()=>'B'),false);
  assert.deepEqual(seen,['"A"']);
+});
+
+test('puntos solo por inscripciones directas, sin boletas extra y con entregas únicas por nivel',async()=>{
+ const {db,docs}=store();
+ await communityAction(db,create,admin);
+ await communityAction(db,signup(1));
+ const progress={id,action:'progress',receipt:signup(1).receipt};
+ const first=await communityAction(db,progress) as any;
+ const invitation=first.token;
+ assert.match(invitation,/^p\d{4}[a-f0-9]{32}$/);
+ assert.equal(first.points,0);
+ await assert.rejects(communityAction(db,{...progress,receipt:'8'.repeat(32)}));
+ await assert.rejects(communityAction(db,{...signup(2),invitation:invitation+'f'}));
+ const key=(await db.pool(path+'/participantes'))[0].id;
+ const recognize={action:'recognize',id,tenantId,entryId:key,index:0};
+ await assert.rejects(communityAction(db,recognize,admin));
+ for(let n=2;n<=16;n++){
+   const body={...signup(2),phone:'300001'+String(n).padStart(4,'0'),receipt:n.toString(16).padStart(32,'0'),invitation};
+   await communityAction(db,body);await communityAction(db,body);
+   await assert.rejects(communityAction(db,{...body,receipt:'f'.repeat(32)}));
+ }
+ const total=await communityAction(db,progress) as any;
+ assert.equal(total.points,15);assert.equal(total.ticketNumber,first.ticketNumber);
+ assert.deepEqual(Object.keys(total).sort(),['delivered','points','ticketNumber','token']);
+ assert.equal(docs.get(path)!.data.registered,16);
+ assert.equal(Object.keys(docs.get(path)!.data.ticketNumbers).length,16);
+ for(const [n,earned,next] of [[0,0,10],[9,0,10],[10,1,15],[14,1,15],[15,2,20],[20,3,25]]){
+   assert.deepEqual(pointProgress(n),{earned,next,remaining:next-n});
+ }
+ await assert.rejects(communityAction(db,{id,tenantId,action:'edit',title:'Nuevo',prize:'Kit',quantity:1,revision:0,
+   pointPlan:{goal:15,step:3,reward:'Meta',extra:'Adicional'}},admin),/otorgaron/);
+ await assert.rejects(communityAction(db,recognize));
+ await assert.rejects(communityAction(db,{...recognize,tenantId:'otra'},admin));
+ await communityAction(db,recognize,admin);
+ await assert.rejects(communityAction(db,recognize,admin));
+ await communityAction(db,{...recognize,index:1},admin);
+ await assert.rejects(communityAction(db,{...recognize,index:2},admin));
+ assert.equal((await communityAction(db,progress) as any).delivered,2);
+ assert.equal(docs.get(path)!.data.results,undefined);
+});
+test('el enlace de líder solo se compara tras autorización, con historial del alta y sin copiar identidades',async()=>{
+ const {db,set,docs}=store();
+ await communityAction(db,create,admin);
+ for(const key of ['lider-1','lider-2','otro'])set('lideres/'+key,{id:key,tenantId:key==='otro'?'otro-tenant':tenantId});
+ const invite={id,action:'invitation',tenantId,leaderId:'lider-1'};
+ await assert.rejects(communityAction(db,invite));
+ await assert.rejects(communityAction(db,{...invite,leaderId:'otro'},admin));
+ const {token}=await communityAction(db,invite,admin) as any;
+ const other=(await communityAction(db,{...invite,leaderId:'lider-2'},admin) as any).token;
+ assert.ok(!token.includes('lider-1'));
+ await assert.rejects(communityAction(db,{...signup(1),invitation:token+'ab'}));
+ const stats='estadisticas_incorporacion/'+id+'/altas';
+ for(let n=1;n<=4;n++){
+   const body={...signup(n),invitation:n<4?token:''};
+   const result=await communityAction(db,body) as any;
+   assert.equal(result.origin,n<4?token:undefined);
+ }
+ const before=JSON.stringify([...docs].filter(([k])=>k.startsWith(path)));
+ assert.ok(!before.includes('lider-1')&&!before.includes(token));
+ assert.equal((await db.pool(stats)).length,0);
+ await new Promise(resolve=>setTimeout(resolve,5));
+ for(let n=1;n<=4;n++){
+   const uid='member-'+n,member={uid,admin:false},createdAt=new Date().toISOString();
+   set('usuarios/'+uid,{uid,tenantId,active:true,role:'Operador',accessVersion:2,assignedLeaderId:'lider-2',createdAt,intakeAuditId:'audit-'+n});
+   set('auditoria/audit-'+n,{entity:'usuarios',entityId:uid,tenantId,action:'create',createdAt,intakeLeaderId:['','lider-1','lider-2','otro','lider-2'][n]});
+   const ref={id,receipt:signup(n).receipt,action:'attribute',voluntary:true,policy:communityPolicy,referencePolicy,origin:n<4?token:''};
+   await assert.rejects(communityAction(db,{...ref,origin:other},member));
+   await assert.rejects(communityAction(db,{...ref,referencePolicy:undefined},member));
+   await assert.rejects(communityAction(db,{...ref,voluntary:false},member));
+   await communityAction(db,ref,member);
+ }
+ const rows=await db.pool(stats) as any[];
+ assert.deepEqual(rows.map(routeOf),['Mismo líder','Otro líder','Sin líder de alta','Sin enlace de líder']);
+ assert.equal(summarizeConversions([...rows,rows[0]]).counts.get('Mismo líder'),2);
+ assert.ok(!JSON.stringify(rows).includes('member-'));
+ assert.equal(JSON.stringify([...docs].filter(([k])=>k.startsWith(path))),before);
 });

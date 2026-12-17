@@ -1,4 +1,4 @@
-import {createCipheriv,createDecipheriv,randomBytes} from 'node:crypto';
+import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto';
 import {BlobPreconditionFailedError,del,get,put,head} from '@vercel/blob';
 import {AgentError} from '../lib/requestAgent.js';
 import type {DrawJournal,JournalStore} from './drawQueue.js';
@@ -27,8 +27,7 @@ export async function conditionalWrite(version:string|undefined,write:(tag?:stri
     if(!(e instanceof BlobPreconditionFailedError)||!version)throw e;
     const tag=await latest();
     if(!tag||clean(tag)!==clean(version))return false;
-    const retry=tag!==version?tag:clean(version);
-    if(retry===version)return false;
+    const retry=tag!==version?tag:clean(version)!==version?clean(version):'"'+version+'"';
     try{await write(retry);return true;}
     catch(next){if(next instanceof BlobPreconditionFailedError)return false;throw next;}
   }
@@ -41,20 +40,30 @@ export function privateJournal():JournalStore|undefined{
   const key=Buffer.from(secret,'hex');
   const latest=async()=>(await head(path,{abortSignal:AbortSignal.timeout(9000)})).etag;
   const options=()=>({access:'private' as const,abortSignal:AbortSignal.timeout(9000)});
+  async function read(){
+    try{
+      const data=await get(path,{...options(),useCache:false});
+      if(!data)return null;
+      if(data.statusCode!==200)throw unavailable();
+      const raw=Buffer.from(await new Response(data.stream).arrayBuffer());
+      return {version:createHash('sha256').update(raw).digest('hex'),value:openJournal(raw,key)};
+    }catch{throw unavailable();}
+  }
+  // El ETag de la descarga puede ser distinto al de la API de almacenamiento.
+  // Volver a leer después de head y comparar todos los bytes antes del ifMatch.
+  async function mutate(version:string|undefined,write:(tag?:string)=>Promise<unknown>){
+    if(!version){await write();return true;}
+    const etag=await latest();
+    if(!etag)throw unavailable();
+    if((await read())?.version!==version)return false;
+    return conditionalWrite(etag,write,latest);
+  }
   return {
-    async read(){
-      try{
-        const data=await get(path,{...options(),useCache:false});
-        if(!data)return null;
-        if(data.statusCode!==200||!data.blob.etag)throw unavailable();
-        const raw=Buffer.from(await new Response(data.stream).arrayBuffer());
-        return {version:data.blob.etag,value:openJournal(raw,key)};
-      }catch{throw unavailable();}
-    },
+    read,
     async save(value,version){
       try{
-        return await conditionalWrite(version,tag=>put(path,sealJournal(value,key),{...options(),addRandomSuffix:false,
-          allowOverwrite:!!tag,...(tag?{ifMatch:tag}:{}),contentType:'application/octet-stream'}),latest);
+        return await mutate(version,tag=>put(path,sealJournal(value,key),{...options(),addRandomSuffix:false,
+          allowOverwrite:!!tag,...(tag?{ifMatch:tag}:{}),contentType:'application/octet-stream'}));
       }catch(e){
         if(e instanceof BlobPreconditionFailedError)return false;
         throw unavailable();
@@ -62,7 +71,7 @@ export function privateJournal():JournalStore|undefined{
     },
     async clear(version){
       try{
-        return await conditionalWrite(version,tag=>del(path,{ifMatch:tag,abortSignal:AbortSignal.timeout(9000)}),latest);
+        return await mutate(version,tag=>del(path,{ifMatch:tag,abortSignal:AbortSignal.timeout(9000)}));
       }catch(e){
         if(e instanceof BlobPreconditionFailedError)return false;
         throw unavailable();

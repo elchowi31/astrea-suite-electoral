@@ -12,6 +12,7 @@ export function UserManagementView({ currentUser, currentTenant, users, leaders,
   const [phone, setPhone] = useState('');
   const [municipality, setMunicipality] = useState('Astrea');
   const [role, setRole] = useState<UserRole>('Operador');
+  const [intake, setIntake] = useState('');
   const [leaderId, setLeaderId] = useState('');
   const [candidateId, setCandidateId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -22,9 +23,9 @@ export function UserManagementView({ currentUser, currentTenant, users, leaders,
     event.preventDefault(); if (busy) return;
     setBusy(true); setMessage('');
     try {
-      const profile = await createTeamUser({ displayName: name.trim(), email, role, phone, tenantId: currentTenant.tenantId, municipality, department: 'Cesar', assignedLeaderId: leaderId || undefined, assignedCandidateId: candidateId || undefined }, password, currentUser);
+      const profile = await createTeamUser({ displayName: name.trim(), email, role, phone, tenantId: currentTenant.tenantId, municipality, department: 'Cesar', assignedLeaderId: leaderId || undefined, assignedCandidateId: candidateId || undefined }, password, currentUser, leaders.some(l=>l.tenantId===currentTenant.tenantId&&l.id===intake)?intake:'');
       setMessage(`Cuenta de ${profile.displayName} creada y guardada. Puede ingresar con el correo y la contraseña que definió.`);
-      setPassword(''); setName(''); setEmail(''); setPhone('');
+      setPassword(''); setIntake(''); setName(''); setEmail(''); setPhone('');
     } catch (error) { setMessage(accountError(error)); } finally { setBusy(false); }
   }
   async function update(user: UserProfile, changes: Partial<UserProfile>) {
@@ -45,6 +46,13 @@ export function UserManagementView({ currentUser, currentTenant, users, leaders,
         <label className="text-xs">Rol<select aria-label="Rol del usuario" className={input} value={role} onChange={e=>setRole(e.target.value as UserRole)}>{roles.map(item=><option key={item}>{item}</option>)}</select></label>
         <label className="text-xs">Municipio<select aria-label="Municipio del usuario" className={input} value={municipality} onChange={e=>setMunicipality(e.target.value)}>{CESAR_MUNICIPALITIES.map(item=><option key={item}>{item}</option>)}</select></label>
         <label className="text-xs">Teléfono<input aria-label="Teléfono del usuario" type="tel" className={input} value={phone} onChange={e=>setPhone(e.target.value)} /></label>
+        <label className="text-xs">Líder que gestionó el alta (opcional)
+          <select className={input} value={intake} onChange={e=>setIntake(e.target.value)}>
+            <option value="">Sin líder de ingreso registrado</option>
+            {leaders.filter(l=>l.tenantId===currentTenant.tenantId).map(l=><option key={l.id} value={l.id}>{l.fullName}</option>)}
+          </select>
+          <span className="mt-1 block text-slate-400">Queda en el historial de creación aunque cambie la asignación.</span>
+        </label>
         <label className="text-xs">Líder asignado<select className={input} value={leaderId} onChange={e=>setLeaderId(e.target.value)}><option value="">Sus propios registros territoriales</option>{leaders.map(item=><option key={item.id} value={item.id}>{item.fullName}</option>)}</select></label>
         <label className="text-xs">Candidatura asignada<select className={input} value={candidateId} onChange={e=>setCandidateId(e.target.value)}><option value="">Sin asignación adicional</option>{candidates.map(item=><option key={item.id} value={item.id}>{item.fullName}</option>)}</select></label>
         <button type="submit" className="self-end rounded-xl bg-cyan-500 p-3 text-sm font-bold text-slate-950 disabled:opacity-40">{busy ? 'Guardando…' : 'Crear usuario'}</button>
