@@ -2,6 +2,9 @@ import {decodeFields,encodeFields} from './requestAgent.js';
 import {AgentError} from '../lib/requestAgent.js';
 import {dailyWriteLimit} from '../lib/whatsappQuota.js';
 
+export class DrawQuotaError extends AgentError {
+  constructor(){super('No se pudo guardar. La base agotó su cuota de escrituras. Intente más tarde.',503);}
+}
 export type Snapshot={data:Record<string,any>;version:string};
 export type Change={path:string;value:Record<string,unknown>;version?:string};
 export type DrawStorage={
@@ -50,7 +53,7 @@ export function communityStore(project:string,database:string,token:string,reque
       if(res.ok)return true;
       const failure=await res.json().catch(()=>null);
       if([409,412].includes(res.status)||['FAILED_PRECONDITION','ABORTED','ALREADY_EXISTS'].includes(failure?.error?.status))return false;
-      if(res.status===429&&dailyWriteLimit(failure?.error?.message))throw new AgentError('No se pudo guardar. La base agotó su cuota de escrituras. Intente más tarde.',503);
+      if(res.status===429&&dailyWriteLimit(failure?.error?.message))throw new DrawQuotaError();
       throw new AgentError('No se confirmó el guardado. Intente de nuevo.',503);
     },
   };

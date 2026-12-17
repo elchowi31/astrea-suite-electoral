@@ -16,6 +16,12 @@ En un sorteo gratuito sin resultados ni avisos pendientes, **Continuar en Astrea
 
 Comparta el nuevo enlace. El enlace anterior sigue bajo el control de Sorteapp. Los avisos firmados de inscripción se aceptan hasta el cierre y los retiros continúan disponibles. Si ambos canales aportan el mismo celular colombiano se evita una nueva inscripción. Una inscripción externa sin celular no se puede comprobar por este método.
 
+## Si se agota la cuota al continuar un sorteo
+
+Ante un rechazo explícito por cuota diaria de escritura en la activación, el servidor puede conservar temporalmente una sola continuación en Vercel Blob privado. Requiere `BLOB_READ_WRITE_TOKEN` de un almacén privado, `DRAW_QUEUE_KEY` de 32 bytes hexadecimales y `CRON_SECRET`, exclusivos de producción. No rotar la clave de cifrado ni desconectar el almacén mientras haya pendientes.
+
+La cola cifrada admite 650 inscripciones nuevas. El tablero y el mapa consultan cada 45 segundos mientras son visibles. Se bloquea el sorteo hasta completar la sincronización. El servidor la reintenta al consultar el formulario o tablero después de 15 minutos y una vez al día en la hora programada de las 09 UTC. El primer lote confirma la activación y los demás conservan los comprobantes y fechas originales. El archivo temporal se elimina de forma condicional después de confirmar la última inscripción. Si aparece un conflicto de datos, revisar la cola antes de realizar el sorteo. Esta contingencia no reemplaza la disponibilidad de lectura de Firestore ni aplica al resto de módulos.
+
 ## Tablero, mapa y entrega
 
 - **Todos** muestra los inscritos, incluso sin ubicación. Use **Ver mapa de entregas** o **Territorio y campo → Mapa territorial → Sorteos**. Los botones **Satelital HD**, **Calles** y **Google Maps** cambian el fondo del mapa. La resolución depende de la zona y del proveedor. Las opciones que consultan imágenes necesitan conexión.

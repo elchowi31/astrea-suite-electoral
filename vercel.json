@@ -4,6 +4,7 @@
   "installCommand": "npm ci --no-audit --no-fund --fetch-timeout=60000 --fetch-retries=1",
   "outputDirectory": "dist",
   "functions": {"api/community-draws.ts": {"maxDuration": 60}, "api/whatsapp-pilot.ts": {"maxDuration": 300}, "api/whatsapp-cloud.ts": {"maxDuration": 300}, "api/sorteapp-rewards.ts": {"maxDuration": 60}},
+  "crons": [{"path":"/api/community/draws","schedule":"0 9 * * *"}],
   "redirects": [
     {"source":"/","has":[{"type":"host","value":"sorteos-comunitarios-astrea.vercel.app"}],"destination":"/sorteos","permanent":false},
     {"source":"/index.html","has":[{"type":"host","value":"sorteos-comunitarios-astrea.vercel.app"}],"destination":"/sorteos","permanent":false}

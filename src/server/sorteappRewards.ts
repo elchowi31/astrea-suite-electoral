@@ -4,6 +4,7 @@ import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {AgentError} from '../lib/requestAgent.js';
 import {googleFederatedFirestoreToken,readGoogleFederationEnvironment,type GoogleFederationEnvironment} from './googleFederation.js';
 import {decodeFields,encodeFields} from './requestAgent.js';
+import {privateJournal} from './drawQueueBlob.js';
 import {drawPhoneKey} from './drawPhone.js';
 import {continuedDraw,type Draw} from '../lib/rewardMap.js';
 import {drawPurposes,isDrawKind,type DrawKind,type DrawResults} from '../lib/sorteappContract.js';
@@ -185,6 +186,8 @@ export async function processSorteappRewardsEvent(options:{projectId:string;data
  const reservation={id:drawKey,tenantId:event.draw.tenantId,source:'sorteapp',sourceDrawHash:drawKey,
    pendingRegistration:true,createdAt:now};
  if(event.eventType==='draw.results.published'){
+   const queued=await privateJournal()?.read();
+   if(queued?.value.activation[0].path===drawPath)throw new AgentError('El resultado se gestionará en Astrea.',409);
    const results=storedResults(event);
    for(let attempt=0;attempt<4;attempt++){
      const [snapshot,receipt]=await Promise.all([getDocument(base,drawPath,headers,request),getDocument(base,receiptPath,headers,request)]);

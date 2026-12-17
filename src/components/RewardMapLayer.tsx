@@ -68,9 +68,44 @@ function usePendingRecovery(enabled:boolean,uid:string) {
 }
 
 // Solo se leen participaciones del sorteo abierto. No se conserva una copia al cambiar de vista.
+function usePrivateQueue(enabled:boolean,uid:string){
+  const [epoch,setEpoch]=useState(0);
+  const [queue,setQueue]=useState<{draw:Draw|null;entries:Entry[]}|null>(null);
+  const [queueError,setError]=useState('');
+  useEffect(()=>{
+    setQueue(null);setError('');
+    if(!enabled)return;
+    let disposed=false,busy=false,timer:number|undefined;
+    const controller=new AbortController();
+    async function poll(){
+      if(disposed||busy||document.hidden||!navigator.onLine)return;
+      window.clearTimeout(timer);busy=true;
+      try{
+        const response=await authenticatedFetch('/api/community/draws',{
+          method:'POST',body:JSON.stringify({action:'pending'}),signal:controller.signal,cache:'no-store'});
+        if(!response.ok)throw new Error();
+        const data=await response.json();
+        if(!disposed){setQueue(data);setError('');}
+      }catch{
+        if(!disposed)setError('No se pudo consultar la cola privada. Los totales pueden estar incompletos. Se volverá a intentar.');
+      }finally{
+        busy=false;
+        if(!disposed)timer=window.setTimeout(poll,45000);
+      }
+    }
+    void poll();
+    document.addEventListener('visibilitychange',poll);
+    window.addEventListener('online',poll);
+    return ()=>{disposed=true;window.clearTimeout(timer);controller.abort();document.removeEventListener('visibilitychange',poll);window.removeEventListener('online',poll);};
+  },[enabled,uid,epoch]);
+  return {queue,queueError,refreshPrivateQueue:()=>setEpoch(x=>x+1)};
+}
+
 export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boolean, home:string, tenants:Tenant[]) {
   const enabled = active && canMapDraws(user,readOnly);
-  const {recoveryNotice,waiting}=usePendingRecovery(enabled,user.uid);
+  const {recoveryNotice,waiting:external}=usePendingRecovery(enabled,user.uid);
+  const {queue,queueError,refreshPrivateQueue}=usePrivateQueue(enabled,user.uid);
+  const waiting=useMemo(()=>queue?.draw?[...external,...queue.entries.map(entry=>({entry,draw:queue.draw!}))]:external,[queue,external]);
   const [filter,setFilter]=useState<PrizeFilter>('all');
   const [draws,setDraws] = useState<Draw[] | null>(null);
   const [chosen,setChosen] = useState('');
@@ -90,9 +125,10 @@ export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boo
   const available = useMemo(() => {
     if(!draws||error)return [];
     const all=new Map<string,Draw>(draws.map((draw:Draw)=>[draw.id,draw] as const));
+    if(queue?.draw&&all.get(queue.draw.id)?.tenantId===queue.draw.tenantId&&isFreeDraw(queue.draw))all.set(queue.draw.id,queue.draw);
     for(const {draw} of waiting)if(!all.has(draw.id)&&isFreeDraw(draw))all.set(draw.id,draw);
     return [...all.values()].filter(item=>tenants.some(t=>t.active&&t.tenantId===item.tenantId));
-  }, [draws,tenants,waiting,error]);
+  }, [draws,tenants,waiting,error,queue]);
   const draw = available.find(item => item.id === chosen) || available.find(item => item.tenantId === home) || available[0];
   const drawId = draw?.id, tenantId = draw?.tenantId;
   useEffect(() => {if (drawId) setChosen(drawId);}, [drawId]);
@@ -127,7 +163,7 @@ export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boo
     return {...grouped,markers:grouped.markers.map(item=>({...item,color:colors.get(item.latitude+','+item.longitude)}))};
   },[points,selectedId]);
   const point = points.find(item => item.id === selectedId);
-  return {available,draw,recoveryNotice,choose:setChosen,error:error || current?.error,loading:!draws || (!!draw && !roster && !current?.error),
+  return {queueError,refreshPrivateQueue,available,draw,recoveryNotice,choose:setChosen,error:error || current?.error,loading:!draws || (!!draw && !roster && !current?.error),
     roster,user,members,filter,setFilter,points,places,point,select:setSelectedId,selected:point && members.find(item=>item.entry.id===point.id)};
 }
 
@@ -140,6 +176,8 @@ export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenan
     .join(' ').toLocaleLowerCase('es').includes(search.trim().toLocaleLowerCase('es')));
   return <section className="space-y-3 text-xs text-slate-300">
     {roster&&<RegistrationSummary roster={roster} draw={draw!}/>}
+    {layer.queueError&&<p className="text-amber-200" role="alert">{layer.queueError}</p>}
+    {draw?.awaitingStorage&&<p className="text-amber-200">Incluye la cola privada pendiente de sincronización.</p>}
     {draw?.source!=='astrea'&&layer.recoveryNotice && <p role="status" className="text-amber-200">{layer.recoveryNotice}</p>}
     {error && <p role="alert" className="text-amber-200">{error}</p>}
     {loading && <p role="status">Esperando los datos del servidor de Astrea…</p>}

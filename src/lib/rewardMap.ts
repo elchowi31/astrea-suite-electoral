@@ -3,7 +3,7 @@ import {drawPurposes, isDrawKind, type DrawResults} from './sorteappContract.js'
 import type {RewardDelivery} from './rewardDelivery.js';
 import {validLocation, type TerritoryPoint} from './territorialMaps.js';
 
-export type Draw={sorteappKind?:string;sourceDrawHash?:string;results?:DrawResults;id:string;tenantId:string;source?:string;kind?:string;paid?:boolean;name:string;prize:string;currency?:string;entryPrice?:number;updatedAt?:string};
+export type Draw={awaitingStorage?:boolean;sorteappKind?:string;sourceDrawHash?:string;results?:DrawResults;id:string;tenantId:string;source?:string;kind?:string;paid?:boolean;name:string;prize:string;currency?:string;entryPrice?:number;updatedAt?:string};
 export type PendingRegistration={draw:Draw;entry:Entry};
 export type Entry={awaitingStorage?:boolean;id:string;tenantId:string;drawId:string;source?:string;kind?:string;paid?:boolean;entryPrice?:number;status?:'withdrawn';participant?:{name:string;email?:string;phone?:string};consent?:{accepted:boolean;purpose:string;policyVersion:string;acceptedAt:string};registeredAt?:string;receivedAt?:string;delivery?:RewardDelivery};
 

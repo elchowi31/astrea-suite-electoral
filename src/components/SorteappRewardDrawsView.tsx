@@ -32,6 +32,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
     </header>
     <CreateCommunityDraw tenants={tenants} home={tenantId} onCreated={id=>{setSearch('');setDetail('');layer.choose(id);}}/>
     {draw?.source!=='astrea'&&layer.recoveryNotice&&<p role="status" className="text-amber-200">{layer.recoveryNotice}</p>}
+    {layer.queueError&&<p role="alert" className="text-amber-200">{layer.queueError}</p>}
     {error && <p role="alert" className="text-amber-200">{error}</p>}
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(17rem,0.8fr)_minmax(0,1.8fr)]">
       <aside className="min-w-0 space-y-3">
@@ -49,7 +50,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
         {draw && roster && <>
           <RegistrationSummary roster={roster} draw={draw}/>
           {draw.source==='astrea'&&<CommunityDrawControls draw={draw as NativeDraw} key={draw.id}/>}
-          {draw.source==='sorteapp'&&!roster.members.some(m=>m.entry.awaitingStorage)&&<ContinueDraw draw={draw} count={roster.members.length} key={draw.id}/>}
+          {draw.source==='sorteapp'&&!roster.members.some(m=>m.entry.awaitingStorage)&&<ContinueDraw draw={draw} count={roster.members.length} onActivated={layer.refreshPrivateQueue} key={draw.id}/>}
           <PrizeSummary draw={draw} roster={roster}/>
         </>}
       </aside>

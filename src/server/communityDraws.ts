@@ -5,8 +5,8 @@ import {continuedDraw,isDrawEntry,isFreeDraw,type Draw,type Entry} from '../lib/
 import {nativeDrawId,sorteappDrawId,publicSlug,validPublicId,receiptId,communityPolicy,deliveryForRegistration,teamMemberRole,type NativeDraw,type NativeSignup,type PublicDraw} from '../lib/communityDraws.js';
 import type {DrawStorage} from './communityStore.js';
 
-type Actor={uid:string;admin:boolean};
-type Request={action:string;id:string;[key:string]:any};
+export type Actor={uid:string;admin:boolean};
+export type DrawRequest={action:string;id:string;[key:string]:any};
 const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
 const unavailable=()=>new AgentError('El sorteo no está disponible.',404);
 const conflict=()=>new AgentError('Los datos cambiaron. Revise el tablero antes de reintentar.',409);
@@ -52,7 +52,7 @@ export function pickWinners(ids:string[],quantity:number,prize:string){
   });
 }
 
-export async function communityAction(db:DrawStorage,body:Request,actor?:Actor,limit?:()=>Promise<void>){
+export async function communityAction(db:DrawStorage,body:DrawRequest,actor?:Actor,limit?:()=>Promise<void>){
   const {action,id:requested}=body;
   const now=new Date().toISOString();
   if(!['info','register','attribute'].includes(action)&&!actor?.admin)throw new AgentError('Se requiere administración global.',403);
