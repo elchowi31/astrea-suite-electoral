@@ -1,5 +1,6 @@
+import {ProfileParticipation} from './ProfileParticipation';
 import React, { useState, useEffect } from 'react';
-import { UserProfile, UserRole, ElectoralLevel, Tenant } from '../types';
+import { Leader, UserProfile, UserRole, ElectoralLevel, Tenant } from '../types';
 import { CESAR_MUNICIPALITIES } from '../data/geography';
 import { generarIdDocumentoLegible } from '../lib/slugify';
 import { filterUsersByScope, getRoleHierarchyLevel } from '../lib/permissions';
@@ -28,6 +29,8 @@ import {
 } from 'lucide-react';
 
 interface AuthModalProps {
+  readOnly?:boolean;
+  leaders?: Leader[];
   isOpen: boolean;
   onClose: () => void;
   users: UserProfile[];
@@ -39,6 +42,7 @@ interface AuthModalProps {
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
+  readOnly=false,leaders=[],
   isOpen,
   onClose,
   users,
@@ -163,14 +167,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <p className="text-xs text-slate-400">Jerarquías políticas y autenticación segura con Firestore</p>
             </div>
           </div>
-          {!currentUser && <button
+          <button
             id="auth-modal-close-btn"
             onClick={onClose}
             className="p-2 text-slate-400 hover:text-white bg-slate-800 rounded-xl transition cursor-pointer"
           >
             <X className="w-5 h-5" />
-          </button>}
+          </button>
         </div>
+        {currentUser&&!readOnly&&<ProfileParticipation key={currentUser.uid} user={currentUser} leaders={leaders}/>}
 
         {/* Security / Hierarchy Notice */}
         <div className="bg-slate-950 p-3 rounded-2xl border border-slate-800 flex items-start gap-2.5 text-xs text-slate-300">

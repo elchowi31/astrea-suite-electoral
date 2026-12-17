@@ -1,0 +1,115 @@
+import React,{useEffect,useState} from 'react';
+import {Check,Copy,ExternalLink,Gift,Plus,Users} from 'lucide-react';
+import {collection,onSnapshot} from 'firebase/firestore';
+import {authenticatedFetch,API_BASE_URL,db} from '../lib/firebase';
+import {conversionPercent,registrationPath,type NativeDraw} from '../lib/communityDraws';
+import type {Tenant} from '../types';
+
+const field='mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-600 bg-slate-950 px-3 text-sm text-white';
+const button='inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-600 px-3 py-2 text-xs font-semibold hover:border-cyan-400 disabled:opacity-50';
+const primary=button+' border-violet-500 bg-violet-600 text-white';
+async function request(body:object){
+  const response=await authenticatedFetch('/api/community/draws',{method:'POST',body:JSON.stringify(body)});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||'La operación no se completó.');
+  return data;
+}
+const ident=()=>'astrea-'+crypto.randomUUID().replaceAll('-','');
+export function CreateCommunityDraw({tenants,home,onCreated}:{tenants:Tenant[];home:string;onCreated:(id:string)=>void}){
+  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[id,setId]=useState('');
+  const [error,setError]=useState('');
+  const active=tenants.filter(t=>t.active);
+  async function create(e:React.FormEvent<HTMLFormElement>){
+    e.preventDefault();
+    if(busy)return;
+    const values=new FormData(e.currentTarget);
+    setBusy(true);setError('');
+    try{
+      const data=await request({action:'create',id,name:values.get('name'),prize:values.get('prize'),
+        tenantId:values.get('tenant'),quantity:Number(values.get('quantity'))});
+      onCreated(data.id);setOpen(false);
+    }catch(err){setError((err as Error).message);}
+    finally{setBusy(false);}
+  }
+  if(!open)return <button type="button" className={primary} disabled={!active.length}
+    onClick={()=>{setOpen(true);setId(ident());setError('');}}><Plus size={16}/>Crear sorteo comunitario</button>;
+  return <form onSubmit={create} className="space-y-3 rounded-2xl border border-violet-700 bg-slate-900 p-4">
+    <h2 className="font-semibold">Nuevo sorteo gratuito en Astrea</h2>
+    <fieldset disabled={busy} className="grid min-w-0 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_8rem]">
+      <label className="min-w-0">Organización<select required name="tenant" defaultValue={home} className={field}>{active.map(t=><option key={t.tenantId} value={t.tenantId}>{t.name}</option>)}</select></label>
+      <label className="min-w-0">Nombre del sorteo<input className={field} name="name" maxLength={150} required/></label>
+      <label className="min-w-0">Premio por persona<input className={field} name="prize" maxLength={150} required/></label>
+      <label className="min-w-0">Ganadores<input className={field} type="number" min={1} max={100} step={1} name="quantity" defaultValue={1} required/></label>
+    </fieldset>
+    <p className="text-xs text-slate-300">Al crear el sorteo se abre la inscripción por enlace. Una participación por celular y un premio por ganador. El enlace se comparte de forma manual.</p>
+    {error&&<p role="alert" className="text-sm text-amber-200">{error}</p>}
+    <div className="flex flex-wrap gap-2">
+      <button className={primary} type="submit" disabled={busy}>{busy?'Creando…':'Crear y obtener enlace'}</button>
+      <button type="button" className={button} disabled={busy} onClick={()=>setOpen(false)}>Cancelar</button>
+    </div>
+  </form>;
+}
+
+const labels={open:'Inscripciones abiertas',closed:'Inscripciones cerradas',drawn:'Sorteo realizado',cancelled:'Sorteo cancelado'};
+const operations={close:'Cerrar inscripciones',reopen:'Reabrir inscripciones',pick:'Realizar sorteo',cancel:'Cancelar sorteo'};
+type Operation=keyof typeof operations;
+export function CommunityDrawControls({draw}:{draw:NativeDraw;key?:string}){
+  const [confirm,setConfirm]=useState<Operation|null>(null),[busy,setBusy]=useState(false);
+  const [error,setError]=useState(''),[copied,setCopied]=useState(false);
+  const [total,setTotal]=useState<number|null>(null),[failed,setFailed]=useState(false);
+  const url=(API_BASE_URL||window.location.origin)+registrationPath(draw.id);
+  useEffect(()=>onSnapshot(collection(db,'sorteos_bienestar',draw.id,'referencias'),{includeMetadataChanges:true},snap=>{
+    if(!snap.metadata.fromCache)setTotal(snap.docs.filter(doc=>doc.data().tenantId===draw.tenantId&&doc.data().voluntary===true).length);
+  },()=>setFailed(true)),[draw.id,draw.tenantId]);
+  useEffect(()=>{setConfirm(null);},[draw.state,draw.registered]);
+  async function act(op:Operation){
+    if(busy)return;
+    setBusy(true);setError('');
+    try{await request({action:op,id:draw.id,tenantId:draw.tenantId,expected:draw.registered});setConfirm(null);}
+    catch(e){setError((e as Error).message);}
+    finally{setBusy(false);}
+  }
+  const action=(op:Operation)=><button className={op==='pick'?primary:button} type="button" disabled={busy||(op==='pick'&&draw.registered<draw.quantity)}
+    onClick={()=>{setError('');setConfirm(op);}}>{op==='pick'&&<Gift size={15}/>}{operations[op]}</button>;
+  return <>
+    <section className="space-y-3 rounded-xl border border-violet-800 bg-slate-900 p-3 text-xs">
+      <div className="flex flex-wrap justify-between gap-2"><strong className="text-violet-200">{labels[draw.state]}</strong>
+        <span>{draw.quantity} {draw.quantity===1?'premio':'premios'}</span></div>
+      {draw.state==='open'&&<>
+        <label className="block">Enlace público de inscripción<input readOnly value={url} className={field} onFocus={e=>e.target.select()}/></label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={primary} onClick={async()=>{
+            try{await navigator.clipboard.writeText(url);setCopied(true);}
+            catch{setError('Seleccione el enlace y cópielo manualmente.');}
+          }}>{copied?<Check size={15}/>:<Copy size={15}/>}{copied?'Copiado':'Copiar enlace'}</button>
+          <a href={url} className={button} target="_blank" rel="noreferrer"><ExternalLink size={15}/>Abrir formulario</a>
+        </div>
+      </>}
+      {!confirm&&<div className="flex flex-wrap gap-2">
+        {draw.state==='open'&&action('close')}
+        {draw.state==='closed'&&<>{action('pick')}{action('reopen')}</>}
+        {(draw.state==='open'||draw.state==='closed')&&action('cancel')}
+      </div>}
+      {draw.state==='closed'&&draw.registered<draw.quantity&&<p className="text-amber-200">Faltan participantes. Reabra el sorteo para completar los cupos.</p>}
+      {confirm&&<div className="space-y-3 rounded-lg border border-amber-700 bg-amber-950/30 p-3">
+        <p className="font-bold">{operations[confirm]} · {draw.name}</p>
+        <p>{confirm==='pick'?'Se elegirán al azar '+draw.quantity+' de '+draw.registered+' personas sin repetir. El resultado es definitivo.':
+          confirm==='cancel'?'El enlace dejará de admitir inscripciones. La cancelación es definitiva.':
+          confirm==='close'?'Se pausarán las inscripciones hasta que reabra el registro o realice el sorteo.':'Se podrán registrar más participantes.'}</p>
+        <div className="flex flex-wrap gap-2">
+          <button className={primary} disabled={busy} type="button" onClick={()=>void act(confirm)}>{busy?'Procesando…':'Confirmar'}</button>
+          <button className={button} disabled={busy} type="button" onClick={()=>setConfirm(null)}>Volver</button>
+        </div>
+      </div>}
+      {error&&<p role="alert" className="text-amber-200">{error}</p>}
+    </section>
+    <section className="space-y-2 rounded-xl border border-teal-900 bg-slate-900 p-3 text-xs">
+      <h3 className="flex items-center gap-2 font-semibold text-teal-200"><Users size={16}/>Incorporación al equipo</h3>
+      {failed?<p>No se pudo consultar el indicador.</p>:total===null?<p>Consultando altas…</p>:<>
+        <p className="text-2xl font-bold">{conversionPercent(total,draw.registered)}</p>
+        <p>{total} altas con referencia voluntaria de {draw.registered} inscripciones</p>
+      </>}
+      <p className="text-slate-400">Cuenta el alta posterior en esta organización cuando el integrante aporta su comprobante desde Mi perfil y acceso. No interviene en el resultado.</p>
+    </section>
+  </>;
+}

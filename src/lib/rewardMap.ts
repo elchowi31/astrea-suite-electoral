@@ -6,12 +6,12 @@ export type Draw={results?:DrawResults;id:string;tenantId:string;source?:string;
 export type PendingRegistration={draw:Draw;entry:Entry};
 export type Entry={awaitingStorage?:boolean;id:string;tenantId:string;drawId:string;source?:string;kind?:string;paid?:boolean;entryPrice?:number;status?:'withdrawn';participant?:{name:string;email?:string;phone?:string};consent?:{accepted:boolean;purpose:string;policyVersion:string;acceptedAt:string};registeredAt?:string;receivedAt?:string;delivery?:RewardDelivery};
 
-export const isFreeDraw = (draw:Draw) => draw.source === 'sorteapp' && isDrawKind(draw.kind)
+export const isFreeDraw = (draw:Draw) => (draw.source === 'sorteapp'||(draw.source==='astrea'&&draw.kind==='community_free'&&draw.id.startsWith('astrea-'))) && isDrawKind(draw.kind)
   && draw.paid === false && draw.entryPrice === 0;
 
 export const isDrawEntry = (entry:Entry, draw:Draw) => isFreeDraw(draw) && entry.status !== 'withdrawn'
   && entry.tenantId === draw.tenantId && entry.drawId === draw.id
-  && entry.source === 'sorteapp' && entry.kind === draw.kind && entry.paid === false && entry.entryPrice === 0
+  && entry.source === draw.source && entry.kind === draw.kind && entry.paid === false && entry.entryPrice === 0
   && entry.consent?.accepted === true && isDrawKind(draw.kind) && entry.consent.purpose === drawPurposes[draw.kind];
 
 // El servidor de Astrea tiene prioridad sobre la cola, incluso en caso de retiro.

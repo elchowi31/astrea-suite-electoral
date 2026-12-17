@@ -907,6 +907,7 @@ export default function App() {
 
       {/* Auth & User Management Modal */}
       <AuthModal
+        readOnly={demoActive} leaders={demoActive?[]:leaders}
         isOpen={showAuthModal}
         onClose={() => setShowAuthModal(false)}
         users={users}

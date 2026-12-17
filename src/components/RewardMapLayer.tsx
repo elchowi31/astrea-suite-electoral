@@ -32,6 +32,7 @@ function usePendingRecovery(enabled:boolean,uid:string) {
           method:'POST',headers:{'x-sorteapp-view':'reconcile'},body:'{}',
           signal:controller.signal,cache:'no-store',
         });
+        if(res.status===503 && (await res.clone().json().catch(()=>null))?.error?.includes('no está activada')){if(!disposed){setWaiting([]);setNotice('');}return;}
         if(!res.ok)throw new Error();
         const result=await res.json();
         if(disposed)return;
@@ -84,7 +85,7 @@ export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boo
       if (snapshot.metadata.fromCache) {setDraws(null); return;}
       const rows = snapshot.docs.map(doc => ({...doc.data(),id:doc.id} as Draw)).filter(isFreeDraw);
       setDraws(rows.sort((a,b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')));
-    }, () => {setDraws([]); setError('No se pudieron consultar los sorteos de Sorteapp.');});
+    }, () => {setDraws([]); setError('No se pudieron consultar los sorteos.');});
   }, [enabled,home,user.uid]);
   const available = useMemo(() => {
     if(!draws||error)return [];
@@ -138,8 +139,8 @@ export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenan
   const matches=members.filter(({entry,prizes})=>[entry.participant?.name,entry.delivery?.address.municipality,...prizes.map(p=>p.prize)]
     .join(' ').toLocaleLowerCase('es').includes(search.trim().toLocaleLowerCase('es')));
   return <section className="space-y-3 text-xs text-slate-300">
-    {roster&&<RegistrationSummary roster={roster}/>}
-    {layer.recoveryNotice && <p role="status" className="text-amber-200">{layer.recoveryNotice}</p>}
+    {roster&&<RegistrationSummary roster={roster} draw={draw!}/>}
+    {draw?.source!=='astrea'&&layer.recoveryNotice && <p role="status" className="text-amber-200">{layer.recoveryNotice}</p>}
     {error && <p role="alert" className="text-amber-200">{error}</p>}
     {loading && <p role="status">Esperando los datos del servidor de Astrea…</p>}
     {!loading && !error && !layer.recoveryNotice && !draw && <p role="status">Aún no se han recibido sorteos gratuitos. Cada inscripción aparecerá automáticamente en la lista. Las que tengan GPS confirmado se verán también en el mapa.</p>}
@@ -147,7 +148,7 @@ export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenan
       <label className="block">Sorteo
         <select aria-label="Sorteo en el mapa" className={button+' mt-1 w-full min-w-0'} value={draw.id}
           onChange={e=>{setSearch(''); layer.choose(e.target.value);}}>
-          {available.map(item => <option key={item.id} value={item.id}>{item.name} · {tenants.find(t=>t.tenantId===item.tenantId)?.name}</option>)}
+          {available.map(item => <option key={item.id} value={item.id}>{item.name} · {item.source==='astrea'?'Astrea':'Sorteapp'} · {tenants.find(t=>t.tenantId===item.tenantId)?.name}</option>)}
         </select>
       </label>
       <p className="break-words text-violet-200">{draw.kind==='community_free'?'Comunitario':'Interno'} · {draw.prize}</p>
@@ -189,7 +190,7 @@ export function RewardMapCard({layer,onSelect}:Selection) {
   const index = shared.findIndex(item => item.id === point.id);
   return <article aria-label="Ficha de entrega" className="absolute bottom-12 right-3 z-[1200] max-h-[80%] w-[min(370px,calc(100%-24px))] space-y-3 overflow-auto rounded-2xl border border-violet-500 bg-slate-900 p-4 text-sm shadow-xl">
     <button aria-label="Cerrar ficha de entrega" className="float-right min-h-11 min-w-11" onClick={()=>layer.select('')}><X className="mx-auto" size={18}/></button>
-    <p className="break-words text-xs text-violet-200">Sorteapp · {draw.name}</p>
+    <p className="break-words text-xs text-violet-200">{draw.source==='astrea'?'Astrea':'Sorteapp'} · {draw.name}</p>
     <h3 className="break-words font-bold">{selected.entry.participant?.name}</h3>
     {shared.length>1 && <div className="flex items-center justify-between gap-2 text-xs">
       <button className={button} disabled={!index} onClick={()=>onSelect(shared[index-1])}>Anterior</button>
