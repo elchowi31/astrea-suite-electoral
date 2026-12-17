@@ -1,3 +1,4 @@
+import {authenticatedFetch} from '../lib/firebase';
 import React,{useState} from 'react';
 import {Gift,MapPin,Search} from 'lucide-react';
 import {RewardDeliveryPanel} from './RewardDeliveryPanel';
@@ -27,6 +28,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
         <p className="mt-1 text-sm text-slate-300">Cada inscripción aparece aquí cuando Sorteapp la envía a Astrea. La lista incluye participantes sin GPS.</p>
       </div>
     </header>
+    <PendingDraws key={user.uid+tenantId} tenants={tenants} home={tenantId}/>
     {error && <p role="alert" className="text-amber-200">{error}</p>}
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(17rem,0.8fr)_minmax(0,1.8fr)]">
       <aside className="min-w-0 space-y-3">
@@ -92,4 +94,39 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
       </section>
     </div>
   </section>;
+}
+
+type PendingEntry={drawId:string;title:string;prize:string;name:string;email?:string;phone?:string;registeredAt:string;delivery?:{address:{line1:string;municipality:string;department:string};location?:{latitude:number;longitude:number}}};
+function PendingDraws({tenants,home}:{tenants:Tenant[];home:string}){
+ const active=tenants.filter(t=>t.active);
+ const [org,setOrg]=useState(active.find(t=>t.tenantId===home)?.tenantId||active[0]?.tenantId||'');
+ const [items,setItems]=useState<PendingEntry[]>([]);
+ const [note,setNote]=useState('');
+ const [busy,setBusy]=useState(false);
+ async function load(){
+  setBusy(true);setNote('Consultando…');setItems([]);
+  try{
+   const res=await authenticatedFetch('/api/sorteapp-rewards',{method:'POST',headers:{'x-sorteapp-view':'pending','x-sorteapp-tenant':org},body:'{}',cache:'no-store'});
+   const data=await res.json();
+   if(!res.ok){setNote(data.error||'Consulta no disponible.');return;}
+   setItems(data.entries);
+   setNote(data.more?'Se muestran los primeros 50 avisos.':data.entries.length?'En espera de guardado en Astrea Suite.':'Sin inscripciones pendientes.');
+  }catch{setNote('No se pudo conectar a SorteApp.')}finally{setBusy(false)}
+ }
+ if(!active.some(t=>t.tenantId===org))return null;
+ return <section className="rounded-2xl border border-teal-700 bg-slate-900 p-4">
+ <h2 className="font-bold">Inscripciones pendientes de SorteApp</h2>
+ <div className="mt-2 flex flex-wrap items-center gap-3">
+ <label>Organización<select className={field} disabled={busy} value={org} onChange={e=>{setOrg(e.target.value);setItems([]);setNote('')}}>{active.map(t=><option key={t.tenantId} value={t.tenantId}>{t.name}</option>)}</select></label>
+ <button type="button" className="min-h-11 rounded-xl bg-teal-700 px-4 font-bold text-white" disabled={busy} onClick={load}>Consultar pendientes</button></div>
+ <p role="status" className="mt-2 text-sm text-teal-200">{note}</p>
+ {Array.from(new Set(items.map(i=>i.drawId))).map(id=>{
+ const rows=items.filter(i=>i.drawId===id);
+ return <div key={id} className="mt-3 rounded-xl bg-slate-800 p-4"><h3 className="font-bold">{rows[0].title} · {rows[0].prize} · {rows.length}</h3>
+ {rows.map((r,i)=><details className="mt-2 break-words border-t border-slate-700 py-2" key={i}><summary className="cursor-pointer">{r.name} · {date(r.registeredAt)}</summary>
+ <p>{r.email} {r.phone&&<a className="underline" href={'tel:+'+r.phone}>+{r.phone}</a>}</p>
+ {r.delivery?<p>{r.delivery.address.line1} · {r.delivery.address.municipality}, {r.delivery.address.department} {r.delivery.location&&<a className="underline" target="_blank" rel="noreferrer" href={'https://www.google.com/maps/search/?api=1&query='+r.delivery.location.latitude+','+r.delivery.location.longitude}>Ver punto de entrega</a>}</p>:<p>Sin dirección de entrega.</p>}
+ </details>)}</div>
+ })}
+ </section>
 }
