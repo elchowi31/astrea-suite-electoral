@@ -8,6 +8,14 @@ En **Otros proyectos → Sorteos gratuitos**, administración global ve los sort
 
 [Contrato para Sorteapp, con ejemplos de inscripciones comunitarias y resultados](SORTEAPP-COMUNIDAD.md).
 
+## Recuperación automática de inscripciones
+
+Al abrir Sorteos en el tablero o el mapa, al volver a la pestaña, al recuperar conexión y cada 45 segundos con la vista visible, Astrea también verifica la cola de Sorteapp. Este mecanismo complementa los avisos directos. La cola solo admite las inscripciones activas devueltas por el servidor de Sorteapp. El envío directo sigue siendo necesario para gestionar resultados y retiros y para vaciar la cola de origen.
+
+El servidor verifica la sesión de administración global, el listado de organizaciones habilitadas y el estado de cada organización. Firma la consulta de la cola con el protocolo `pending-v1` y guarda las inscripciones con los permisos de Firestore de esa sesión. No envía el token del usuario a Sorteapp. El navegador recibe solo contadores durante la recuperación. Se reutilizan las comprobaciones de autorización, el identificador del aviso, la inscripción y los retiros del receptor original. Si un aviso ya se procesó, su reintento conserva una sola ficha.
+
+La sección **Comprobar avisos pendientes en Sorteapp** permite consultar la cola de origen para diagnóstico. Puede contener avisos ya incorporados a Astrea que esperan el acuse del envío directo. La consulta de recuperación cubre hasta 50 avisos por organización y por respuesta, según el límite del emisor. Si hay más se avisa en pantalla. La lista confirmada del tablero no aplica este límite.
+
 ## Separación de datos
 
 Astrea recibe sorteos internos gratuitos (`employee_wellbeing_free`) y comunitarios gratuitos (`community_free`), cada uno con su propio propósito de inscripción. No se reciben rifas comerciales, pagos, comprobantes, boletas pagadas, perfiles políticos ni datos de votantes. El módulo de Astrea se llama **Sorteos gratuitos** y sus documentos se guardan en:

@@ -1,7 +1,7 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {collection, onSnapshot, query, where} from 'firebase/firestore';
 import {X} from 'lucide-react';
-import {db} from '../lib/firebase';
+import {authenticatedFetch,db} from '../lib/firebase';
 import {isFreeDraw, type Draw, type Entry} from '../lib/rewardMap';
 import {groupMapMarkers, pointsAtSameLocation, type TerritoryPoint} from '../lib/territorialMaps';
 import type {Tenant, UserProfile} from '../types';
@@ -13,9 +13,54 @@ export const canMapDraws = (user: Pick<UserProfile,'role'>, readOnly:boolean) =>
 type Batch = {drawId:string; entries?:Entry[]; receipts?:PrizeReceipt[]; error?:string};
 export const filters:[PrizeFilter,string][]=[['all','Todos'],['winners','Ganadores'],['pending','Pendientes'],['delivered','Entregados'],['review','Revisar']];
 
+// El webhook es la vía inmediata. Al entrar o recuperar visibilidad, comprobar también
+// las altas que Sorteapp aún tiene en espera. Un solo ciclo por vista, sin sondeo en segundo plano.
+function usePendingRecovery(enabled:boolean,uid:string) {
+  const [notice,setNotice]=useState('');
+  useEffect(()=>{
+    setNotice('');
+    if(!enabled)return;
+    let disposed=false,busy=false,timeout:number|undefined;
+    const controller=new AbortController();
+    async function refresh(){
+      if(disposed||busy||document.hidden||!navigator.onLine)return;
+      window.clearTimeout(timeout);
+      busy=true;
+      try {
+        const res=await authenticatedFetch('/api/sorteapp-rewards',{
+          method:'POST',headers:{'x-sorteapp-view':'reconcile'},body:'{}',
+          signal:controller.signal,cache:'no-store',
+        });
+        if(!res.ok)throw new Error();
+        const result=await res.json();
+        if(!disposed)setNotice(result.errors||result.rejected
+          ?'Hay avisos de Sorteapp sin confirmar. Se volverá a consultar automáticamente.'
+          :result.more?'Sorteapp tiene más avisos en espera de envío.':'');
+      }catch{
+        if(!disposed)setNotice('No se pudo comprobar la cola de Sorteapp. Se reintentará automáticamente.');
+      }finally{
+        busy=false;
+        if(!disposed)timeout=window.setTimeout(refresh,45000);
+      }
+    }
+    void refresh();
+    document.addEventListener('visibilitychange',refresh);
+    window.addEventListener('online',refresh);
+    return ()=>{
+      disposed=true;
+      controller.abort();
+      window.clearTimeout(timeout);
+      document.removeEventListener('visibilitychange',refresh);
+      window.removeEventListener('online',refresh);
+    };
+  },[enabled,uid]);
+  return notice;
+}
+
 // Solo se leen participaciones del sorteo abierto. No se conserva una copia al cambiar de vista.
 export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boolean, home:string, tenants:Tenant[]) {
   const enabled = active && canMapDraws(user,readOnly);
+  const recoveryNotice=usePendingRecovery(enabled,user.uid);
   const [filter,setFilter]=useState<PrizeFilter>('all');
   const [draws,setDraws] = useState<Draw[] | null>(null);
   const [chosen,setChosen] = useState('');
@@ -68,7 +113,7 @@ export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boo
     return {...grouped,markers:grouped.markers.map(item=>({...item,color:colors.get(item.latitude+','+item.longitude)}))};
   },[points,selectedId]);
   const point = points.find(item => item.id === selectedId);
-  return {available,draw,choose:setChosen,error:error || current?.error,loading:!draws || (!!draw && !roster && !current?.error),
+  return {available,draw,recoveryNotice,choose:setChosen,error:error || current?.error,loading:!draws || (!!draw && !roster && !current?.error),
     roster,user,members,filter,setFilter,points,places,point,select:setSelectedId,selected:point && members.find(item=>item.entry.id===point.id)};
 }
 
@@ -81,9 +126,10 @@ export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenan
     .join(' ').toLocaleLowerCase('es').includes(search.trim().toLocaleLowerCase('es')));
   return <section className="space-y-3 text-xs text-slate-300">
     {roster&&<RegistrationSummary roster={roster}/>}
+    {layer.recoveryNotice && <p role="status" className="text-amber-200">{layer.recoveryNotice}</p>}
     {error && <p role="alert" className="text-amber-200">{error}</p>}
     {loading && <p role="status">Esperando los datos del servidor de Astrea…</p>}
-    {!loading && !error && !draw && <p role="status">Aún no se han recibido sorteos gratuitos. Cada inscripción aparecerá automáticamente en la lista. Las que tengan GPS confirmado se verán también en el mapa.</p>}
+    {!loading && !error && !layer.recoveryNotice && !draw && <p role="status">Aún no se han recibido sorteos gratuitos. Cada inscripción aparecerá automáticamente en la lista. Las que tengan GPS confirmado se verán también en el mapa.</p>}
     {draw && <>
       <label className="block">Sorteo
         <select aria-label="Sorteo en el mapa" className={button+' mt-1 w-full min-w-0'} value={draw.id}

@@ -28,7 +28,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
         <p className="mt-1 text-sm text-slate-300">Cada inscripción aparece aquí cuando Sorteapp la envía a Astrea. La lista incluye participantes sin GPS.</p>
       </div>
     </header>
-    <PendingDraws key={user.uid+tenantId} tenants={tenants} home={tenantId}/>
+    {layer.recoveryNotice&&<p role="status" className="text-amber-200">{layer.recoveryNotice}</p>}
     {error && <p role="alert" className="text-amber-200">{error}</p>}
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(17rem,0.8fr)_minmax(0,1.8fr)]">
       <aside className="min-w-0 space-y-3">
@@ -51,7 +51,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
       <section className="min-w-0 space-y-3 rounded-2xl border border-slate-700 bg-slate-900 p-3 sm:p-4">
         <h2 className="font-semibold">Personas inscritas</h2>
         {loading && <p role="status" className="text-sm text-cyan-200">Esperando confirmación del servidor…</p>}
-        {!loading&&!error&&!draw&&<p role="status" className="text-sm text-slate-300">Esperando la primera inscripción de Sorteapp. Puede dejar este tablero abierto.</p>}
+        {!loading&&!error&&!draw&&!layer.recoveryNotice&&<p role="status" className="text-sm text-slate-300">Esperando la primera inscripción de Sorteapp. Puede dejar este tablero abierto.</p>}
         {draw && roster && <>
           <div className="flex flex-col gap-2 sm:flex-row">
             <label className="relative min-w-0 flex-1">
@@ -93,6 +93,11 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
         </>}
       </section>
     </div>
+    <details key={user.uid+tenantId} className="rounded-xl border border-slate-700 p-3 text-sm">
+      <summary className="cursor-pointer font-semibold text-slate-300">Comprobar avisos pendientes en Sorteapp</summary>
+      <p className="my-2 text-xs text-slate-300">Astrea comprueba los avisos automáticamente. Un aviso puede seguir en la cola de origen hasta que Sorteapp reciba la confirmación. No se suma dos veces al tablero.</p>
+      <PendingDraws tenants={tenants} home={tenantId}/>
+    </details>
   </section>;
 }
 
@@ -110,7 +115,7 @@ function PendingDraws({tenants,home}:{tenants:Tenant[];home:string}){
    const data=await res.json();
    if(!res.ok){setNote(data.error||'Consulta no disponible.');return;}
    setItems(data.entries);
-   setNote(data.more?'Se muestran los primeros 50 avisos.':data.entries.length?'En espera de guardado en Astrea Suite.':'Sin inscripciones pendientes.');
+   setNote(data.more?'Se muestran los primeros 50 avisos.':data.entries.length?'Avisos pendientes de confirmación en Sorteapp.':'Sin inscripciones pendientes.');
   }catch{setNote('No se pudo conectar a SorteApp.')}finally{setBusy(false)}
  }
  if(!active.some(t=>t.tenantId===org))return null;
