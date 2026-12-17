@@ -91,6 +91,7 @@ export async function scheduledSync(db:DrawStorage,store:JournalStore|undefined)
   throw busy();
 }
 
+let deferred:{version:string;until:number}|undefined;
 export async function queuedAction(db:DrawStorage,store:JournalStore|undefined,body:DrawRequest,actor:Actor|undefined,
   ipHash:string,limit:()=>Promise<void>){
   const adminView=body.action==='pending';
@@ -117,13 +118,25 @@ export async function queuedAction(db:DrawStorage,store:JournalStore|undefined,b
     }
     const org=await db.get('organizaciones/'+draw.tenantId);
     if(!org?.data.active||org.data.tenantId!==draw.tenantId)throw new AgentError('El sorteo no está disponible.',404);
-    if((adminView||body.action==='info')&&Date.now()>=q.retryAt){
+    if((adminView||body.action==='info')&&Date.now()>=q.retryAt&&!(deferred?.version===current.version&&Date.now()<deferred.until)){
       try{
         if(await sync(db,store,current))return normal();
+        if(attempt<3)continue;
+        console.warn('draw-queue: revisión pendiente');
+        deferred={version:current.version,until:nextAttempt()};
         continue;
       }catch(error){
-        if(!(error instanceof DrawQuotaError))throw busy();
-        if(!await store.save({...q,retryAt:nextAttempt()},current.version))continue;
+        // La proyección ya fue validada. Una demora del almacenamiento no
+        // debe tumbar la lectura del formulario ni del tablero administrativo.
+        const retryAt=nextAttempt();
+        deferred={version:current.version,until:retryAt};
+        if(error instanceof DrawQuotaError){
+          try{
+            if(!await store.save({...q,retryAt},current.version))continue;
+          }catch{console.warn('draw-queue: no se pudo posponer la sincronización');}
+        }else{
+          console.warn('draw-queue: sincronización diferida',error instanceof AgentError?error.status:500);
+        }
       }
     }
     if(adminView)return {draw:projection(q),entries:q.rows.map(row=>({

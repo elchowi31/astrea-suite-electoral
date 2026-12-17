@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {communityAction,pickWinners} from '../src/server/communityDraws.ts';
 import {queuedAction,scheduledSync,type JournalStore,type DrawJournal} from '../src/server/drawQueue.ts';
-import {sealJournal,openJournal} from '../src/server/drawQueueBlob.ts';
+import {BlobPreconditionFailedError} from '@vercel/blob';
+import {sealJournal,openJournal,conditionalWrite} from '../src/server/drawQueueBlob.ts';
 import {DrawQuotaError} from '../src/server/communityStore.ts';
 import type {DrawStorage,Snapshot} from '../src/server/communityStore.ts';
 import {communityPolicy,conversionPercent,nativeDrawPath,type NativeDraw} from '../src/lib/communityDraws.ts';
@@ -198,6 +199,7 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una �
  // La continuación publicada antes de existir la numeración aún no tiene contador.
  const prior=(await journal.read())!;
  delete prior.value.activation[0].value.ticketNumbers;
+ prior.value.retryAt=0;
  await journal.save(prior.value,prior.version);
  assert.deepEqual(await open(),{name:start.publicTitle,organization:start.organizer,prize:base.prize,quantity:1,state:'open'});
  assert.equal((await pending()).draw.registered,1);
@@ -231,7 +233,7 @@ test('cola privada conserva la primera alta, rechaza duplicados y recupera una �
  await due();await pending();
  assert.equal((await journal.read())!.value.rows.length,2);
  full=false;await due();
- await assert.rejects(pending());
+ assert.equal((await pending()).draw.registered,3);
  assert.equal(docs.get(previous)!.data.registered,3);
  await scheduledSync(wrapped,journal);
  assert.equal((await pending()).entries.length,0);assert.equal(data,undefined);
@@ -304,4 +306,14 @@ test('sala en vivo solo muestra las cifras publicadas, conserva ceros e impide a
  assert.equal((await info()).state,'drawn');assert.equal((await info()).revealed,'0072');
  assert.equal((await db.get(path))!.data.results.winners[0].entryKey,entryId);
  await assert.rejects(act('reveal',{step:4}));
+});
+
+test('normaliza ETags equivalentes sin sobrescribir una inscripción concurrente',async()=>{
+ const seen:(string|undefined)[]=[];
+ const write=async(tag?:string)=>{seen.push(tag);if(tag!=='A')throw new BlobPreconditionFailedError();};
+ assert.equal(await conditionalWrite('"A"',write,async()=>'A'),true);
+ assert.deepEqual(seen,['"A"','A']);
+ seen.length=0;
+ assert.equal(await conditionalWrite('"A"',write,async()=>'B'),false);
+ assert.deepEqual(seen,['"A"']);
 });
