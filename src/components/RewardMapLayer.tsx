@@ -88,7 +88,7 @@ export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boo
   }, [enabled,home,user.uid]);
   const available = useMemo(() => {
     if(!draws||error)return [];
-    const all=new Map(draws.map(draw=>[draw.id,draw]));
+    const all=new Map<string,Draw>(draws.map((draw:Draw)=>[draw.id,draw] as const));
     for(const {draw} of waiting)if(!all.has(draw.id)&&isFreeDraw(draw))all.set(draw.id,draw);
     return [...all.values()].filter(item=>tenants.some(t=>t.active&&t.tenantId===item.tenantId));
   }, [draws,tenants,waiting,error]);
