@@ -1,3 +1,5 @@
+import {CommunityDrawControls,ContinueDraw,CreateCommunityDraw} from './CommunityDrawControls';
+import type {NativeDraw} from '../lib/communityDraws';
 import {authenticatedFetch} from '../lib/firebase';
 import React,{useState} from 'react';
 import {Gift,MapPin,Search} from 'lucide-react';
@@ -25,10 +27,11 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
       <Gift size={24} className="mt-1 shrink-0 text-violet-300" aria-hidden/>
       <div>
         <h1 className="text-xl font-bold sm:text-2xl">Sorteos gratuitos</h1>
-        <p className="mt-1 text-sm text-slate-300">Cada inscripción aparece aquí cuando Sorteapp la envía a Astrea. La lista incluye participantes sin GPS.</p>
+        <p className="mt-1 text-sm text-slate-300">Cree un sorteo en Astrea o consulte los recibidos de Sorteapp. La lista se actualiza con cada inscripción, incluso sin GPS.</p>
       </div>
     </header>
-    {layer.recoveryNotice&&<p role="status" className="text-amber-200">{layer.recoveryNotice}</p>}
+    <CreateCommunityDraw tenants={tenants} home={tenantId} onCreated={id=>{setSearch('');setDetail('');layer.choose(id);}}/>
+    {draw?.source!=='astrea'&&layer.recoveryNotice&&<p role="status" className="text-amber-200">{layer.recoveryNotice}</p>}
     {error && <p role="alert" className="text-amber-200">{error}</p>}
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(17rem,0.8fr)_minmax(0,1.8fr)]">
       <aside className="min-w-0 space-y-3">
@@ -36,22 +39,24 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
           <select aria-label="Seleccionar sorteo gratuito" className={field+' mt-1'} disabled={!available.length} value={draw?.id||''}
             onChange={e=>{setSearch('');setDetail('');layer.choose(e.target.value);}}>
             {!draw&&<option value="">{loading?'Conectando…':'Sin sorteos recibidos'}</option>}
-            {available.map(item=><option key={item.id} value={item.id}>{item.name} · {tenants.find(t=>t.tenantId===item.tenantId)?.name}</option>)}
+            {available.map(item=><option key={item.id} value={item.id}>{item.name} · {item.source==='astrea'?'Astrea':'Sorteapp'} · {tenants.find(t=>t.tenantId===item.tenantId)?.name}</option>)}
           </select>
         </label>
         {draw && <div className="space-y-1 break-words text-xs text-slate-300">
-          <p className="font-semibold text-violet-200">{draw.kind==='community_free'?'Comunitario':'Interno'} · {tenants.find(t=>t.tenantId===draw.tenantId)?.name}</p>
+          <p className="font-semibold text-violet-200">{draw.source==='astrea'?'Astrea':'Sorteapp'} · {draw.kind==='community_free'?'Comunitario':'Interno'} · {tenants.find(t=>t.tenantId===draw.tenantId)?.name}</p>
           <p>Premio · {draw.prize}</p>
         </div>}
         {draw && roster && <>
-          <RegistrationSummary roster={roster}/>
+          <RegistrationSummary roster={roster} draw={draw}/>
+          {draw.source==='astrea'&&<CommunityDrawControls draw={draw as NativeDraw} key={draw.id}/>}
+          {draw.source==='sorteapp'&&!roster.members.some(m=>m.entry.awaitingStorage)&&<ContinueDraw draw={draw} count={roster.members.length} key={draw.id}/>}
           <PrizeSummary draw={draw} roster={roster}/>
         </>}
       </aside>
       <section className="min-w-0 space-y-3 rounded-2xl border border-slate-700 bg-slate-900 p-3 sm:p-4">
         <h2 className="font-semibold">Personas inscritas</h2>
         {loading && <p role="status" className="text-sm text-cyan-200">Esperando confirmación del servidor…</p>}
-        {!loading&&!error&&!draw&&!layer.recoveryNotice&&<p role="status" className="text-sm text-slate-300">Esperando la primera inscripción de Sorteapp. Puede dejar este tablero abierto.</p>}
+        {!loading&&!error&&!draw&&!layer.recoveryNotice&&<p role="status" className="text-sm text-slate-300">Cree un sorteo o espere la primera inscripción de Sorteapp. Puede dejar este tablero abierto.</p>}
         {draw && roster && <>
           <div className="flex flex-col gap-2 sm:flex-row">
             <label className="relative min-w-0 flex-1">
@@ -63,7 +68,7 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
               {filters.map(([key,label])=><option key={key} value={key}>{label} ({roster.members.filter(item=>matchesPrizeFilter(item,key)).length})</option>)}
             </select>
           </div>
-          <p className="text-xs text-slate-400">{matches.length} de {roster.members.length} inscripciones · Las más recientes primero</p>
+          <p className="text-xs text-slate-400">{matches.length} de {roster.members.length} {roster.members.length===1?'inscripción':'inscripciones · Las más recientes primero'}</p>
           {layer.points.length>0 && <RewardDeliveryPanel key={draw.id} entries={members.map(m=>m.entry)} markers={layer.points}/>}
           {matches.length===0 && <p className="text-sm text-slate-300">{roster.members.length?'Sin coincidencias para estos filtros.':'Aún no hay inscripciones activas.'}</p>}
           <ul aria-label="Participantes del sorteo" className="divide-y divide-slate-700">

@@ -4,6 +4,8 @@ import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 import {AgentError} from '../lib/requestAgent.js';
 import {googleFederatedFirestoreToken,readGoogleFederationEnvironment,type GoogleFederationEnvironment} from './googleFederation.js';
 import {decodeFields,encodeFields} from './requestAgent.js';
+import {drawPhoneKey} from './drawPhone.js';
+import {continuedDraw,type Draw} from '../lib/rewardMap.js';
 import {drawPurposes,isDrawKind,type DrawKind,type DrawResults} from '../lib/sorteappContract.js';
 import type {RewardDelivery} from '../lib/rewardDelivery.js';
 
@@ -141,6 +143,8 @@ async function commit(base:string,writes:unknown[],headers:Record<string,string>
 }
 const mapDocument=(base:string,path:string,fields:Record<string,unknown>,revision?:string)=>({update:{name:firestoreName(base,path),fields:encodeFields(fields)},currentDocument:revision?{updateTime:revision}:{exists:false}});
 function validateDrawScope(draw:Record<string,any>,tenantId:string,drawId:string,kind?:DrawKind){
+ if(continuedDraw(draw as Draw)&&draw.paid===false&&draw.entryPrice===0&&draw.id===drawId&&draw.tenantId===tenantId
+   && (!kind||kind===draw.sorteappKind))return;
  const valid=draw.pendingRegistration===true || (isDrawKind(draw.kind)&&(!kind||draw.kind===kind)&&draw.paid===false&&draw.entryPrice===0);
  if(!valid||draw.id!==drawId||draw.sourceDrawHash!==drawId||draw.tenantId!==tenantId||draw.source!=='sorteapp')
    throw new AgentError('El sorteo existente no corresponde a esta organización o modalidad.',409);
@@ -187,6 +191,7 @@ export async function processSorteappRewardsEvent(options:{projectId:string;data
      if(receipt)return {accepted:true,duplicate:true};
      const current=snapshot?decodeFields(snapshot.fields):reservation;
      validateDrawScope(current,event.draw.tenantId,drawKey);
+     if(continuedDraw(current as Draw))throw new AgentError('El resultado de este sorteo se gestiona en Astrea.',409);
      const previous:DrawResults|undefined='results' in current?current.results:undefined;
      const duplicate=previous?.revision===results.revision;
      if(duplicate && !sameResults(previous,results))
@@ -206,12 +211,22 @@ export async function processSorteappRewardsEvent(options:{projectId:string;data
   for(let attempt=0;attempt<4;attempt++){
    if(await getDocument(base,receiptPath,headers,request))return {accepted:true,duplicate:true};
    const [drawDocument,entryDocument]=await Promise.all([getDocument(base,drawPath,headers,request),getDocument(base,entryPath,headers,request)]);
-   const drawData=drawDocument?decodeFields(drawDocument.fields):reservation;
+   const drawData:Record<string,any>=drawDocument?decodeFields(drawDocument.fields):reservation;
    validateDrawScope(drawData,event.draw.tenantId,drawKey);
    if(entryDocument){const existing=decodeFields(entryDocument.fields||{});if(existing.tenantId!==event.draw.tenantId||existing.source!=='sorteapp'||existing.drawId!==drawKey)throw new AgentError('La inscripción no pertenece a Sorteapp.',409);}
    const tombstone={id:entryKey,tenantId:event.draw.tenantId,drawId:drawKey,source:'sorteapp',status:'withdrawn',withdrawnAt:event.occurredAt};
-   const writes=[mapDocument(base,entryPath,tombstone,entryDocument?.updateTime),mapDocument(base,receiptPath,receiptFields(entryDocument?'deleted':'already_deleted'))];
+   const writes:unknown[]=[mapDocument(base,entryPath,tombstone,entryDocument?.updateTime),mapDocument(base,receiptPath,receiptFields(entryDocument?'deleted':'already_deleted'))];
    if(!drawDocument)writes.push(mapDocument(base,drawPath,reservation));
+   else if(entryDocument){
+     const existing=decodeFields(entryDocument.fields||{});
+     if(existing.status!=='withdrawn'){
+       const managed=continuedDraw(drawData as Draw);
+       const phone=drawPhoneKey(drawKey,existing.participant?.phone);
+       if(managed&&phone)writes.push({delete:firestoreName(base,drawPath+'/celulares/'+phone)});
+       // Serializa también los retiros con la activación y con el cierre.
+       writes.push(mapDocument(base,drawPath,{...drawData,...(managed?{registered:Math.max(0,Number(drawData.registered)-1)}:{}),updatedAt:now},drawDocument.updateTime));
+     }
+   }
    if(await commit(base,writes,headers,request))return {accepted:true,duplicate:false,deleted:true};
   }
   if(await getDocument(base,receiptPath,headers,request))return {accepted:true,duplicate:true};
@@ -230,9 +245,17 @@ export async function processSorteappRewardsEvent(options:{projectId:string;data
    const savedEntry=decodeFields(existingEntry.fields||{});if(savedEntry.tenantId!==drawEvent.draw.tenantId||savedEntry.source!=='sorteapp'||savedEntry.drawId!==drawKey)throw new AgentError('El identificador de inscripción ya está asociado a otro registro.',409);
    await createReceipt(base,receiptPath,receiptFields('duplicate_entry'),headers,request);return {accepted:true,duplicate:true};
   }
-  const mergedDraw={...drawData,...(previous?.results?{results:previous.results}:{}),
+  const managed=previous&&continuedDraw(previous as Draw);
+  if(managed&&(previous.state!=='open'||previous.results))throw new AgentError('Las inscripciones están cerradas en Astrea.',409);
+  if(managed&&previous.prize!==drawEvent.draw.prize)throw new AgentError('El premio difiere del sorteo activo.',409);
+  const phone=managed&&drawPhoneKey(drawKey,drawEvent.entry.phone);
+  if(phone&&await getDocument(base,drawPath+'/celulares/'+phone,headers,request)){
+    await createReceipt(base,receiptPath,receiptFields('duplicate_entry'),headers,request);return {accepted:true,duplicate:true};
+  }
+  const mergedDraw=managed?{...previous,registered:Number(previous.registered)+1,updatedAt:now}:{...drawData,...(previous?.results?{results:previous.results}:{}),
     createdAt:previous?.createdAt||now,updatedAt:new Date().toISOString()};
   const writes=[mapDocument(base,drawPath,mergedDraw,existingDraw?.updateTime),mapDocument(base,entryPath,entryData),mapDocument(base,receiptPath,receiptFields('created'))];
+  if(phone)writes.push(mapDocument(base,drawPath+'/celulares/'+phone,{reserved:true}));
   if(await commit(base,writes,headers,request))return {accepted:true,duplicate:false};
  }
  const receipt=await getDocument(base,receiptPath,headers,request);if(receipt)return {accepted:true,duplicate:true};

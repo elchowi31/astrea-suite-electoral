@@ -12,11 +12,11 @@ function receiptText(receipt:PrizeReceipt) {
   return [date,receipt.reference].filter(Boolean).join(' · ');
 }
 
-export function RegistrationSummary({roster}:{roster:ReturnType<typeof prizeRoster>}) {
+export function RegistrationSummary({roster,draw}:{roster:ReturnType<typeof prizeRoster>;draw:Draw}) {
   const latest=roster.members[0]?.entry;
   const time=latest?.receivedAt||latest?.registeredAt;
   return <div aria-label="Inscripciones en vivo" className="space-y-2 rounded-xl border border-cyan-900 bg-slate-900 p-3 text-xs">
-    <p className="font-semibold text-emerald-300">● En vivo · Inscripciones de Sorteapp</p>
+    <p className="font-semibold text-emerald-300">● En vivo · Inscripciones de {draw.sorteappKind?'Astrea y Sorteapp':draw.source==='astrea'?'Astrea':'Sorteapp'}</p>
     <dl aria-live="polite" className="grid grid-cols-3 gap-1 text-center text-slate-300">
       <div><dt>Inscritos</dt><dd className="text-xl font-bold text-white">{roster.members.length}</dd></div>
       <div><dt>Con GPS</dt><dd className="text-xl font-bold text-cyan-300">{roster.located}</dd></div>
@@ -30,6 +30,7 @@ export function RegistrationSummary({roster}:{roster:ReturnType<typeof prizeRost
 
 export function PrizeSummary({draw,roster}:{draw:Draw;roster:ReturnType<typeof prizeRoster>}) {
   const result=draw.results;
+  if(draw.source==='astrea'&&!result)return null;
   return <div className="space-y-2 text-xs">
     <div className="rounded-xl border border-slate-700 bg-slate-900 p-3">
       <p className="flex items-center gap-2 font-semibold text-slate-100"><Gift size={16} className="text-amber-300"/>

@@ -6,7 +6,15 @@ import {offlineAppPlugin} from './buildOfflineApp';
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss(),offlineAppPlugin()],
+    plugins: [react(),tailwindcss(),offlineAppPlugin(),{
+      name:'public-draw-page',
+      configureServer(server){
+        server.middlewares.use((req,_res,next)=>{
+          if(/^\/sorteos(?:[/?]|$)/.test(req.url||''))req.url='/sorteos.html';
+          next();
+        });
+      },
+    }],
     define: {
       'process.env.GOOGLE_MAPS_PLATFORM_KEY': JSON.stringify(process.env.GOOGLE_MAPS_PLATFORM_KEY || '')
     },
@@ -25,7 +33,7 @@ export default defineConfig(() => {
     build: {
       rollupOptions: {
         // /instalar es una página pública y liviana, separada de la app principal.
-        input: { main: path.resolve(__dirname, 'index.html'), instalar: path.resolve(__dirname, 'instalar.html') },
+        input: { sorteos: path.resolve(__dirname, 'sorteos.html'), main: path.resolve(__dirname, 'index.html'), instalar: path.resolve(__dirname, 'instalar.html') },
         output: {
           manualChunks(id) {
             if (id.includes('commonjsHelpers')) return 'cjs-helpers';

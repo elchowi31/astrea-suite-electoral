@@ -1,0 +1,13 @@
+@import "tailwindcss" source(none);
+@source "./sorteos.tsx";
+@source "./components/PublicDrawForm.tsx";
+
+body {
+  color: #252139;
+  background: radial-gradient(ellipse at 8% 5%, #efe8ff, transparent 65%),
+    radial-gradient(ellipse at 100% 75%, #def8f4, transparent 62%), #faf9ff;
+  font-family: system-ui, sans-serif;
+}
+button, input[type=checkbox] { cursor: pointer; }
+button:disabled { cursor: wait; }
+:focus-visible { outline: 3px solid #7853d8; outline-offset: 3px; }

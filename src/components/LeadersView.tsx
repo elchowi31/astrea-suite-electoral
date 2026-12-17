@@ -2,7 +2,7 @@ import {WorkspaceTools} from './WorkspaceTools';
 import { EditRecordButton } from './common/EditRecordButton';
 import { createRecordId } from '../lib/recordIds';
 import { parseLocation } from '../lib/territorialMaps';
-import { LocationPicker } from './common/LocationPicker';
+import { LocationPicker,type LocationOrigin } from './common/LocationPicker';
 import React, { useState, useEffect } from 'react';
 import { Tenant, Leader, UserProfile, UserRole, Candidate } from '../types';
 import { getTerritorialScope, filterLeadersByScope,filterCandidatesByScope } from '../lib/permissions';
@@ -72,6 +72,7 @@ export const LeadersView: React.FC<LeadersViewProps> = ({
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [budgetAllocated, setBudgetAllocated] = useState('0');
+  const [locationSource,setLocationSource]=useState<LocationOrigin>('Manual');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [saving, setSaving] = useState(false);
@@ -174,7 +175,7 @@ export const LeadersView: React.FC<LeadersViewProps> = ({
       email: email.trim().toLowerCase(),
       status: 'Activo',
       budgetAllocated: Math.max(0, Number(budgetAllocated || 0)),
-      ...(location ? { ...location, locationCapturedAt: new Date().toISOString(), locationSource: 'Manual' as const } : {}),
+      ...(location ? { ...location, locationCapturedAt: new Date().toISOString(), locationSource } : {}),
     };
     setSaving(true);
     try {
@@ -559,7 +560,7 @@ export const LeadersView: React.FC<LeadersViewProps> = ({
                 </div>
               </div>
 
-              <LocationPicker latitude={latitude} longitude={longitude} onChange={(lat, lng) => { setLatitude(lat); setLongitude(lng); }} />
+              <LocationPicker latitude={latitude} longitude={longitude} onChange={(lat, lng, source) => { setLatitude(lat); setLongitude(lng); setLocationSource(source); }} />
 
               {formError && <p role="alert" className="rounded-xl border border-rose-800 bg-rose-950/40 p-3 text-xs text-rose-200">{formError}</p>}
 

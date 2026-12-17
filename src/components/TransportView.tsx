@@ -1,7 +1,7 @@
 import { EditRecordButton } from './common/EditRecordButton';
 import { createRecordId } from '../lib/recordIds';
 import { parseLocation, googleDirectionsUrl, googleLocationUrl, validLocation } from '../lib/territorialMaps';
-import { LocationPicker } from './common/LocationPicker';
+import { LocationPicker,type LocationOrigin } from './common/LocationPicker';
 import {ElectionTransportRoutes} from './ElectionTransportRoutes';
 import {TransportControlCenter} from './operations/TransportControlCenter';
 import {FleetTrackingPanel} from './FleetTrackingPanel';
@@ -74,6 +74,7 @@ export const TransportView: React.FC<TransportViewProps> = ({
   const [capacity, setCapacity] = useState('45');
   const [dailyCost, setDailyCost] = useState('0');
   const [fuelBudget, setFuelBudget] = useState('0');
+  const [locationSource,setLocationSource]=useState<LocationOrigin>('Manual');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [saving, setSaving] = useState(false);
@@ -162,7 +163,7 @@ export const TransportView: React.FC<TransportViewProps> = ({
       dailyCost: Math.max(0, Number(dailyCost || 0)),
       fuelBudget: Math.max(0, Number(fuelBudget || 0)),
       status: 'Operativo - Día D',
-      ...(location ? { ...location, locationCapturedAt: new Date().toISOString(), locationSource: 'Manual' as const } : {}),
+      ...(location ? { ...location, locationCapturedAt: new Date().toISOString(), locationSource } : {}),
     };
     setSaving(true);
     try {
@@ -509,7 +510,7 @@ export const TransportView: React.FC<TransportViewProps> = ({
                 </div>
               </div>
 
-              <LocationPicker latitude={latitude} longitude={longitude} onChange={(lat, lng) => { setLatitude(lat); setLongitude(lng); }} />
+              <LocationPicker latitude={latitude} longitude={longitude} onChange={(lat, lng, source) => { setLatitude(lat); setLongitude(lng); setLocationSource(source); }} />
 
               {/* Tarifas en COP */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
