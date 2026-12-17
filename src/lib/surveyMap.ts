@@ -108,6 +108,32 @@ export function pointsAtSameLocation(points: TerritoryPoint[], point: Coordinate
   return points.filter(item => item.latitude === point.latitude && item.longitude === point.longitude);
 }
 
+/** Solo agrupa coordenadas guardadas idénticas. La lista y las fichas conservan cada envío. */
+export function surveyMarkers(points: TerritoryPoint[], selectedId = '') {
+  const groups = new Map<string, {point: TerritoryPoint; count: number}>();
+  for (const point of points) {
+    const key = point.latitude + ',' + point.longitude;
+    const group = groups.get(key);
+    if (!group) groups.set(key, {point, count: 1});
+    else {
+      group.count++;
+      if (point.id === selectedId) group.point = point;
+    }
+  }
+  const labels: Record<string, string> = {};
+  const markers = Array.from(groups.values(), ({point, count}) => {
+    if (count === 1) return point;
+    labels[point.id] = String(count);
+    return {...point, name: count + ' envíos en este punto · ' + point.name};
+  });
+  return {markers, labels};
+}
+
+export function matchesMapSurvey(title: string, organization: string, query: string) {
+  const text = normalizeKeyText(title + ' ' + organization);
+  return normalizeKeyText(query).split(' ').every(word => text.includes(word));
+}
+
 /** Colores para distinguir encuestas cuando se muestran todas a la vez. El primero es el de siempre. */
 export const SURVEY_PALETTE = ['#e11d48', '#f97316', '#0ea5e9', '#a855f7', '#22c55e', '#eab308', '#ec4899', '#14b8a6', '#6366f1', '#84cc16'];
 export const ALL_SURVEYS = '*';

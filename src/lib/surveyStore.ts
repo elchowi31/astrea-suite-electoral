@@ -43,9 +43,13 @@ export function subscribeSurveys(tenantId:string,user:UserProfile,onData:(survey
     error=>onError(`No se pudieron consultar las encuestas: ${error.message}`));
 }
 
-export function subscribeSurveyResponses(tenantId:string,surveyId:string,onData:(responses:SurveyResponse[])=>void,onError:(message:string)=>void){
+export function subscribeSurveyResponses(tenantId:string,surveyId:string,onData:(responses:SurveyResponse[])=>void,onError:(message:string)=>void,onCached?:(cached:boolean)=>void){
   return onSnapshot(query(collection(db,'respuestas_encuesta'),where('tenantId','==',tenantId),where('surveyId','==',surveyId)),
-    snapshot=>onData(snapshot.docs.map(item=>{const data=item.data() as StoredSurveyResponse;return {id:data.id,externalId:data.externalId,submittedAt:data.submittedAt,answers:data.answers||{},source:data.source,...(data.householdKey?{householdKey:data.householdKey}:{})};})),
+    {includeMetadataChanges:!!onCached},
+    snapshot=>{
+      onCached?.(snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites);
+      onData(snapshot.docs.map(item=>{const data=item.data() as StoredSurveyResponse;return {id:data.id,externalId:data.externalId,submittedAt:data.submittedAt,answers:data.answers||{},source:data.source,...(data.householdKey?{householdKey:data.householdKey}:{})};}));
+    },
     error=>onError(error.code==='permission-denied'?'Su perfil puede responder sondeos, pero los resultados los consultan los perfiles operativos y directivos.':`No se pudieron consultar las respuestas: ${error.message}`));
 }
 

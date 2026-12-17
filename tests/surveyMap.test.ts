@@ -4,7 +4,7 @@ import type {SurveyResponse} from '../src/lib/surveys';
 import {PAVING_SATISFACTION_TEMPLATE as paving} from '../src/lib/surveyTemplates';
 import {ALL_SEGMENTS, analyzeSurvey, prepareSurvey} from '../src/lib/surveyAnalytics';
 import {
-  SURVEY_POINT_COLOR, locationQuestions, parseSurveyLocation, pointsAtSameLocation, submissionFields, surveyMapPoints,
+  SURVEY_POINT_COLOR, locationQuestions, matchesMapSurvey, parseSurveyLocation, pointsAtSameLocation, submissionFields, surveyMapPoints, surveyMarkers,
 } from '../src/lib/surveyMap';
 
 // Datos ficticios.
@@ -12,6 +12,31 @@ const row=(id:string,answers:SurveyResponse['answers'],extra:Partial<SurveyRespo
   id,answers,source:'kobo',submittedAt:'2026-12-06T18:00:00Z',...extra,
 });
 const survey={id:'t1--enc-demo',title:'Satisfacción pavimentación',definition:paving};
+
+test('búsqueda de encuesta por fragmentos del título y de la organización sin exigir tildes ni orden',()=>{
+  const matches=(query:string)=>matchesMapSurvey(survey.title,'Organización de prueba',query);
+  assert.ok(matches('   PAVIMENTACION  '));
+  assert.ok(matches('organizacion satis'));
+  assert.ok(matches(''));
+  assert.equal(matches('pavimentación ajena'),false);
+});
+
+test('una ubicación compartida muestra su cantidad y conserva cada ficha al filtrar o recibir envíos',()=>{
+  const a=row('1',{ubicacion_gps:'9.498 -73.979'});
+  const b=row('2',{ubicacion_gps:'9.498 -73.979'});
+  const c=row('3',{ubicacion_gps:'9.499 -73.979'});
+  const {points}=surveyMapPoints(survey,[a,b,c]);
+  const {markers,labels}=surveyMarkers(points,points[1].id);
+  assert.equal(markers.length,2);
+  assert.equal(markers[0].id,points[1].id);
+  assert.equal(labels[markers[0].id],'2');
+  assert.match(markers[0].name,/^2 envíos en este punto/);
+  assert.deepEqual(pointsAtSameLocation(points,markers[0]).map(p=>p.recordId),['1','2']);
+  assert.equal(markers[1].latitude,9.499);
+  assert.deepEqual(surveyMarkers(points.slice(1)).labels,{});
+  assert.deepEqual(surveyMarkers([]).markers,[]);
+  assert.equal(points[1].name,survey.title);
+});
 
 test('lee la ubicación guardada y descarta valores inválidos',()=>{
   assert.deepEqual(parseSurveyLocation('9.498 -73.979'),{latitude:9.498,longitude:-73.979});

@@ -5,6 +5,7 @@ import type { GeographicLayer } from '../lib/geographicImport';
 
 const API_KEY = import.meta.env.VITE_GOOGLE_MAPS_PLATFORM_KEY || '';
 interface Props {
+  markerLabels?: Record<string, string>;
   center: Coordinate; points: TerritoryPoint[]; route: Coordinate[]; pickedLocation: Coordinate | null;
   onSelectPoint: (point: TerritoryPoint) => void; onPickLocation: (point: Coordinate) => void;
   geographicLayers?: GeographicLayer[]; fitCoordinates?:Coordinate[];fill?:boolean;onSelectFeature?:(layerId:string,featureId:string)=>void;
@@ -49,7 +50,7 @@ export const GoogleTerritorialMap: React.FC<Props> = props => {
         mapTypeId="hybrid" mapId={import.meta.env.VITE_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID'} gestureHandling="greedy"
         onClick={event => { if (event.detail.latLng) props.onPickLocation({ latitude: event.detail.latLng.lat, longitude: event.detail.latLng.lng }); }}>
         {props.points.map(point => <AdvancedMarker key={point.id} position={{ lat: point.latitude, lng: point.longitude }} title={`Ver ${point.name}`} onClick={() => props.onSelectPoint(point)}>
-          <Pin background={point.color || (point.type === 'import' ? '#d97706' : point.type === 'leader' ? '#059669' : point.type==='member'?'#9333ea':'#2563eb')} borderColor="#fff" glyphColor="#fff" />
+          <Pin background={point.color || (point.type === 'import' ? '#d97706' : point.type === 'leader' ? '#059669' : point.type==='member'?'#9333ea':'#2563eb')} borderColor="#fff" glyphColor="#fff" glyphText={props.markerLabels?.[point.id]} />
         </AdvancedMarker>)}
         {props.pickedLocation && <AdvancedMarker position={{ lat: props.pickedLocation.latitude, lng: props.pickedLocation.longitude }} title="Ubicación seleccionada"><Pin background="#f59e0b" /></AdvancedMarker>}
         <GoogleOverlays center={props.center} route={props.route} geographicLayers={props.geographicLayers} fitCoordinates={props.fitCoordinates} onSelectFeature={props.onSelectFeature}/>

@@ -123,6 +123,9 @@ export default function App() {
   const navigation = useModuleNavigation(currentUser ? JSON.stringify([currentUser.uid, currentUser.role]) : null, selectedTenantId);
   const { activeTab, navigate } = navigation;
   const [routeToOpen,setRouteToOpen]=useState('');
+  const [mapSurvey,setMapSurvey]=useState<{tenantId:string;surveyId:string;uid:string}|null>(null);
+  useEffect(()=>{if(activeTab!=='map'||currentUser?.role!=='AdminGlobal'||currentUser.uid!==mapSurvey?.uid||currentTenant.tenantId!==mapSurvey?.tenantId)setMapSurvey(null);},
+    [activeTab,currentTenant.tenantId,currentUser?.uid,currentUser?.role,mapSurvey]);
   const [geographicDraft,setGeographicDraft]=useState<(GeographicImportDraft&{uid:string;tenantId:string;role:string})|null>(null);
   useEffect(()=>setGeographicDraft(null),[currentUser?.uid,selectedTenantId,currentUser?.role]);
   useEffect(()=>{if(activeTab!=='routes')setRouteToOpen('');},[activeTab]);
@@ -761,7 +764,8 @@ export default function App() {
 
           {currentUser && activeTab === 'map' && (
             <TerritorialMapView
-              key={`${currentUser.uid}-${currentTenant.tenantId}`}
+              key={JSON.stringify([currentUser.uid,currentUser.role,currentUser.assignedCandidateId,currentTenant.tenantId,demoActive])}
+              initialSurveyId={currentUser.role==='AdminGlobal'&&mapSurvey?.uid===currentUser.uid&&mapSurvey.tenantId===currentTenant.tenantId?mapSurvey.surveyId:undefined}
               tenantId={currentTenant.tenantId}
               currentUser={currentUser}
               userRole={userRole}
@@ -777,7 +781,10 @@ export default function App() {
               vehicles={visibleVehicles.filter((v) => v.tenantId === currentTenant.tenantId)}
               tenantName={currentTenant.name}
               tenants={tenants}
-              onSelectTenant={setCurrentTenant}
+              onSelectTenant={currentUser.role==='AdminGlobal'?(tenant,surveyId)=>{
+                setMapSurvey({tenantId:tenant.tenantId,surveyId,uid:currentUser.uid});
+                setCurrentTenant(tenant);
+              }:undefined}
             />
           )}
           {isTrackingAdministrator(currentUser) && activeTab === 'routes' && (demoActive?<p className="rounded-xl border border-amber-700 bg-slate-900 p-4 text-sm text-amber-200">Seleccione «Usar datos reales» para gestionar recorridos y registrar GPS.</p>:<RouteOperationsView key={currentTenant.tenantId} initialRouteId={routeToOpen} user={currentUser} tenantId={currentTenant.tenantId} tenants={tenants} onSelectTenant={setCurrentTenant} users={users} vehicles={vehicles.filter(item=>item.tenantId===currentTenant.tenantId)} />)}

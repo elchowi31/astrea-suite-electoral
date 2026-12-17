@@ -63,8 +63,17 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
       marker.textContent = badge || '';
       const icon = L.divIcon({ className: '', html: marker, iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
       const label = document.createElement('span'); label.textContent = point.name;
-      L.marker([point.latitude, point.longitude], { icon, title: `Ver ${point.name}`, alt: point.name, keyboard: true })
+      const pin = L.marker([point.latitude, point.longitude], { icon, title: `Ver ${point.name}`, alt: point.name, keyboard: true })
         .bindTooltip(label).on('click', () => callbacks.current.onSelectPoint?.(point)).addTo(markers);
+      if (point.type === 'survey') {
+        const element = pin.getElement();
+        element?.setAttribute('aria-label', `Ver ${point.name}`);
+        element?.addEventListener('keydown', event => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault(); event.stopPropagation();
+          if (!event.repeat) callbacks.current.onSelectPoint?.(point);
+        });
+      }
     }
     return () => { instance.removeLayer(markers); };
   }, [points, selectedId, markerLabels]);
@@ -91,7 +100,10 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
     return () => { instance.removeLayer(line); };
   }, [route]);
   useEffect(() => {
-    if (fitCoordinates?.length) map.current?.fitBounds(L.latLngBounds(fitCoordinates.map(point => [point.latitude, point.longitude])), {padding: [35, 35], maxZoom: fitCoordinates.length > 1 ? 19 : 17});
+    if (fitCoordinates?.length && map.current) {
+      map.current.invalidateSize({animate:false});
+      map.current.fitBounds(L.latLngBounds(fitCoordinates.map(point => [point.latitude, point.longitude])), {animate:false, padding: [35, 35], maxZoom: fitCoordinates.length > 1 ? 19 : 17});
+    }
   }, [fitCoordinates]);
   const fitPoints = () => {
     const rows = currentBounds.current;
