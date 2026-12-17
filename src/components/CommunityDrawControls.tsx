@@ -89,7 +89,8 @@ export function CommunityDrawControls({draw}:{draw:NativeDraw;key?:string}){
           <a href={url} className={button} target="_blank" rel="noreferrer"><ExternalLink size={15}/>Abrir formulario</a>
         </div>
       </>}
-      {!confirm&&<div className="flex flex-wrap gap-2">
+      {draw.awaitingStorage&&<p role="status" className="text-amber-200">Inscripción abierta. La cola privada se sincronizará al recuperar la cuota. El sorteo estará disponible cuando se confirme el guardado.</p>}
+      {!draw.awaitingStorage&&!confirm&&<div className="flex flex-wrap gap-2">
         {draw.state==='open'&&action('close')}
         {draw.state==='closed'&&<>{action('pick')}{action('reopen')}</>}
         {(draw.state==='open'||draw.state==='closed')&&action('cancel')}
@@ -111,7 +112,7 @@ export function CommunityDrawControls({draw}:{draw:NativeDraw;key?:string}){
       <h3 className="flex items-center gap-2 font-semibold text-teal-200"><Users size={16}/>Incorporación al equipo</h3>
       {failed?<p>No se pudo consultar el indicador.</p>:total===null?<p>Consultando altas…</p>:<>
         <p className="text-2xl font-bold">{conversionPercent(total,draw.registered)}</p>
-        <p>{total} altas con referencia voluntaria de {draw.registered} inscripciones</p>
+        <p>{total} altas con referencia voluntaria de {draw.registered} {draw.registered===1?'inscripción':'inscripciones'}</p>
       </>}
       {draw.sorteappKind&&<p>El total incluye las inscripciones de Sorteapp. Solo el formulario de Astrea emite comprobantes.</p>}
       <p className="text-slate-400">Cuenta el alta posterior en esta organización cuando el integrante aporta su comprobante desde Mi perfil y acceso. No interviene en el resultado.</p>
@@ -119,7 +120,7 @@ export function CommunityDrawControls({draw}:{draw:NativeDraw;key?:string}){
   </>;
 }
 
-export function ContinueDraw({draw,count}:{draw:Draw;count:number;key?:string}){
+export function ContinueDraw({draw,count,onActivated}:{draw:Draw;count:number;onActivated:()=>void;key?:string}){
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   if(draw.results||!count||draw.source!=='sorteapp')return null;
   async function activate(event:React.FormEvent<HTMLFormElement>){
@@ -130,6 +131,7 @@ export function ContinueDraw({draw,count}:{draw:Draw;count:number;key?:string}){
     try{
       await request({action:'continue',id:draw.id,tenantId:draw.tenantId,expected:count,
         organizer:values.get('organizer'),publicTitle:values.get('title'),slug:values.get('slug')});
+      onActivated();
     }catch(e){setError((e as Error).message);}
     finally{setBusy(false);}
   }

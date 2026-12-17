@@ -1,6 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {communityAction,pickWinners} from '../src/server/communityDraws.ts';
+import {queuedAction,scheduledSync,type JournalStore,type DrawJournal} from '../src/server/drawQueue.ts';
+import {sealJournal,openJournal} from '../src/server/drawQueueBlob.ts';
+import {DrawQuotaError} from '../src/server/communityStore.ts';
 import type {DrawStorage,Snapshot} from '../src/server/communityStore.ts';
 import {communityPolicy,conversionPercent,nativeDrawPath,type NativeDraw} from '../src/lib/communityDraws.ts';
 import {deliveryPoints,isDrawEntry,type Entry} from '../src/lib/rewardMap.ts';
@@ -148,4 +151,67 @@ test('continuar el mismo sorteo conserva registros y su finalidad, protege el al
  assert.equal((await db.get(oldPath))!.data.results.winners.length,1);
  set('enlaces_sorteos/'+slug,{id:legacy,tenantId:'otro'});
  await assert.rejects(view());
+});
+
+test('cola privada conserva la primera alta, rechaza duplicados y recupera una única vez con fallo de confirmación',async()=>{
+ const {db,set,docs}=store(),legacy='c'.repeat(64),slug='plancha',previous='sorteos_bienestar/'+legacy;
+ const base={id:legacy,tenantId,source:'sorteapp',sourceDrawHash:legacy,kind:'employee_wellbeing_free',
+   name:'Anterior',prize:'Plancha',paid:false,entryPrice:0};
+ set(previous,base);
+ const first={id:'b'.repeat(64),drawId:legacy,source:'sorteapp',tenantId,kind:base.kind,paid:false,entryPrice:0,
+   participant:{name:'Ejemplo anterior',phone:'573000000001'},consent:{accepted:true,purpose:'employee_reward_draw'}};
+ set(previous+'/participantes/'+first.id,first);
+ const key=Buffer.alloc(32,21);
+ let data:Buffer|undefined,revision=0,full=true,miss=true;
+ const journal:JournalStore={
+   async read(){return data?{version:String(revision),value:openJournal(data,key)}:null;},
+   async save(q:DrawJournal,v){
+     if(v!==(data?String(revision):undefined))return false;
+     data=sealJournal(q,key);revision++;return true;
+   },
+   async clear(v){
+     if(miss){miss=false;throw new Error('interrupción');}
+     if(String(revision)!==v)return false;
+     data=undefined;return true;
+   }
+ };
+ const wrapped={...db,commit:async(changes:any[])=>{if(full)throw new DrawQuotaError();return db.commit(changes);}};
+ const call=(body:any,user?:typeof admin)=>queuedAction(wrapped,journal,body,user,'test-ip',async()=>{});
+ const start={id:legacy,action:'continue',slug,publicTitle:'Título de prueba',organizer:'Organización ficticia',tenantId,expected:1};
+ const signupQueued=(n:number)=>call({...signup(n),id:slug});
+ const pending=()=>call({action:'pending'},admin) as Promise<any>;
+ const open=()=>call({id:slug,action:'info'});
+ await assert.rejects(call(start));
+ await assert.rejects(call({action:'pending'}));
+ assert.equal(data,undefined);
+ await call(start,admin);
+ assert.deepEqual(await open(),{name:start.publicTitle,organization:start.organizer,prize:base.prize,quantity:1,state:'open'});
+ assert.equal((await pending()).draw.registered,1);
+ await assert.rejects(signupQueued(1),/otra inscripción/);
+ await Promise.all([signupQueued(2),signupQueued(3)]);
+ await signupQueued(2);
+ await assert.rejects(call({id:slug,action:'close',tenantId},admin),/pendientes/);
+ const pendingView=await pending();
+ assert.equal(pendingView.entries.length,2);
+ assert.equal(pendingView.draw.registered,3);
+ assert.ok(pendingView.entries.every((e:Entry)=>e.awaitingStorage&&isDrawEntry(e,pendingView.draw)));
+ assert.equal(data!.includes('Calle de ejemplo'),false);
+ assert.equal(JSON.stringify(openJournal(data!,key)).includes(signup(2).receipt),false);
+ assert.throws(()=>openJournal(data!,Buffer.alloc(32,9)));
+ assert.equal(docs.get(previous)!.data.source,'sorteapp');
+ const due=async()=>{const current=(await journal.read())!;await journal.save({...current.value,retryAt:0},current.version);};
+ await due();await pending();
+ assert.equal((await journal.read())!.value.rows.length,2);
+ full=false;await due();
+ await assert.rejects(pending());
+ assert.equal(docs.get(previous)!.data.registered,3);
+ await scheduledSync(wrapped,journal);
+ assert.equal((await pending()).entries.length,0);assert.equal(data,undefined);
+ assert.equal((await db.pool(previous+'/participantes')).length,3);
+ assert.equal((await db.pool(previous+'/comprobantes')).length,2);
+ assert.equal((await open() as any).organization,start.organizer);
+ await signupQueued(2);
+ assert.equal(docs.get(previous)!.data.registered,3);
+ await call({id:slug,action:'close',tenantId},admin);
+ assert.equal(docs.get(previous)!.data.state,'closed');
 });
