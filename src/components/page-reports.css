@@ -42,6 +42,31 @@
   .page-reports.app-popover>summary svg:first-child {display:none}
   .app-header:has(.page-reports) .app-header-controls {gap:1px}
 }
+.file-delivery,.file-notice {
+  position:fixed; margin:auto; padding:18px; color:#e9f4ff; background:#0d1d32;
+  border:1px solid #3d6085; border-radius:14px; box-shadow:0 10px 32px #0008;
+  width:min(370px,calc(100vw - 32px)); overflow-wrap:anywhere; font-size:14px; line-height:1.45;
+}
+.file-delivery {inset:0;max-height:85dvh;overflow:auto}
+.file-delivery::backdrop {background:#010916bd}
+.file-delivery header,.file-notice {display:flex;align-items:center;gap:10px}
+.file-delivery h2 {font-size:18px;font-weight:650}
+.file-delivery p {color:#c4d9ef;margin-top:12px}
+.file-delivery .file-label {margin:8px 0 18px}
+.file-delivery :is(a,button),.file-notice button {
+  display:flex;gap:9px;align-items:center;justify-content:center;cursor:pointer;
+  min-height:44px;min-width:44px;border-radius:8px;font-weight:600;
+}
+.file-delivery>a {background:#1d61d8;color:white}
+.file-delivery>button {width:100%;margin-top:10px;border:1px solid #426993}
+.file-delivery header button,.file-notice button {margin-left:auto}
+.file-notice {
+  left:0;right:0;bottom:calc(82px + env(safe-area-inset-bottom,0px));z-index:30000;
+  padding:10px 12px;max-height:55dvh;overflow:auto;
+}
+.file-notice svg {flex:none}
+.file-notice.success {border-color:#34d399}
+.file-notice.error {border-color:#fca5a5}
 #astrea-print-report {display:none}
 @media print {
   body.astrea-printing { background:white!important; margin:0!important; padding:0!important; overflow:visible!important; height:auto!important; color-scheme:light; }

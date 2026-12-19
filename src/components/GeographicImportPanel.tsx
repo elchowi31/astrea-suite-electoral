@@ -1,3 +1,4 @@
+import {fileScope,saveFile} from '../lib/fileDelivery';
 import React, { useState,useEffect } from 'react';
 import { collection, doc } from 'firebase/firestore';
 import { auth, db, authenticatedFetch, persistFirestoreBatch, type FirestoreBatchWrite } from '../lib/firebase';
@@ -30,7 +31,14 @@ export function GeographicImportPanel({ tenantId,layers,hidden,onToggle,onViewLa
       const file=event.target.files?.[0]; event.target.value=''; if(!file)return; setBusy(true); setMessage(''); setPreview(null);onPreviewLayer?.([]);
       try { const result=await importGeographicFile(file); setPreview(result); setName(file.name.replace(/\.[^.]+$/,'')); } catch(error) { setMessage((error as Error).message); } finally { setBusy(false); }
     }} /></label>
-    <details className="text-xs text-slate-400"><summary className="cursor-pointer text-cyan-300">Formato de CSV y Excel / descargar ejemplo</summary><p className="mt-2">Columnas: nombre, latitud, longitud. Para recorridos añada tipo=ruta, ruta=nombre del recorrido y orden=1,2,3…; para áreas use tipo=poligono. Para ubicaciones use tipo=punto. Use grados decimales, por ejemplo 9.4981 y -73.9785.</p><a className="mt-2 inline-block text-cyan-300 underline" href="/ejemplo-ubicaciones.csv" download>Descargar CSV de ejemplo</a></details>
+    <details className="text-xs text-slate-400"><summary className="cursor-pointer text-cyan-300">Formato de CSV y Excel / descargar ejemplo</summary><p className="mt-2">Columnas: nombre, latitud, longitud. Para recorridos añada tipo=ruta, ruta=nombre del recorrido y orden=1,2,3…; para áreas use tipo=poligono. Para ubicaciones use tipo=punto. Use grados decimales, por ejemplo 9.4981 y -73.9785.</p><button type="button" className="mt-2 inline-block text-cyan-300 underline" onClick={async()=>{
+      const scope=fileScope();
+      try{
+        const response=await fetch('/ejemplo-ubicaciones.csv');
+        if(!response.ok||response.headers.get('content-type')?.includes('text/html'))throw new Error();
+        await saveFile('ejemplo-ubicaciones.csv',new Blob([await response.arrayBuffer()],{type:'text/csv'}),scope);
+      }catch{setMessage('No se pudo cargar el ejemplo de ubicaciones. Revise la conexión.');}
+    }}>Descargar CSV de ejemplo</button></details>
     {busy && <p role="status" className="text-xs text-cyan-200">Procesando archivo o guardando cambios…</p>}
     {preview && <div className="space-y-3 rounded-xl border border-cyan-800 p-3"><p className="text-sm text-cyan-200">Vista previa: {preview.filename} · {preview.features.length} elementos</p>
       {preview.warnings.map(warning=><p key={warning} className="text-xs text-amber-300">{warning}</p>)}

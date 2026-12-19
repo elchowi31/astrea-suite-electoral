@@ -8,6 +8,12 @@ En la cabecera de la sesión, abra **Informes**. En el mapa, el menú está dent
 
 Los archivos identifican a **Astrea Suite Electoral**, la organización y la fecha y hora de Bogotá. Word lleva la firma en el pie de página. Excel contiene una hoja **Firma de la plataforma**. Al imprimir se incluye la firma al final del informe. La firma institucional indica procedencia y no acredita la integridad de un archivo editado ni incluye certificado digital.
 
+## Guardar en el celular
+
+En la aplicación instalada de Android, toque **Informe gerencial** o **Descargar datos**. Cuando aparezca el selector de archivos de Android, elija **Descargas** u otra carpeta y pulse **Guardar**. Espere el aviso de guardado. Si cancela, puede iniciar la descarga otra vez. Los botones propios de Encuestas usan el mismo selector. Para actualizar una instalación anterior, abra [Instalar Astrea](https://astrea-suite-electoral.vercel.app/instalar) en el navegador del celular e instale la actualización sobre la versión existente.
+
+En el navegador móvil, toque **Descargar archivo** cuando aparezca **Archivo listo**. Si el navegador lo permite, también puede elegir **Compartir o guardar**. La aplicación solo entrega el archivo a la opción elegida.
+
 ## Alcance
 
 El informe refleja la selección disponible en la vista al generarlo. Cuando el módulo trabaja con datos de prueba se indica en el archivo. Los módulos con información reservada pueden entregar únicamente totales o datos agrupados. Una ficha en edición o una pantalla sin resultados puede requerir volver a la consulta para generar el informe.

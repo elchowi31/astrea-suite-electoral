@@ -2,6 +2,7 @@ import React, {createContext, useContext, useLayoutEffect, useMemo, useRef, useS
 import {ChartNoAxesCombined, ChevronDown, FileSpreadsheet, FileText, Printer} from 'lucide-react';
 import {MODULE_LABELS, type ActiveTab} from '../lib/moduleNavigation';
 import type {PageReport, ReportAction} from '../lib/pageReportModel';
+import {FileDelivery} from './FileDelivery';
 
 export type {PageReport, ReportTable} from '../lib/pageReportModel';
 type Source={read:()=>PageReport|null;priority:number};
@@ -12,7 +13,9 @@ const Context=createContext<(Scope & {sources:Set<Source>})|null>(null);
 // Los módulos solo preparan el informe bajo demanda, con el estado de la vista confirmada por React.
 export function PageReportsProvider({tab,organization,demo,scope,children}:Scope & {children:React.ReactNode}){
   const value=useMemo(()=>({tab,organization,demo,scope,sources:new Set<Source>()}),[tab,organization,demo,scope]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <Context.Provider value={value}>
+    <FileDelivery key={JSON.stringify([scope,tab,organization,demo])}/>{children}
+  </Context.Provider>;
 }
 
 export function usePageReport(read:Source['read'],enabled=true,priority=10){

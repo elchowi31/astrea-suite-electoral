@@ -1,3 +1,4 @@
+import {saveFile} from '../lib/fileDelivery';
 import {TrackingStatusPanel} from './RouteTrackingProvider';
 import {usePageReport} from './PageReports';
 import React, { useEffect, useState } from 'react';
@@ -121,7 +122,7 @@ export function OfflineSyncStatus({userId,tenantId}:{userId:string;tenantId:stri
   },[userId,tenantId]);
   if(online&&!rows.length&&!error)return null;
   const failed=rows.filter(row=>row.status==='failed');
-  const backup=()=>{const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),scope,mutations:rows},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`astrea-pendientes-${new Date().toISOString().slice(0,10)}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  const backup=()=>{const blob=new Blob([JSON.stringify({exportedAt:new Date().toISOString(),scope,mutations:rows},null,2)],{type:'application/json'});void saveFile(`astrea-pendientes-${new Date().toISOString().slice(0,10)}.json`,blob);};
   return <aside aria-label="Estado de sincronización" className="fixed bottom-4 right-4 z-[80] max-h-[60vh] w-[calc(100%-2rem)] max-w-md overflow-auto rounded-xl border border-amber-500/50 bg-slate-950 p-4 text-sm text-slate-100 shadow-xl">
     <p role="status" className="font-semibold">{online?'Sincronización de formularios':'Sin conexión · modo sin internet'}</p>
     <p className="mt-1 text-xs text-slate-300">{rows.length?`${rows.length} cambio(s) conservado(s) en este dispositivo. ${failed.length?`${failed.length} requieren revisión.`:'Se enviarán al recuperar la conexión con esta cuenta y organización.'}`:'Puede consultar los datos ya cargados. Para conservar nuevas capturas, active los datos locales en Mi dispositivo.'}</p>

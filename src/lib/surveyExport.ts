@@ -1,3 +1,4 @@
+import {fileScope} from './fileDelivery';
 import {calculations, CHANNELS, positive, ratio, score, type Prepared, type SurveyAnalysis} from './surveyAnalytics';
 import {
   choiceReader, fullLabel, questionOptions, SURVEY_TYPE_LABELS, validRating, validSurveyDate, validSurveyNumber,
@@ -99,10 +100,12 @@ export function databaseSheets(base:Prepared,result:SurveyAnalysis,organization:
   ];
 }
 
+
 export type SurveyDownload='report'|'database'|'summary';
 export async function downloadSurvey(base:Prepared,result:SurveyAnalysis,kind:SurveyDownload,organization:string){
   if(!result.count)throw new Error('No hay respuestas para descargar.');
+  const scope=fileScope();
   const {runPageReport}=await import('./pageReportExport');
-  runPageReport(kind==='report'?'word':'excel',{title:base.def.title,tables:[],survey:{base,result}},
-    {organization,module:'Encuestas y sondeos',now:new Date(),demo:false},kind==='summary');
+  await runPageReport(kind==='report'?'word':'excel',{title:base.def.title,tables:[],survey:{base,result}},
+    {organization,module:'Encuestas y sondeos',now:new Date(),demo:false},kind==='summary',scope);
 }

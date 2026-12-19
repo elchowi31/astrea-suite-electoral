@@ -1,3 +1,4 @@
+import {saveFile} from './fileDelivery';
 import { CESAR_MUNICIPALITIES } from '../data/geography';
 import type { ElectoralLevel } from '../types';
 
@@ -112,7 +113,5 @@ export function historicalBaseline(rows: StatisticalRow[], municipality: string,
 export const historyKey = (row: StatisticalRow) => [row.year, row.source, row.url, row.referenceDate].join('|');
 
 export function downloadText(name: string, contents: string, type = 'text/csv;charset=utf-8') {
-  const url = URL.createObjectURL(new Blob([contents], { type }));
-  const link = document.createElement('a'); link.href = url; link.download = name; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void saveFile(name,new Blob([contents],{type}));
 }

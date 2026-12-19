@@ -1,3 +1,4 @@
+import {fileScope,saveFile,XLSX_TYPE} from './fileDelivery';
 import type {RewardConfig} from './rewards';
 import {DEFAULT_REWARDS,validateRewardConfig} from './rewards';
 import {unzipSync} from 'fflate';
@@ -15,7 +16,10 @@ export async function importRewardMatrix(file:Pick<File,'size'|'arrayBuffer'>):P
   }
   validateRewardConfig(config);return config;
 }
+
 export async function exportRewardMatrix(config:RewardConfig){
+  const scope=fileScope();
   const XLSX=await import('xlsx');const {buildRewardWorkbook}=await import('./rewardWorkbook');
-  XLSX.writeFile(buildRewardWorkbook(config),'Matriz_recompensas.xlsx');
+  const bytes=XLSX.write(buildRewardWorkbook(config),{bookType:'xlsx',type:'array',compression:true});
+  await saveFile('Matriz_recompensas.xlsx',new Blob([bytes],{type:XLSX_TYPE}),scope);
 }
