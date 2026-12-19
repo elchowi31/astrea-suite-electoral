@@ -105,7 +105,7 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
       {tab==='results'&&canOperate&&<>
         {responsesError?<p role="alert" className="compact-alert">{responsesError}</p>:
           !responses?<p role="status" className="compact-state">Cargando respuestas…</p>:
-          <React.Fragment key={user.uid+'-'+current.id}><SurveyDashboard survey={current} responses={responses} busy={busy}
+          <React.Fragment key={user.uid+'-'+current.id}><SurveyDashboard survey={current} organization={tenantName} responses={responses} busy={busy}
             canFollowUp={canManage&&tenantId===current.tenantId} canEdit={editable} supervisor={supervisor}
             onToggleExcluded={response=>toggleExcluded(current,response)}/></React.Fragment>}
         {editable&&<SurveySyncPanel survey={current} canManage={supervisor}/>}

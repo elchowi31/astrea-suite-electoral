@@ -41,8 +41,18 @@ Sin estas variables el módulo funciona igual para encuestas creadas en la app, 
 
 1. Compruebe la organización activa. Entre a **Análisis y escenarios → Encuestas y sondeos**, elija la encuesta y abra **Tablero gerencial**. Una encuesta cerrada conserva sus resultados.
 2. Abra **Segmentar por fecha, origen o respuesta**. Puede elegir varias opciones de una pregunta y luego cambiar de pregunta para añadir otra condición. Una respuesta debe cumplir todos los filtros y coincidir al menos con una opción de cada pregunta seleccionada.
-3. Pulse una tarjeta para ver su fórmula o **Ver todos los cálculos** para revisar el proceso completo. Cada gráfico incluye una tabla. **Excel agregado** descarga las cifras del segmento sin exportar envíos individuales ni el texto de los filtros.
+3. Pulse una tarjeta para ver su fórmula o **Ver todos los cálculos** para revisar el proceso completo. Cada gráfico incluye una tabla. Debajo de los indicadores está la sección **Descargar**.
 4. Para actualizar una encuesta ya vinculada, un directivo autorizado puede usar **Sincronizar con Kobo** al final del tablero. **Traer a la plataforma** crea otra encuesta. No se necesita para consultar ni actualizar una existente.
+
+### Descargar resultados
+
+Las tres descargas usan la encuesta y las respuestas consideradas en el momento de pulsar el botón. **Limpiar filtros** recupera todas las respuestas únicas. Con cero respuestas consideradas, los botones se desactivan. Una encuesta cerrada conserva las descargas para los perfiles con acceso a sus resultados.
+
+- **Informe gerencial · Word** genera un documento editable con resumen, indicadores, resultados por pregunta y control de la base. Incluye las calificaciones y la población cuando corresponda. Los filtros territoriales de texto se indican sin publicar lo escrito en campo.
+- **Base de datos · Excel** incluye una fila por respuesta en **Respuestas**. **Corte** explica los filtros y las exclusiones. **Diccionario** identifica las columnas. Se conservan el origen, la fecha de análisis, los avisos de consistencia, los territorios admitidos por el tablero y las respuestas estructuradas. Las celdas vacías indican que falta un valor válido o que la pregunta no aplica. El archivo es de uso interno.
+- **Excel agregado** conserva el resumen estadístico del segmento sin filas individuales ni valores de los filtros.
+
+Los archivos se generan en el navegador. Se excluyen los campos de identificación personal, las claves de hogar, el GPS, los comentarios y las fichas de seguimiento individual.
 
 ### Interpretar los resultados
 
