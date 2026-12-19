@@ -1,3 +1,4 @@
+import {fileScope,saveFile} from '../lib/fileDelivery';
 import {OperationMetricsPanel} from './OperationMetricsPanel';
 import {usePageReport} from './PageReports';
 import {operationMetricsSummary} from '../lib/operationMetrics';
@@ -44,7 +45,13 @@ export function DataQualityView({tenantId,user,voters,readOnly=false}:{key?:Reac
  usePageBack('Calidad de datos',()=>{setSelected(null);setEvidence('');},!!selected,20,busy);
  async function run(action:()=>Promise<void>){setBusy(true);setError('');setMessage('');try{if(!allowed)throw new Error('Se requiere administración de la organización y datos reales.');await action();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  function open(row:GrassrootsVoter){setSelected(row);setEvidence('');setChannels([]);setAccepted(false);setConfirmed(false);}
- async function download(){await run(async()=>{const data=await readOperationalBackup(tenantId,setMessage),url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=`astrea-respaldo-operativo-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setMessage(`Respaldo operativo creado: ${data.records.length} registros. Guárdelo en un lugar privado.`);});}
+ async function download(){await run(async()=>{
+   const scope=fileScope();
+   const data=await readOperationalBackup(tenantId,setMessage);
+   const ok=await saveFile(`astrea-respaldo-operativo-${new Date().toISOString().slice(0,10)}.json`,
+     new Blob([JSON.stringify(data)],{type:'application/json'}),scope);
+   setMessage(ok?`Respaldo preparado con ${data.records.length} registros. Consérvelo en un lugar privado.`:'');
+ });}
  async function inspect(file?:File){if(!file)return;await run(async()=>{if(file.size>20*1024*1024)throw new Error('El archivo supera 20 MB.');const value=validateOperationalBackup(JSON.parse(await file.text()),tenantId),current=await readOperationalBackup(tenantId,setMessage);setBackup(value);setPreview(planOperationalRestore(value,current.records));setMessage('Vista previa lista. No se ha restaurado ningún registro.');});}
  return <section className="space-y-5 text-slate-200"><header><h1 className="text-2xl font-bold">Calidad de datos y recuperación</h1><p className="mt-2 text-sm text-slate-400">Revise registros y constancias antes de utilizarlos. Las coincidencias no se fusionan automáticamente.</p></header>{!allowed&&<p role="status">Disponible para administradores con datos reales.</p>}{error&&<p role="alert" className="rounded-xl bg-rose-950 p-3 text-rose-200">{error}</p>}{message&&<p role="status" className="rounded-xl bg-slate-900 p-3">{message}</p>}
  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[['Coincidencias por documento',quality.duplicates.length],['Sin autorización activa',quality.missingConsent],['Sin identificación',quality.missingIdentity],['Territorio incompleto',quality.missingTerritory]].map(([label,value])=><article key={String(label)} className="rounded-xl border border-slate-700 p-4"><h2 className="text-xs text-slate-400">{label}</h2><strong className="text-2xl">{value}</strong></article>)}</div>

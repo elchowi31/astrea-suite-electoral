@@ -1,3 +1,4 @@
+import {saveFile} from '../lib/fileDelivery';
 import {WorkspaceTools} from './WorkspaceTools';
 import {usePageReport,type PageReport} from './PageReports';
 import {expenseReport,financialTimeline} from '../lib/financePageReport';
@@ -468,13 +469,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
     });
 
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `Libro_Cuentas_Claras_CNE_2026_${currentTenant.tenantId}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    void saveFile(`Libro_Cuentas_Claras_CNE_2026_${currentTenant.tenantId}.csv`,blob);
   };
 
   return (

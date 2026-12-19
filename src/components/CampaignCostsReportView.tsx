@@ -1,3 +1,4 @@
+import {saveFile} from '../lib/fileDelivery';
 import {WorkspaceTools} from './WorkspaceTools';
 import {usePageReport,type PageReport} from './PageReports';
 import {expenseReport,leaderBudget} from '../lib/financePageReport';
@@ -297,13 +298,7 @@ export const CampaignCostsReportView: React.FC<CampaignCostsReportViewProps> = (
     // CSV format with UTF-8 BOM so Excel opens it natively with proper accents and formatting
     const csvContent = '\uFEFF' + [headers.join(';'), ...rows.map(r => r.join(';'))].join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `Reporte_Gastos_${currentTenant.tenantId}_${new Date().toISOString().split('T')[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    void saveFile(`Reporte_Gastos_${currentTenant.tenantId}_${new Date().toISOString().split('T')[0]}.csv`,blob);
   };
 
   // Number formatter

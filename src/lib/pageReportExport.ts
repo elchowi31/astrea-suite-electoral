@@ -1,4 +1,5 @@
-import {utils,writeFile} from 'xlsx';
+import {utils,write} from 'xlsx';
+import {DOCX_TYPE,XLSX_TYPE,saveFile,fileScope} from './fileDelivery';
 import {paperTables,PLATFORM,reportCharts,reportFilename,reportWidths,signature,
   type PageReport,type ReportAction,type ReportCell,type ReportContext} from './pageReportModel';
 import {wordDocument,type ReportWriter} from './reportDocument';
@@ -111,18 +112,13 @@ export function pageWorkbook(data:PageReport,context:ReportContext,aggregate=fal
   return book;
 }
 
-export function runPageReport(action:ReportAction,data:PageReport,context:ReportContext,aggregate=false){
+export function runPageReport(action:ReportAction,data:PageReport,context:ReportContext,aggregate=false,scope=fileScope()){
   if(action==='print')return printReport(data,context);
   const name=reportFilename(action==='word'?'Informe-gerencial':aggregate?'Resultados-agregados':'Base-de-datos',
     (context.demo?'Prueba-':'')+data.title,data.survey?.result.count,context.now);
   if(action==='excel'){
-    writeFile(pageWorkbook(data,context,aggregate),name+'.xlsx',{compression:true});
-    return;
+    const bytes=write(pageWorkbook(data,context,aggregate),{bookType:'xlsx',type:'array',compression:true});
+    return saveFile(name+'.xlsx',new Blob([bytes],{type:XLSX_TYPE}),scope);
   }
-  const blob=new Blob([new Uint8Array(pageWord(data,context))],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
-  const link=document.createElement('a');
-  link.href=URL.createObjectURL(blob);
-  link.download=name+'.docx';
-  document.body.append(link);
-  try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),30000);}
+  return saveFile(name+'.docx',new Blob([new Uint8Array(pageWord(data,context))],{type:DOCX_TYPE}),scope);
 }
