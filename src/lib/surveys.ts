@@ -491,6 +491,11 @@ export function choiceReader(q: SurveyQuestion) {
   };
 }
 
+export function validSurveyNumber(q: SurveyQuestion, value: SurveyAnswer): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && (q.type !== 'integer' || Number.isInteger(value))
+    && (q.min === undefined || value >= q.min) && (q.max === undefined || value <= q.max);
+}
+
 export function summarizeQuestion(q: SurveyQuestion, responses: SurveyResponse[]): QuestionSummary | null {
   if (q.type === 'note' || q.personal) return null;
   const base = { name: q.name, label: fullLabel(q), answered: 0 };
@@ -511,10 +516,7 @@ export function summarizeQuestion(q: SurveyQuestion, responses: SurveyResponse[]
   }
   const values = responses.map(r => r.answers[q.name]).filter(v => {
     if (q.type === 'date') return validSurveyDate(v);
-    if (q.type === 'integer' || q.type === 'decimal') {
-      return typeof v === 'number' && Number.isFinite(v) && (q.type !== 'integer' || Number.isInteger(v))
-        && (q.min === undefined || v >= q.min) && (q.max === undefined || v <= q.max);
-    }
+    if (q.type === 'integer' || q.type === 'decimal') return validSurveyNumber(q,v);
     return v != null && (typeof v !== 'string' || !!v.trim()) && !(Array.isArray(v) && !v.length);
   });
   base.answered = values.length;

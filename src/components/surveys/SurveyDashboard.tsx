@@ -1,6 +1,6 @@
 import React, {useMemo, useState} from 'react';
-import {ArrowRight, Calculator, ClipboardCheck, Download, Filter, RotateCcw, Star, ThumbsUp, TrendingUp, Users, X, type LucideIcon} from 'lucide-react';
-import {downloadSurvey} from '../../lib/surveyExport';
+import {ArrowRight, Calculator, ClipboardCheck, Download, FileSpreadsheet, FileText, Filter, RotateCcw, Star, ThumbsUp, TrendingUp, Users, X, type LucideIcon} from 'lucide-react';
+import {downloadSurvey, type SurveyDownload} from '../../lib/surveyExport';
 import type {StoredSurvey} from '../../lib/surveyStore';
 import type {SurveyResponse} from '../../lib/surveys';
 import {
@@ -14,6 +14,7 @@ import './survey-dashboard.css';
 
 type DashboardProps = {
   survey: StoredSurvey;
+  organization: string;
   responses: SurveyResponse[];
   busy: boolean;
   canFollowUp: boolean;
@@ -74,18 +75,40 @@ function Filters({base,result,filters,change}: ResultProps & {filters: Segments;
   </div>;
 }
 
+const downloads: {kind:SurveyDownload; label:string; format:string; icon:LucideIcon}[]=[
+  {kind:'report',label:'Informe gerencial',format:'Word',icon:FileText},
+  {kind:'database',label:'Base de datos',format:'Excel',icon:FileSpreadsheet},
+  {kind:'summary',label:'Excel agregado',format:'',icon:Download},
+];
+function SurveyDownloads({base,result,organization,busy}:ResultProps & Pick<DashboardProps,'organization'|'busy'>){
+  const [exporting,setExporting]=useState<SurveyDownload|null>(null);
+  const [error,setError]=useState('');
+  async function save(kind:SurveyDownload){
+    setError('');
+    setExporting(kind);
+    try { await downloadSurvey(base,result,kind,organization); }
+    catch { setError('No se pudo generar el archivo. Vuelva a intentarlo.'); }
+    finally { setExporting(null); }
+  }
+  return <section className="survey-downloads" aria-label="Descargas de la encuesta">
+    <div>
+      <strong><Download size={16} aria-hidden/>Descargar</strong>
+      <p>{formatNumber(result.count)} {result.count===1?'respuesta considerada':'respuestas consideradas'} · Sin datos de contacto ni GPS</p>
+    </div>
+    <div className="survey-files" role="group" aria-label="Archivos del segmento">
+      {downloads.map(({kind,label,format,icon:Icon})=><button key={kind} type="button" className="manager-link"
+        disabled={!result.count||busy||!!exporting} onClick={()=>save(kind)} aria-busy={exporting===kind}>
+        <Icon size={17} aria-hidden/>{exporting===kind?'Preparando…':label}
+        {format&&<span>{format}</span>}
+      </button>)}
+    </div>
+    {error&&<p role="alert" className="compact-alert">{error}</p>}
+  </section>;
+}
+
 type Card = {title: string; value: string; detail: string; icon: LucideIcon; color: string; formula: string};
 function Indicators({base,result}:ResultProps) {
   const [show,setShow]=useState('');
-  const [exporting,setExporting]=useState(false);
-  const [exportError,setExportError]=useState(false);
-  async function save(){
-    setExportError(false);
-    setExporting(true);
-    try { await downloadSurvey(base,result); }
-    catch { setExportError(true); }
-    finally { setExporting(false); }
-  }
   const {overall:r,population:pop}=result;
   const cards:Card[]=[
     {title:'Consideradas',value:formatNumber(result.count),detail:'Total recibido · '+base.received,icon:ClipboardCheck,color:'#67e8f9',formula:'Respuestas del segmento'},
@@ -110,16 +133,10 @@ function Indicators({base,result}:ResultProps) {
     <div className="survey-method">
       <div className="survey-line">
         <span>Recibidas {base.received} · De prueba {base.excluded} · Repetidas {base.duplicates} · Fuera del filtro {result.outside}</span>
-        <div className="module-actions">
         <button type="button" className="manager-link" aria-controls="survey-math" aria-expanded={show==='all'} onClick={()=>toggle('all')}>
           <Calculator size={16}/>{show==='all'?'Ocultar cálculos':'Ver todos los cálculos'}
         </button>
-        <button type="button" className="manager-link" disabled={!result.count||exporting} onClick={save}>
-          <Download size={16}/>{exporting?'Preparando…':'Excel agregado'}
-        </button>
-        </div>
       </div>
-      {exportError&&<p role="alert" className="compact-alert">No se pudo generar el archivo. Vuelva a intentarlo.</p>}
       <div id="survey-math" hidden={!show}>
         {lines.filter(l=>show==='all'||l.title===show||(show==='Respuestas del segmento'&&l.title==='Base única')).map(line=>
           <div className="survey-formula" key={line.title}><h3>{line.title}</h3><strong>{line.math}</strong><p>{line.note}</p></div>)}
@@ -157,7 +174,7 @@ function Records({base,result,busy,onToggleExcluded}:ResultProps & Pick<Dashboar
   </details>;
 }
 
-export function SurveyDashboard({survey,responses,busy,onToggleExcluded,canFollowUp,canEdit,supervisor}:DashboardProps){
+export function SurveyDashboard({survey,organization,responses,busy,onToggleExcluded,canFollowUp,canEdit,supervisor}:DashboardProps){
   const [filters,setFilters]=useState<Segments>(ALL_SEGMENTS);
   const base=useMemo(()=>prepareSurvey(survey.definition,responses,survey.excludedIds),[survey.definition,responses,survey.excludedIds]);
   const result=useMemo(()=>analyzeSurvey(base,filters),[base,filters]);
@@ -165,6 +182,7 @@ export function SurveyDashboard({survey,responses,busy,onToggleExcluded,canFollo
   return <div className="manager-dashboard survey-dashboard">
     <Filters base={base} result={result} filters={filters} change={setFilters}/>
     <Indicators base={base} result={result}/>
+    <SurveyDownloads base={base} result={result} organization={organization} busy={busy}/>
     {canFollowUp&&survey.source==='kobo'&&survey.externalId&&
       ['nombre_encuestado','ubicacion_gps'].every(name=>survey.definition.questions.some(q=>q.name===name))&&
       <SurveyFollowUp survey={survey} base={base} result={result} filters={filters} supervisor={supervisor}/>}

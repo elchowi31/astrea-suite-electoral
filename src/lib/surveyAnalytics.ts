@@ -125,13 +125,17 @@ export function analyzeSurvey(base:Prepared, filters:Segments) {
     const favorable=choice.counts.filter(c=>item.codes.includes(c.value));
     return [{...item,choice,count:favorable.reduce((sum,c)=>sum+c.count,0),labels:favorable.map(c=>c.label)}];
   });
-  const descriptions=[
+  const scope=[
     ...(filters.from?['Desde '+filters.from]:[]),...(filters.to?['Hasta '+filters.to]:[]),
     ...(filters.source?['Origen · '+CHANNELS[filters.source as SurveySource]]:[]),
-    ...conditions.map(({dimension,items})=>dimension?displayLabel(dimension.q)+' · '+items.map(v=>optionName(dimension.q,v)).join(' o '):'Segmento sin datos'),
   ];
+  const labels=conditions.map(({dimension,items})=>dimension?displayLabel(dimension.q)+' · '+items.map(v=>optionName(dimension.q,v)).join(' o '):'Segmento sin datos');
+  const descriptions=[...scope,...labels];
+  // Los títulos de filtros en informes y hojas de resumen omiten el texto escrito en campo.
+  const reportFilters=[...scope,...conditions.map(({dimension},i)=>dimension?.q.type==='text'
+    ?displayLabel(dimension.q)+' · filtro territorial activo':labels[i])];
   return {count:selected.length, selected, stats, ratings, numbers, choices, overall, timeline, undated, inconsistent,
-    population:population(questions,stats), indicators, descriptions, outside:kept.length-selected.length};
+    population:population(questions,stats), indicators, descriptions, reportFilters, outside:kept.length-selected.length};
 }
 export type SurveyAnalysis = ReturnType<typeof analyzeSurvey>;
 

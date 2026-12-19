@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {googleFormToSurvey,koboContentToSurvey,type SurveyResponse,type SurveyDefinition} from '../src/lib/surveys';
 import {PAVING_SATISFACTION_TEMPLATE as paving} from '../src/lib/surveyTemplates';
 import {KOBO_PAVING_CONTENT} from './fixtures/koboPavingForm';
-import {surveySheets} from '../src/lib/surveyExport';
+import {databaseSheets,surveySheets} from '../src/lib/surveyExport';
 import {
   ALL_SEGMENTS, analyzeSurvey, calculations, compareGroups, formatNumber, percent, positive, prepareSurvey,
   ratio, score, surveyDay,
@@ -170,4 +170,39 @@ test('Excel usa el segmento activo y excluye identificadores, texto libre y filt
   const sheets=surveySheets(base,m);
   assert.doesNotMatch(JSON.stringify(sheets),/privado|Localidad reservada|q08_general|householdKey/);
   assert.deepEqual(sheets.find(s=>s.name==='Calificaciones')?.rows.at(-1),['Satisfacción general',1,2,2,0,0]);
+});
+
+test('la base Excel coincide con las filas del segmento, conserva ceros y distingue grupos de edad',()=>{
+  const base=prepareSurvey(paving,sample,['external']);
+  const result=analyzeSurvey(base,{...ALL_SEGMENTS,answers:{q08_general:['4','5']}});
+  const [data,scope,fields]=databaseSheets(base,result,'Organización A');
+  assert.deepEqual([data.name,scope.name,fields.name],['Respuestas','Corte','Diccionario']);
+  assert.equal(data.rows.length,2);
+  assert.equal(fields.rows.length,data.rows[0].length+1);
+  assert.equal(new Set(data.rows[0]).size,data.rows[0].length);
+  const answer=(key:string)=>data.rows[1][fields.rows.findIndex(r=>r[2]===key)-1];
+  assert.deepEqual(data.rows[1].slice(0,4),[1,'2026-12-06','KoboToolbox','No']);
+  assert.equal(answer('q08_general'),5);
+  assert.equal(answer('cantidad_m_1'),0);
+  assert.equal(answer('cantidad_m_2'),null);
+  assert.equal(answer('localidad'),'Norte');
+  assert.equal(answer('perfil_encuestado'),'Residente | Comerciante');
+  assert.deepEqual(scope.rows.slice(2,9).map(r=>r[1]),['Organización A',4,1,1,2,1,1]);
+  assert.equal(databaseSheets(base,analyzeSurvey(base,ALL_SEGMENTS),'Organización A')[0].rows.length,3);
+});
+
+test('la base de respuestas no copia identificadores, GPS, texto libre ni opciones y números inválidos',()=>{
+  const def:SurveyDefinition={...paving,questions:[...paving.questions,
+    {type:'integer',name:'secreto',personal:true,label:'Interno',required:false},
+    {type:'integer',name:'documento',label:'Identidad',required:false},
+    {type:'text',name:'nota',label:'Texto corto',required:false},
+  ]};
+  const base=prepareSurvey(def,[row('id-privado',{secreto:12345678,documento:12345678,direccion:'privada',
+    ubicacion_gps:'10.12345 -73.90000',localidad:'10.12345 -73.90000',nota:'privado',q14_motivo:'privado',
+    q14_continuidad:'privado',q08_general:9,cantidad_m_1:-5,total_hogar_declarado:2.5,
+    fecha_aplicacion:'2026-02-30',numero_hogar_vivienda:12345678,otro:'privado'},
+    {externalId:'externo-privado',householdKey:'hogar-privado'})],[]);
+  const sheets=databaseSheets(base,analyzeSurvey(base,ALL_SEGMENTS),'Organización A');
+  assert.doesNotMatch(JSON.stringify(sheets),/privad|12345678|10\.12345|2026-02-30|secreto|numero_hogar_vivienda/);
+  assert.ok(sheets[0].rows[1].slice(4).every(v=>v===null));
 });
