@@ -1,4 +1,5 @@
-import {strToU8, zipSync} from 'fflate';
+import {zipSync} from 'fflate';
+import {createReportCharts, escapeText, rel, relationships, xml, type ChartPoint} from './surveyReportCharts';
 import {
   CHANNELS, displayLabel, formatNumber as num, percent, positive, ratio,
   type Prepared, type SurveyAnalysis,
@@ -6,13 +7,9 @@ import {
 
 // WordprocessingML. Solo se interpolan datos de la encuesta en nodos de texto.
 const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const xml = (s:string) => strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+s);
-const escapeText = (value:string|number) => String(value)
-  .replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu,'')
-  .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const run = (s:string|number, props='') => '<w:r>'+props+'<w:t xml:space="preserve">'+escapeText(s)+'</w:t></w:r>';
-const p = (s:string, style='Normal') => '<w:p><w:pPr><w:pStyle w:val="'+style+'"/></w:pPr>'+run(s)+'</w:p>';
+const p = (s:string, style='Normal',keepNext=false) => '<w:p><w:pPr><w:pStyle w:val="'+style+'"/>'
+  +(keepNext?'<w:keepNext/>':'')+'</w:pPr>'+run(s)+'</w:p>';
 const heading = (s:string) => p(s,'Heading1');
 const pct = (n:number,total:number) => percent(ratio(n,total)).replace(/\s+%/,'\u00a0%');
 const day = (iso:string) => iso.split('-').reverse().join('/');
@@ -31,24 +28,30 @@ const styles='<w:styles xmlns:w="'+word+'">'
   +style('Heading1','heading 1',30,'124F86',210,90,0)+style('Heading2','heading 2',23,'174671',160,80,1)
   +style('Note','Nota',21,'415A73',80,90)+style('Cell','Celda',20,'1C324A',0,0)+'</w:styles>';
 
+const borders=['top','left','bottom','right','insideH','insideV'].map(edge=>{
+  const inside=edge.startsWith('inside');
+  return '<w:'+edge+' w:val="single" w:sz="'+(inside?6:8)+'" w:space="0" w:color="'+(inside?'91AAC1':'50779A')+'"/>';
+}).join('');
+
 // Ancho útil de una página carta con márgenes de 2,54 cm, en veinteavos de punto.
 function table(widths:number[],head:string[],rows:(number|string)[][]){
   const grid=widths.map(w=>'<w:gridCol w:w="'+w+'"/>').join('');
   const margins=['top','left','bottom','right'].map(edge=>'<w:'+edge+' w:w="65" w:type="dxa"/>').join('');
   const body=[head,...rows].map((row,i)=>{
     const fill=i===0?'174F83':i%2?'EAF2FA':'F7FAFD';
+    const keepNext=i===0||(rows.length<=8&&i<rows.length&&row.every(v=>String(v).length<=100));
     const cells=row.map((v,j)=>'<w:tc><w:tcPr><w:tcW w:w="'+widths[j]+'" w:type="dxa"/>'
       +'<w:shd w:val="clear" w:fill="'+fill+'"/><w:vAlign w:val="center"/></w:tcPr>'
-      +'<w:p><w:pPr><w:pStyle w:val="Cell"/>'+(i===0?'<w:keepNext/>':'')
+      +'<w:p><w:pPr><w:pStyle w:val="Cell"/>'+(keepNext?'<w:keepNext/>':'')
       +'<w:jc w:val="'+(j?'right':'left')+'"/></w:pPr>'
       +run(v,i?'':'<w:rPr><w:b/><w:color w:val="FFFFFF"/></w:rPr>')+'</w:p></w:tc>').join('');
     return '<w:tr><w:trPr><w:cantSplit/>'+(i===0?'<w:tblHeader/>':'')+'</w:trPr>'+cells+'</w:tr>';
   }).join('');
-  return '<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblLayout w:type="fixed"/>'
+  return '<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders>'+borders+'</w:tblBorders><w:tblLayout w:type="fixed"/>'
     +'<w:tblCellMar>'+margins+'</w:tblCellMar></w:tblPr><w:tblGrid>'+grid+'</w:tblGrid>'+body+'</w:tbl>';
 }
 
-function reportBody(base:Prepared,result:SurveyAnalysis,generatedAt:Date,organization?:string){
+function reportBody(base:Prepared,result:SurveyAnalysis,generatedAt:Date,charts:ReturnType<typeof createReportCharts>,organization?:string){
   const {overall,ratings,choices,population:pop,timeline,count,reportFilters}=result;
   const stamp=generatedAt.toLocaleString('es-CO',{dateStyle:'long',timeStyle:'short',timeZone:'America/Bogota'});
   const period=timeline.length?[...new Set([timeline[0].date,timeline.at(-1)!.date])].map(day).join(' al '):'Sin fechas válidas';
@@ -83,8 +86,31 @@ function reportBody(base:Prepared,result:SurveyAnalysis,generatedAt:Date,organiz
         +' respuestas válidas ('+pct(most.count,q.answered)+').'));
     }
   }
+  const plot=(kind:Parameters<typeof charts.draw>[0],title:string,points:ChartPoint[])=>{
+    // Limitar la altura y conservar todas las filas en las tablas de detalle.
+    if(!points.length)return;
+    if(points.length>10){
+      title+=' · 10 valores más altos';
+      points=points.slice().sort((a,b)=>b[1]-a[1]);
+    }
+    parts.push(p(title,'Heading2'),charts.draw(kind,title,points.slice(0,10)));
+  };
+  const measured=ratings.filter(q=>q.answered);
+  const scale=overall?.answered?overall:measured[0];
+  const choice=choices.find(q=>q.answered);
+  if(scale){
+    plot('grades',displayLabel(scale)+' · Respuestas por nota',
+      ['1','2','3','4','5'].map(n=>['Nota '+n,scale.counts.find(c=>c.value===n)?.count??0]));
+  }else if(choice){
+    plot('counts',displayLabel(choice)+' · Respuestas por opción',choice.counts.map(c=>[c.label,c.count]));
+  }else if(result.stats.some(q=>q.answered)){
+    plot('counts','Respuestas válidas por pregunta',result.stats.filter(q=>q.answered).map(q=>[displayLabel(q),q.answered]));
+  }
   if(ratings.length){
-    parts.push(heading('Calificaciones por aspecto'),
+    parts.push(heading('Calificaciones por aspecto'));
+    if(measured.length>1)plot('means','Promedio por aspecto en la escala de 1 a 5',
+      measured.map(q=>[displayLabel(q),q.average]));
+    parts.push(
       table([3210,720,610,610,610,610,610,1030,1350],['Aspecto','Base','1','2','3','4','5','Media','% de 4 y 5'],
         ratings.map(q=>[displayLabel(q),q.answered,...['1','2','3','4','5'].map(n=>q.counts.find(c=>c.value===n)?.count??0),
           num(q.answered?q.average:null),pct(positive(q),q.answered)])),
@@ -94,8 +120,9 @@ function reportBody(base:Prepared,result:SurveyAnalysis,generatedAt:Date,organiz
     parts.push(heading('Población de los hogares'));
     if(pop.available)parts.push(p(pop.declared===null?'Ningún hogar informó su tamaño.':
       'Personas declaradas · '+num(pop.declared)+'     Hogares con dato · '+num(pop.households)
-      +'     Media por hogar · '+num(ratio(pop.declared,pop.households))));
+      +'     Media por hogar · '+num(ratio(pop.declared,pop.households)),'Normal',!!pop.rows.length));
     if(pop.rows.length){
+      plot('ages','Personas registradas por grupo de edad',pop.rows.flatMap<ChartPoint>(r=>r.total===null?[]:[[r.name,r.total]]));
       parts.push(table([3600,1920,1920,1920],['Grupo de edad','Hombres','Mujeres','Total'],
         [...pop.rows.map(r=>[r.name,num(r.men),num(r.women),num(r.total)]),['Total registrado',num(pop.men),num(pop.women),num(pop.breakdown)]]),
         p('El desglose suma las cantidades registradas por edad y sexo. Puede diferir del total declarado. «Sin base» indica que faltan datos.','Note'));
@@ -107,7 +134,7 @@ function reportBody(base:Prepared,result:SurveyAnalysis,generatedAt:Date,organiz
       numbers.map(q=>[q.label,q.answered,num(q.answered?q.sum:null),num(q.answered?q.average:null)])));
   if(choices.length){
     parts.push(heading('Resultados por pregunta'),
-      p('Cada porcentaje se calcula sobre las respuestas válidas de esa pregunta. Con selección múltiple, los porcentajes pueden sumar más del 100 %.','Note'));
+      p('Cada porcentaje se calcula sobre las respuestas válidas de esa pregunta. Con selección múltiple, los porcentajes pueden sumar más del 100 %.','Note',true));
     for(const q of choices){
       parts.push(p(displayLabel(q)+(q.multiple?' · Selección múltiple':''),'Heading2'),
         table([4700,1460,1500,1700],['Opción','Frecuencia','Base válida','Porcentaje'],
@@ -130,16 +157,18 @@ function reportBody(base:Prepared,result:SurveyAnalysis,generatedAt:Date,organiz
 }
 
 export function buildSurveyReport(base:Prepared,result:SurveyAnalysis,generatedAt:Date,organization?:string):Uint8Array{
-  const body=reportBody(base,result,generatedAt,organization);
-  const relationships=(entries:string[][])=>xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-    +entries.map(([id,type,target])=>'<Relationship Id="'+id+'" Type="'+rel+'/'+type+'" Target="'+target+'"/>').join('')+'</Relationships>');
+  const charts=createReportCharts();
+  const body=reportBody(base,result,generatedAt,charts,organization);
   return zipSync({
+    ...charts.parts,
     '[Content_Types].xml':xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
       +'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      +'<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>'
+      +charts.types.join('')
       +['document','styles','footer'].map(part=>'<Override PartName="/word/'+part+'.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.'
         +(part==='document'?'document.main':part)+'+xml"/>').join('')+'</Types>'),
     '_rels/.rels':relationships([['rId1','officeDocument','word/document.xml']]),
-    'word/_rels/document.xml.rels':relationships([['rId1','styles','styles.xml'],['rId2','footer','footer.xml']]),
+    'word/_rels/document.xml.rels':relationships([['rId1','styles','styles.xml'],['rId2','footer','footer.xml'],...charts.links]),
     'word/styles.xml':xml(styles),
     'word/footer.xml':xml('<w:ftr xmlns:w="'+word+'"><w:p><w:pPr><w:pStyle w:val="Note"/><w:jc w:val="right"/></w:pPr>'
       +run('Astrea   /   Encuestas y sondeos      •      Página ')+'<w:fldSimple w:instr="PAGE"/>'+run(' de ')+'<w:fldSimple w:instr="NUMPAGES"/></w:p></w:ftr>'),
