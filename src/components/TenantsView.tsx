@@ -1,4 +1,5 @@
 import {BudgetSettingsButton} from './CampaignPlanningPanel';
+import {usePageReport} from './PageReports';
 import { FormSaveStatus, useFirestoreForm } from './FormSaveStatus';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
@@ -123,6 +124,23 @@ export const TenantsView: React.FC<TenantsViewProps> = ({
       };
     });
   }, [tenants, candidates, expenses, leaders, vehicles, donorContributions]);
+
+  usePageReport(() => {
+    // El directorio es global. Los totales operativos solo se cargan para la organización activa.
+    const current=tenantMetrics.find(t=>t.tenant.tenantId===currentTenant.tenantId);
+    if(!current)return null;
+    return {
+      title:'Organizaciones',demo:false,
+      metrics:[{label:'Organizaciones visibles',value:tenantMetrics.length},
+        {label:'Líderes de la organización activa',value:current.leadersCount},
+        {label:'Vehículos de la organización activa',value:current.vehiclesCount}],
+      tables:[{title:'Indicadores de la organización activa',
+        columns:['Organización','Gasto registrado (COP)','Líderes','Vehículos','Votos comprometidos','Cobertura (%)'],
+        rows:[[current.tenant.name,current.expensesTotal,current.leadersCount,current.vehiclesCount,current.pledgedVotes,Number(current.coveragePct)]]},
+        {title:'Directorio de administración global',columns:['Organización','Seleccionada'],
+          rows:tenantMetrics.map(t=>[t.tenant.name,t===current?'Sí':'No'])}],
+    };
+  },userRole==='AdminGlobal');
 
   const handleCreateTenant = async (e: React.FormEvent) => {
     e.preventDefault();

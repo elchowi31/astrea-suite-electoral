@@ -1,0 +1,70 @@
+.page-reports.app-popover { flex: none; width: auto; position: relative; }
+.app-popover.page-reports>summary {
+  display:flex; justify-content:center; align-items:center; gap:6px; cursor:pointer;
+  min-height:40px; padding:0 11px; border:1px solid #385f8f; border-radius:8px;
+  font-size:13px; font-weight:600; background:#10284a; color:#e3f3ff; list-style:none;
+}
+.page-reports summary::-webkit-details-marker { display:none; }
+.page-reports summary svg:first-child { color:#80dafe; }
+.page-reports[open]>summary, .page-reports>summary:hover { background:#184472; border-color:#58b7ef; }
+.page-reports :is(button,summary):focus-visible { outline:2px solid #67e8f9; outline-offset:2px; }
+.page-reports.app-popover>.report-options {
+  position:fixed; top:calc(var(--app-header-height,56px) + 4px); right:12px;
+  width:min(345px,calc(100vw - 24px)); max-width:calc(100vw - 24px); max-height:calc(100dvh - 82px);
+  overflow:auto; padding:12px; border-radius:12px; border:1px solid #385273; background:#0c192c;
+  box-shadow:0 15px 38px #0007; z-index:1800; color:#f1f5f9; white-space:normal;
+}
+.page-reports .report-options strong { display:block; margin:3px 6px; color:#e3f3ff; font-size:15px; }
+.page-reports .report-options p { margin:3px 6px 10px; color:#aebfd5; font-size:12px; line-height:1.5; }
+.page-reports .report-options button {
+  width:100%; display:flex; align-items:center; gap:9px; padding:10px 7px;
+  border-top:1px solid #283a53; min-height:47px; cursor:pointer; text-align:left;
+  font-size:13px; font-weight:600; color:#f1f5f9;
+}
+.page-reports .report-options button span { margin-left:auto; color:#b4cae6; font-size:12px; font-weight:400; }
+.page-reports .report-options button svg {color:#82beff;flex-shrink:0}
+.page-reports .report-options button:nth-of-type(2) svg {color:#54dfb0}
+.page-reports .report-options button:nth-of-type(3) svg {color:#c3d1ec}
+.page-reports .report-options button:hover:enabled { background:#173354; }
+.page-reports .report-options button:disabled { opacity:.65;cursor:wait; }
+.page-reports .report-options p[role=alert] { color:#fed799; margin-bottom:2px; }
+@media (max-width:899px) {
+  .page-reports.app-popover>summary svg:last-child {display:none}
+  .page-reports.app-popover>summary {padding-inline:8px; min-height:44px}
+  .app-header .app-brand {min-width:0}
+  .app-header .app-brand>div {min-width:0}
+}
+@media (max-width:540px) {
+  .page-reports.app-popover>summary {gap:4px; font-size:12px; padding-inline:7px}
+  .app-header:has(.page-reports) .app-brand-icon {display:none}
+}
+@media (max-width:389px) {
+  .page-reports.app-popover>summary svg:first-child {display:none}
+  .app-header:has(.page-reports) .app-header-controls {gap:1px}
+}
+#astrea-print-report {display:none}
+@media print {
+  body.astrea-printing { background:white!important; margin:0!important; padding:0!important; overflow:visible!important; height:auto!important; color-scheme:light; }
+  body.astrea-printing>:not(#astrea-print-report) {display:none!important}
+  body.astrea-printing>#astrea-print-report {
+    display:block!important; color:#152e47; background:white; font:11pt/1.38 Calibri,Arial,sans-serif;
+    -webkit-print-color-adjust:exact; print-color-adjust:exact; overflow-wrap:anywhere;
+  }
+  #astrea-print-report :is(h1,h2,h3) {color:#154978;break-after:avoid;margin:11pt 0 5pt;font-weight:bold}
+  #astrea-print-report h1 {font-size:20pt}
+  #astrea-print-report h2 {font-size:15pt}
+  #astrea-print-report h3 {font-size:12pt}
+  #astrea-print-report p {margin:5pt 0}
+  #astrea-print-report .Note {font-size:10pt;color:#405978}
+  #astrea-print-report table {width:100%;border-collapse:collapse;font-size:9pt;margin:6pt 0 11pt;table-layout:fixed}
+  #astrea-print-report thead {display:table-header-group}
+  #astrea-print-report th,#astrea-print-report td {border:.75pt solid #839bb5;padding:4pt;text-align:left}
+  #astrea-print-report th {background:#194e80;color:#fff}
+  #astrea-print-report tr:nth-child(even) {background:#eef6fc}
+  #astrea-print-report :is(figure,tr,footer) {break-inside:avoid}
+  #astrea-print-report figure {margin:10pt 0}
+  #astrea-print-report figure div {display:grid;grid-template-columns:32% 1fr 15%;gap:6pt;align-items:center;margin-bottom:5pt;font-size:9pt}
+  #astrea-print-report figure i {display:block;height:12pt;background:#236eae}
+  #astrea-print-report footer {margin-top:20pt;border-top:2pt solid #174f83;padding-top:7pt;font-size:10pt;color:#365473}
+  #astrea-print-report footer b {font-size:13pt;color:#174f83;display:block}
+}

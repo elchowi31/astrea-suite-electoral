@@ -1,4 +1,5 @@
 import {RecognitionPanel,score} from './DrawRecognition';
+import {usePageReport,type PageReport} from './PageReports';
 import {defaultPoints,pointProgress} from '../lib/drawProgress';
 import {CommunityDrawControls,ContinueDraw,CreateCommunityDraw} from './CommunityDrawControls';
 import type {NativeDraw} from '../lib/communityDraws';
@@ -22,12 +23,33 @@ export function SorteappRewardDrawsView({user,tenantId,tenants}:{user:UserProfil
   const [search,setSearch]=useState('');
   const [order,setOrder]=useState('recent');
   const [detail,setDetail]=useState('');
-  if(user.role!=='AdminGlobal')return <p>Este módulo está reservado al administrador global.</p>;
   const term=normalize(search);
   const matches=term?members.filter(({entry,prizes})=>normalize([ticketLabel(entry.ticketNumber),entry.participant?.name,entry.participant?.phone,
     entry.delivery?.address.municipality,...prizes.map(item=>item.prize)].join(' ')).includes(term)):members.slice();
   if(order==='number')matches.sort((a,b)=>(a.entry.ticketNumber??Infinity)-(b.entry.ticketNumber??Infinity));
   if(order==='points'&&draw?.source==='astrea')matches.sort((a,b)=>score(draw as NativeDraw,b.entry)-score(draw as NativeDraw,a.entry));
+  usePageReport(():PageReport|null=>{
+    if(user.role!=='AdminGlobal'||!draw||!roster||loading||error)return null;
+    const prizes=matches.flatMap(m=>m.prizes);
+    const statuses:[string,number][]=[['Entregados',prizes.filter(p=>p.state==='delivered').length],
+      ['Pendientes',prizes.filter(p=>p.state==='pending').length],['En revisión',prizes.filter(p=>p.state==='review').length]];
+    return {
+      title:'Sorteos gratuitos · '+draw.name,demo:false,
+      organization:tenants.find(t=>t.tenantId===draw.tenantId)?.name,
+      filters:[filters.find(([key])=>key===layer.filter)?.[1]||'Todos los estados',term?'Búsqueda activa':''].filter(Boolean),
+      metrics:[{label:'Inscripciones',value:matches.length},{label:'Personas con premio',value:matches.filter(m=>m.prizes.length).length},
+        {label:'Premios',value:prizes.length},{label:'En espera de guardado',value:matches.filter(m=>m.entry.awaitingStorage).length}],
+      charts:[{title:'Estado de entrega de premios',points:statuses}],
+      tables:[
+        {title:'Entregas',columns:['Estado','Premios'],rows:statuses},
+        {title:'Inscripciones sin datos de contacto',columns:['N.º','Fecha','Municipio','Puntos','Premios','Entregados'],
+          rows:matches.map(({entry,prizes},i)=>[i+1,entry.registeredAt?new Date(entry.registeredAt).toLocaleDateString('es-CO',{timeZone:'America/Bogota'}):null,
+            entry.delivery?.address.municipality||null,draw.source==='astrea'?score(draw as NativeDraw,entry):null,prizes.length,prizes.filter(p=>p.state==='delivered').length])},
+      ],
+      note:'El consecutivo corresponde al orden de la lista filtrada y no identifica la boleta.',
+    };
+  });
+  if(user.role!=='AdminGlobal')return <p>Este módulo está reservado al administrador global.</p>;
   return <section className="space-y-4 pb-12 text-slate-100">
     <header className="flex items-start gap-3 rounded-2xl border border-violet-800/60 bg-slate-900 p-4">
       <Gift size={24} className="mt-1 shrink-0 text-violet-300" aria-hidden/>

@@ -1,4 +1,5 @@
 import { ASI_CLOSED_EXAMPLE, listMembers } from '../lib/closedLists';
+import {usePageReport} from './PageReports';
 import { SimulatorListMembers } from './SimulatorListMembers';
 import { ElectionProcessPanel } from './ElectionProcessPanel';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -138,6 +139,45 @@ export function ElectoralSimulatorView({ currentTenant, candidates = [], onNavig
     setMessage('Base histórica de Astrea cargada. Cambiar votos o tipo de lista produce un escenario de simulación.');
   }
 
+  function candidateResults() {
+    return parameters.parties.flatMap(party=>{
+      const allocation=result.allocationsByParty.find(row=>row.partyId===party.id);
+      const assigned=listMembers(party,allocation?.seatsWon || 0);
+      const elected=new Set(assigned.members.map(member=>member.id));
+      return (party.candidateVotes || []).map(member=>[party.name,party.listKind==='closed'?'Cerrada':'Abierta',
+        member.position,member.name,member.votes,assigned.pendingTie?'Empate pendiente':elected.has(member.id)?'Curul asignada':'—']);
+    });
+  }
+
+  usePageReport(() => {
+    if(issues.length)return null;
+    const method=isSingle?'Mayoría relativa':parameters.seats===2?'Cociente y residuos':'Cifra repartidora';
+    return {
+      title:'Simulador electoral',
+      filters:[scope,parameters.level,'Año de referencia '+referenceYear,method],
+      metrics:[
+        {label:'Censo del escenario',value:parameters.census},{label:'Participación',value:number(parameters.turnout)+'%'},
+        {label:'Sufragantes estimados',value:result.totalVoters},{label:'Votos válidos',value:result.totalValidVotes},
+        {label:isSingle?'Cargos':'Curules',value:parameters.seats},
+      ],
+      charts:[{title:'Votos simulados por lista',points:result.allocationsByParty.map(p=>[p.partyName,p.totalVotes])}],
+      tables:[
+        {title:'Asignación simulada',columns:['Partido o lista','Votos','Válidos (%)',isSingle?'Cargo':'Curules','Umbral'],
+          rows:result.allocationsByParty.map(p=>[p.partyName,p.totalVotes,p.votePercentage,p.seatsWon,
+            isSingle?'No aplica':(result.thresholdException?p.totalVotes>0:p.passedThreshold)?'Habilitado':'Excluido'])},
+        {title:'Distribución de sufragios',columns:['Concepto','Votos'],rows:[
+          ['Listas',listTotal],['En blanco',result.blankVotes],['Nulos',result.nullVotes],['No marcados',result.unmarkedVotes]]},
+        ...(!isSingle?[{title:'Reglas de reparto',columns:['Mínimo de habilitación','Cociente electoral','Cifra repartidora'],
+          rows:[[result.thresholdVotes,result.quotient,parameters.seats===2?null:result.cifraRepartidora]]},
+          {title:'Orden de adjudicación',columns:['Partido','Tipo','Orden','Aspirante','Votos de referencia','Resultado'],rows:candidateResults()}]:[]),
+        {title:'Comparación sobre la base guardada',columns:['Escenario','Participación (%)','Sufragantes',isSingle?'Cargo de la lista propia':'Curules de la lista propia'],
+          rows:comparisons.map(({mode,input,result:r,issues:errors})=>[mode,input.turnout,r.totalVoters,errors.length?'Revisar la base':r.userPartySeats])},
+      ],
+      note:'Los resultados dependen de los supuestos del escenario y no corresponden a un escrutinio oficial.'+
+        (result.thresholdException?' Ninguna lista superó el umbral. El modelo aplicó el reparto entre las listas participantes.':''),
+    };
+  });
+
   function exportResults() {
     const entries: (string | number)[][] = [
       ['SIMULACIÓN ELECTORAL · RESULTADOS CONDICIONADOS A LOS SUPUESTOS'],
@@ -160,12 +200,7 @@ export function ElectoralSimulatorView({ currentTenant, candidates = [], onNavig
         return [party.partyName, party.totalVotes, candidateVotes, Math.max(0, party.totalVotes - candidateVotes), party.votePercentage, qualified ? 'Habilitado' : 'No alcanza', party.seatsWon, remainder];
       }),
       [], ['DETALLE POR CANDIDATO'], ['Partido', 'Tipo de lista', 'Orden', 'Candidato', 'Votos preferentes', 'Curul simulada'],
-      ...parameters.parties.flatMap((party) => {
-        const allocation = result.allocationsByParty.find((row) => row.partyId === party.id);
-        const assigned = listMembers(party, allocation?.seatsWon || 0);
-        const elected = new Set(assigned.members.map((member) => member.id));
-        return (party.candidateVotes || []).map((member) => [party.name, party.listKind === 'closed' ? 'Cerrada' : 'Abierta', member.position, member.name, member.votes, assigned.pendingTie ? 'Empate pendiente' : elected.has(member.id) ? 'Curul asignada' : '—']);
-      }),
+      ...candidateResults(),
       [], ['MATRIZ D’HONDT'], ['Partido', 'Votos de lista', 'Divisor', 'Cociente', 'Curul asignada'],
       ...result.dhondtMatrix.map((step) => [step.partyName, parameters.parties.find((party) => party.id === step.partyId)?.votes || 0, step.divisor, step.quotient, step.seatWonNumber || '—']),
     ];

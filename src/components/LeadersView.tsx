@@ -1,4 +1,5 @@
 import {WorkspaceTools} from './WorkspaceTools';
+import {usePageReport} from './PageReports';
 import { EditRecordButton } from './common/EditRecordButton';
 import { createRecordId } from '../lib/recordIds';
 import { parseLocation } from '../lib/territorialMaps';
@@ -139,6 +140,35 @@ export const LeadersView: React.FC<LeadersViewProps> = ({
   const totalActivists = scopedLeaders.reduce((acc, curr) => acc + electoralNumber(curr.activistsCount), 0);
   const progressTarget=goal?(goal.configured?goal.target:0):totalVoteTarget;
   const overallProgress = progressTarget > 0 ? totalVotesCommitted / progressTarget * 100 : 0;
+
+  usePageReport(()=>{
+    const zones=new Map<string,number>();
+    let commitments=0,targets=0,activists=0;
+    const rows=filteredLeaders.map(l=>{
+      const municipality=l.municipality||'Sin municipio';
+      const target=electoralNumber(l.voteTarget),committed=electoralNumber(l.votesCommitted);
+      targets+=target;
+      commitments+=committed;
+      activists+=electoralNumber(l.activistsCount);
+      zones.set(municipality,(zones.get(municipality)||0)+target);
+      return [l.fullName,municipality,l.veredaOrBarrio||l.commune||'',target,committed,
+        target?Number((100*committed/target).toFixed(1)):null,electoralNumber(l.activistsCount),l.status];
+    });
+    const general=goal&&filterZone==='TODOS';
+    const target=general?progressTarget:targets;
+    return {
+      title:'Líderes y metas',
+      filters:[selectedCandidate?selectedCandidate.fullName+' · '+selectedCandidate.chamber:'Todos los equipos',
+        filterZone==='TODOS'?'Todos los municipios y zonas':filterZone],
+      metrics:[{label:'Líderes',value:rows.length},{label:'Brigadistas',value:activists},
+        {label:'Metas de líderes',value:targets},{label:'Compromisos reportados',value:commitments},
+        ...(general?[{label:'Meta general de candidatura',value:goal.configured?goal.target:'Sin definir'}]:[]),
+        {label:'Avance',value:target?(100*commitments/target).toFixed(1)+' %':'Sin meta',
+          detail:general?'Sobre la meta general de la candidatura':'Sobre las metas de los líderes seleccionados'}],
+      charts:[{title:'Metas de líderes por municipio',points:Array.from(zones)}],
+      tables:[{title:'Líderes registrados',columns:['Líder','Municipio','Barrio o vereda','Meta','Compromisos','Avance (%)','Brigadistas','Estado'],rows}],
+    };
+  });
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();

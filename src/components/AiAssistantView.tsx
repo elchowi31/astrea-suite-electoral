@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {OperationalExecutivePlan} from './OperationalExecutivePlan';
+import {usePageReport} from './PageReports';
 import { authenticatedFetch, saveAiAnalysisToFirestore } from '../lib/firebase';
 import { Candidate, District, Proposal, DriveFileItem, Tenant } from '../types';
 import { Bot, Sparkles, Send, Mic, FileSearch, Compass, MessageSquare, Loader2, Copy, Check, RefreshCw } from 'lucide-react';
@@ -52,6 +53,22 @@ export const AiAssistantView: React.FC<AiAssistantViewProps> = ({
 
   const tenantCandidates = candidates.filter((c) => c.tenantId === currentTenant.tenantId);
   const tenantDistricts = districts.filter((d) => d.tenantId === currentTenant.tenantId);
+  usePageReport(() => {
+    if(activeSubTab==='chat'){
+      const messages=chatMessages.slice(1);
+      if(!messages.length)return null;
+      return {title:'Asistente de análisis · Actividad de la sesión',
+        tables:[{title:'Mensajes de la sesión',columns:['Tipo','Cantidad'],rows:[
+          ['Consultas',messages.filter(m=>m.sender==='user').length],['Respuestas',messages.filter(m=>m.sender==='ai').length],
+        ]}],note:'Se omiten la conversación y el saludo inicial.'};
+    }
+    const speech=activeSubTab==='speech';
+    const output=speech?generatedSpeech:documentAnalysis;
+    if(!output.trim()||(speech?loadingSpeech:loadingDoc))return null;
+    return {title:speech?'Asistente de análisis · Discurso':'Asistente de análisis · Revisión documental',
+      tables:[{title:'Extensión del resultado',columns:['Palabras','Caracteres'],rows:[[output.trim().split(/\s+/).length,output.length]]}],
+      note:'Se omiten las instrucciones y el contenido privado de la sesión.'};
+  },activeSubTab!=='strategy');
 
   // Handlers
   const handleGenerateSpeech = async () => {

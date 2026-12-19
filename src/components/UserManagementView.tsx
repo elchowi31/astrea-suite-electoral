@@ -1,4 +1,5 @@
 import { EditRecordButton } from './common/EditRecordButton';
+import {usePageReport} from './PageReports';
 import React, { useState } from 'react';
 import type { Candidate, Leader, Tenant, UserProfile, UserRole } from '../types';
 import { saveUserToFirestore } from '../lib/firebase';
@@ -18,6 +19,23 @@ export function UserManagementView({ currentUser, currentTenant, users, leaders,
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const roles = assignableRoles(currentUser);
+  usePageReport(() => {
+    const team = users.filter(u => u.tenantId === currentTenant.tenantId);
+    const active = team.filter(u => u.active !== false).length;
+    const byRole = new Map<UserRole, {active:number; inactive:number}>();
+    for (const user of team) {
+      const counts = byRole.get(user.role) ?? {active:0, inactive:0};
+      counts[user.active === false ? 'inactive' : 'active']++;
+      byRole.set(user.role, counts);
+    }
+    return {
+      title: 'Usuarios y accesos',demo:false,
+      metrics: [{label:'Integrantes',value:team.length},{label:'Activos',value:active},{label:'Inactivos',value:team.length-active}],
+      charts:[{title:'Integrantes por rol',points:[...byRole].map(([role,c])=>[role,c.active+c.inactive])}],
+      tables: [{title:'Cuentas por rol',columns:['Rol','Activas','Inactivas','Total'],
+        rows:[...byRole].map(([role,c])=>[role,c.active,c.inactive,c.active+c.inactive])}],
+    };
+  }, canManageUsers(currentUser) && (currentUser.role === 'AdminGlobal' || currentUser.tenantId === currentTenant.tenantId));
   const input = 'mt-1 w-full rounded-xl border border-slate-600 bg-slate-950 p-3 text-sm text-white';
   async function create(event: React.FormEvent) {
     event.preventDefault(); if (busy) return;

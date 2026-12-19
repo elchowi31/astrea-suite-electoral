@@ -100,34 +100,9 @@ export function databaseSheets(base:Prepared,result:SurveyAnalysis,organization:
 }
 
 export type SurveyDownload='report'|'database'|'summary';
-const prefixes={report:'Informe-gerencial',database:'Base-de-datos',summary:'Resultados-agregados'};
-
 export async function downloadSurvey(base:Prepared,result:SurveyAnalysis,kind:SurveyDownload,organization:string){
   if(!result.count)throw new Error('No hay respuestas para descargar.');
-  const now=new Date();
-  const day=now.toLocaleDateString('sv-SE',{timeZone:'America/Bogota'});
-  const title=base.def.title.replace(/[^\p{L}\p{N}]+/gu,'-').slice(0,70).replace(/^-|-$/g,'')||'Encuesta';
-  const filename=[prefixes[kind],title,day,result.count].join('-');
-  if(kind==='report'){
-    const {buildSurveyReport}=await import('./surveyReport');
-    const bytes=buildSurveyReport(base,result,now,organization);
-    const blob=new Blob([new Uint8Array(bytes)],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
-    const link=document.createElement('a');
-    link.href=URL.createObjectURL(blob);
-    link.download=filename+'.docx';
-    document.body.append(link);
-    try{link.click();}
-    finally{link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),30000);}
-    return;
-  }
-  const XLSX=await import('xlsx');
-  const book=XLSX.utils.book_new();
-  const sheets=kind==='database'?databaseSheets(base,result,organization):surveySheets(base,result);
-  for(const {name,rows} of sheets){
-    const sheet=XLSX.utils.aoa_to_sheet(rows);
-    sheet['!cols']=rows[0].map((_,i)=>({wch:rows.reduce((max,row)=>Math.min(name==='Respuestas'?45:85,Math.max(max,String(row[i]??'').length+4)),12)}));
-    sheet['!autofilter']={ref:sheet['!ref']!};
-    XLSX.utils.book_append_sheet(book,sheet,name);
-  }
-  XLSX.writeFile(book,filename+'.xlsx',{compression:true});
+  const {runPageReport}=await import('./pageReportExport');
+  runPageReport(kind==='report'?'word':'excel',{title:base.def.title,tables:[],survey:{base,result}},
+    {organization,module:'Encuestas y sondeos',now:new Date(),demo:false},kind==='summary');
 }

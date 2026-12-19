@@ -1,4 +1,5 @@
 import { EditRecordButton } from './common/EditRecordButton';
+import {usePageReport} from './PageReports';
 import React, { useState, useMemo } from 'react';
 import { District, Tenant } from '../types';
 import {
@@ -55,6 +56,23 @@ export const DistrictsView: React.FC<DistrictsViewProps> = ({
       curulesDisponibles: calcCurules
     });
   }, [calcDept, calcMuni, calcNivel, calcParticipacion, calcCurules]);
+
+  usePageReport(()=>{
+    const district=tenantDistricts.find(d=>d.id===selectedDistrict?.id);
+    const p=proyeccion2026;
+    return {
+      title:'Territorios y censo',
+      filters:[calcDept,calcMuni,calcNivel,'Participación estimada '+calcParticipacion+' %',
+        ...(district?['Territorio seleccionado · '+district.name]:[])],
+      metrics:[{label:'Censo del modelo',value:p.censoElectoralOficial2026},{label:'Votantes esperados',value:p.votantesEsperados},
+        {label:'Votos válidos proyectados',value:p.votosValidosProyectados},{label:'Mínimo según cargo',value:p.umbralLegal3Pct},
+        {label:'Cifra repartidora estimada',value:p.cifraRepartidoraEstimada||'No aplica'},{label:'Meta supuesta (43,5 %)',value:p.metaVictoriaUninominal}],
+      charts:[{title:'Censo por territorio registrado',points:tenantDistricts.map(d=>[d.name,d.voterCensus])}],
+      tables:[{title:'Territorios registrados',columns:['Territorio','Región','Censo','Escaños','Apoyo proyectado (%)','Selección'],
+        rows:tenantDistricts.map(d=>[d.name,d.region,d.voterCensus,d.seatsAvailable,d.projectedSupport,d===district?'Sí':'No'])}],
+      note:'Las proyecciones corresponden al simulador y no garantizan resultados. Fuente declarada por el modelo · '+p.fuenteOficial+'. Confirme la vigencia y el corte con la autoridad electoral.',
+    };
+  });
 
   const handleDeptChange = (dept: string) => {
     setCalcDept(dept);

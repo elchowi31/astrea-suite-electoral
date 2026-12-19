@@ -1,3 +1,4 @@
+import {usePageReport} from './PageReports';
 import React, {useMemo, useRef, useState} from 'react';
 import {ArrowLeft, MapPin} from 'lucide-react';
 import type {AssignedRoute, RouteSample} from '../lib/routeTracking';
@@ -7,7 +8,8 @@ import {recordedTrackLayers} from '../lib/recordedTrack';
 import {googleDirectionsUrl, type TerritoryPoint} from '../lib/territorialMaps';
 import {SatelliteRadarCanvas, type BaseLayer} from './SatelliteRadarCanvas';
 
-export function RouteDetailView({route, samples, loading, error, onRetry, onBack, backLabel = 'Volver a recorridos'}: {
+export function RouteDetailView({route, samples, loading, error, onRetry, onBack, backLabel = 'Volver a recorridos', reportTenantId}: {
+  reportTenantId?: string;
   key?: string; route: AssignedRoute; samples: RouteSample[]; loading: boolean; error: string; onRetry: () => void; onBack: () => void; backLabel?: string;
 }) {
   const [layer, setLayer] = useState<BaseLayer>('streets');
@@ -28,6 +30,20 @@ export function RouteDetailView({route, samples, loading, error, onRetry, onBack
   const labels = useMemo(() => Object.fromEntries(points.map(point => [point.id, point.id === first?.id ? 'A' : point.id === last?.id ? 'B' : '•'])), [points, first?.id, last?.id]);
   const fitCoordinates = useMemo(() => [...good, ...route.route.geometry], [good, route.route.geometry]);
   const button = 'min-h-12 rounded-xl border border-slate-600 bg-slate-800 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-700';
+  usePageReport(()=>({
+    title:'Detalle del recorrido',
+    filters:[route.kind==='automatic'?'Traslado automático':'Recorrido programado',route.status],
+    metrics:[
+      {label:'Inicio',value:routeDateTime(timing.start,true)},
+      {label:timing.finish!==undefined?'Finalización':'Último registro',value:routeDateTime(timing.finish??timing.last,true)},
+      {label:'Tiempo registrado',value:routeDuration(timing.elapsed)},
+      {label:'Distancia registrada (km)',value:good.length<2?'Sin base':Number((progress.distance/1000).toFixed(2))},
+      {label:'Puntos registrados',value:ordered.length},{label:'Interrupciones',value:progress.gaps},
+    ],
+    tables:[{title:'Registro en hora de Colombia',columns:['Punto','Fecha y hora','Precisión (m)','Estado'],
+      rows:ordered.map((point,i)=>[i+1,routeDateTime(point.capturedAtMillis,true),Math.round(point.accuracy),point.accuracy>100?'Baja precisión':'Válido'])}],
+    note:'La distancia excluye los tramos sin señal de más de dos minutos y los puntos con precisión superior a 100 metros.',
+  }),!!reportTenantId&&route.tenantId===reportTenantId&&!loading&&!error,20);
   const selectSample = (sample: RouteSample) => {setFocusedId(sample.id); mapPanel.current?.scrollIntoView({block:'start', behavior:'smooth'}); mapPanel.current?.focus({preventScroll:true});};
   return <div className="min-w-0 space-y-5" data-testid="route-detail">
     <button type="button" onClick={onBack} className={`${button} inline-flex items-center gap-2`}><ArrowLeft size={18} />{backLabel}</button>

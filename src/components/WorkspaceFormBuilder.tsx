@@ -7,6 +7,7 @@ import {
   type FormQuestion,
 } from '../lib/formDesign';
 import { currentWorkspaceApi } from '../lib/googleWorkspace';
+import {usePageReport} from './PageReports';
 import { FormSetupError, googleFormLink } from '../lib/workspaceApi';
 import {
   subscribeFormDesigns,
@@ -131,6 +132,15 @@ export function WorkspaceFormBuilder({
     return () => onBusy?.(false);
   }, [busy]);
   const locked = !!state.remote;
+  usePageReport(() => ({
+    title:'Google Workspace · Formularios',demo:false,
+    filters:[locked?'Formulario creado en Google':dirty?'Diseño en edición':'Diseño seleccionado'],
+    metrics:[{label:'Preguntas',value:state.design.questions.length},
+      {label:'Obligatorias',value:state.design.questions.filter(q=>q.required).length}],
+    tables:[{title:'Estructura del formulario',columns:['Pregunta','Tipo','Obligatoria','Opciones'],
+      rows:state.design.questions.map((q,i)=>[i+1,labels[q.type],q.required?'Sí':'No',
+        ['single','multiple','dropdown'].includes(q.type)?q.options.filter(o=>o.trim()).length:null])}],
+  }), loaded && state.tenantId===tenantId && state.ownerId===ownerId);
   return (
     <section
       className="workspace-builder space-y-4"

@@ -2,6 +2,7 @@ import {categoryColors} from '../lib/chartPalette';
 import React, { useMemo, useState,useEffect,useContext } from 'react';
 import {createPortal} from 'react-dom';
 import {usePageBack} from './PageNavigation';
+import {usePageReport} from './PageReports';
 import {DemoEditing} from './common/EditRecordButton';
 import {canEditTerritorialGoal,subscribeTerritorialGoals,saveTerritorialGoal,type TerritorialGoal} from '../lib/territorialGoals';
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -95,6 +96,26 @@ export const ZoneElectoralProjectionView: React.FC<ZoneElectoralProjectionViewPr
     vehicles: acc.vehicles + item.vehicles,
   }), { target: 0, committed: 0, investment: 0, leaders: 0, vehicles: 0 });
   const progress = totals.target ? Math.round((totals.committed / totals.target) * 100) : 0;
+
+  usePageReport(() => ({
+    title:'Proyección territorial',
+    filters:[allowedMunicipality || (selectedMunicipality==='todos'?'Todos los municipios':selectedMunicipality)],
+    metrics:[
+      {label:'Meta territorial',value:totals.target},{label:'Comprometidos',value:totals.committed},
+      {label:'Avance',value:totals.target?progress+'%':'Sin meta'},{label:'Gasto registrado (COP)',value:totals.investment},
+      {label:'Líderes',value:totals.leaders},{label:'Vehículos',value:totals.vehicles},
+    ],
+    charts:[{title:'Compromisos por municipio',points:visibleRows.map(r=>[r.municipality,r.committed])},
+      {title:'Gasto por componente (COP)',points:expenseBreakdown.map(r=>[r.name,r.value])}],
+    tables:[
+      {title:'Avance por municipio',columns:['Municipio','Meta territorial','Meta de líderes','Comprometidos','Avance (%)'],
+        rows:visibleRows.map(r=>[r.municipality,r.target,r.leaderTarget,r.committed,r.target?r.progress:null])},
+      {title:'Capacidad y gasto',columns:['Municipio','Líderes','Vehículos','Plazas por salida','Gasto (COP)','COP por compromiso'],
+        rows:visibleRows.map(r=>[r.municipality,r.leaders,r.vehicles,r.capacity,r.investment,r.committed?r.costPerCommitted:null])},
+      {title:'Gasto por componente',columns:['Componente','Gasto (COP)'],rows:expenseBreakdown.map(r=>[r.name,r.value])},
+    ],
+    note:goalError?'No se pudieron consultar las metas guardadas. Se muestran los valores disponibles en pantalla.':undefined,
+  }));
 
   return (
     <div className="space-y-6">

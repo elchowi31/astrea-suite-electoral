@@ -1,4 +1,6 @@
 import {LeaderLocationDialog} from './LeaderLocationDialog';
+import {PageReportMenu,usePageReport,type PageReport} from './PageReports';
+import {CHANNELS} from '../lib/surveyAnalytics';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bus, MapPin, Navigation, Route, Users, X, ArrowLeft, SlidersHorizontal, Store, ClipboardList, Gift } from 'lucide-react';
 import {createPortal} from 'react-dom';
@@ -26,7 +28,7 @@ import {downloadText} from '../lib/statisticalData';
 import {canMapSurveys,SurveyMapDemoNotice,SurveyMapPanel,SurveySubmissionCard,useSurveyMapLayer} from './surveys/SurveyMapLayer';
 import {operatesSurveys} from '../lib/surveyAccess';
 import {ALL_SURVEYS,surveyMarkers} from '../lib/surveyMap';
-import {canMapDraws,RewardMapCard,RewardMapPanel,useRewardMapLayer} from './RewardMapLayer';
+import {canMapDraws,filters as prizeFilters,RewardMapCard,RewardMapPanel,useRewardMapLayer} from './RewardMapLayer';
 
 type MapMode = 'layers' | 'surveys' | 'draws';
 type Drawer = MapMode | 'filters' | 'teams' | 'tools';
@@ -210,6 +212,74 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
   };
 
   const activeMode = businessMode && type!=='all' && type!=='import' ? 'teams' : mode;
+  usePageReport(():PageReport|null=>{
+    // El mapa puede abrir una organización diferente de la seleccionada en la barra de la aplicación.
+    const organization=visibleTenantId===tenantId?tenantName:tenants.find(t=>t.tenantId===visibleTenantId)?.name||'Organización seleccionada';
+    if(surveying){
+      if(!surveyLayer.enabled||surveyLayer.loading||surveyLayer.error||!surveyLayer.selected.length)return null;
+      const {legend,located,filters,analysis}=surveyLayer;
+      return {
+        title:'Mapa territorial · Encuestas',organization,
+        filters:analysis?.reportFilters||[filters.from&&'Desde '+filters.from,filters.to&&'Hasta '+filters.to,
+          filters.source&&CHANNELS[filters.source]].filter(Boolean),
+        metrics:[{label:'Envíos ubicados',value:surveyLayer.points.length},{label:'Ubicaciones',value:places.markers.length},
+          {label:'Sin ubicación',value:located.missing},{label:'Fuera del filtro',value:located.outside},
+          {label:'Pruebas',value:located.excluded},{label:'Repetidos',value:located.duplicates}],
+        charts:[{title:'Envíos ubicados por encuesta',points:legend.map(r=>[r.title,r.count])}],
+        tables:[{title:'Encuestas seleccionadas',columns:['Encuesta','Envíos ubicados'],rows:legend.map(r=>[r.title,r.count])}],
+        note:surveyLayer.cached?'La consulta incluye información guardada en este dispositivo.':'Varios envíos pueden compartir una ubicación.',
+      };
+    }
+    if(mode==='draws'){
+      if(!drawsAvailable||rewards.loading||rewards.error||!rewards.draw||!rewards.roster)return null;
+      const count=rewards.members.length,located=rewards.points.length;
+      const points:[string,number][]=[['Con ubicación',located],['Sin ubicación',count-located]];
+      return {
+        title:'Mapa territorial · Sorteos',organization,
+        filters:[rewards.draw.name,prizeFilters.find(([key])=>key===rewards.filter)?.[1]||'Todos'],
+        metrics:[{label:'Inscritos seleccionados',value:count},{label:'Con ubicación',value:located},
+          {label:'Ubicaciones distintas',value:rewards.places.markers.length}],
+        charts:[{title:'Cobertura de ubicación',points}],
+        tables:[{title:'Disponibilidad de ubicación',columns:['Estado','Inscritos'],rows:points}],
+      };
+    }
+    if(displayLayers.some(l=>l.tenantId!==tenantId))return null;
+    const regions=new Map<string,{import:number;leader:number;vehicle:number;member:number}>();
+    for(const point of filtered){
+      if(point.type==='survey'||point.type==='delivery')continue;
+      const key=point.municipality||'Sin municipio';
+      const counts=regions.get(key)||{import:0,leader:0,vehicle:0,member:0};
+      counts[point.type]++;
+      regions.set(key,counts);
+    }
+    const tables:PageReport['tables']=[{title:'Puntos por municipio',columns:['Municipio','Emprendedores','Líderes','Vehículos','Integrantes'],
+      rows:Array.from(regions,([name,r])=>[name,r.import,r.leader,r.vehicle,r.member])}];
+    if(displayLayers.length){
+      const layers=new Map<string,{name:string;count:number}>();
+      for(const layer of displayLayers){
+        const group=layers.get(layer.importId)||{name:layer.name,count:0};
+        group.count+=layer.features.length;
+        layers.set(layer.importId,group);
+      }
+      tables.push({title:'Capas visibles',columns:['Capa','Fichas'],rows:Array.from(layers.values(),r=>[r.name,r.count])});
+    }
+    if(showRoute&&route)tables.push({title:'Ruta visible',columns:['Paradas','Distancia (km)','Duración (min)'],
+      rows:[[route.stops.length,Number((route.distanceMeters/1000).toFixed(2)),route.durationSeconds?Math.round(route.durationSeconds/60):null]]});
+    const category:Record<string,string>={vehicle:'Vehículos',leader:'Líderes',member:'Integrantes',team:'Equipos',import:'Emprendedores'};
+    const origins:Record<string,string>={gps:'Reportes GPS',registered:'Ubicaciones registradas',missing:'Sin ubicación'};
+    return {
+      title:'Mapa territorial · '+(category[type]||'Emprendedores y equipos'),organization,
+      filters:[municipality!=='todos'?municipality:'',zone!=='todos'?'Zona seleccionada':'',search?'Búsqueda activa':'',
+        candidate!=='all'?'Filtro de candidatura':'',leader!=='all'?'Filtro de líder':'',origins[source]||'',
+        Object.values(businessFilters).some(v=>v!=='all')?'Filtros de emprendedores activos':'',
+        displayLayers.some(layer=>previewLayers.some(preview=>preview.id===layer.id))?'Incluye vista previa':''].filter(Boolean),
+      metrics:[{label:'Puntos visibles',value:filtered.length},{label:'Emprendedores ubicados',value:importedVisible.size},
+        {label:'Puntos de equipos',value:filtered.length-importedVisible.size},
+        ...(administrator&&type!=='import'?[{label:'Recursos sin ubicación',value:filteredTeams.filter(r=>!r.point).length}]:[])],
+      charts:[{title:'Puntos visibles por municipio',points:Array.from(regions,([name,r])=>[name,r.import+r.leader+r.vehicle+r.member])}],
+      tables,
+    };
+  });
   const modeButton=(id:MapMode,label:string,Icon:typeof Store,active:string)=>(
     <button type="button" aria-pressed={activeMode===id} aria-expanded={drawer===id} onClick={()=>openPanel(id)}
       className={'flex min-h-11 flex-1 flex-col items-center justify-center gap-1 rounded-lg border px-1 text-[11px] font-semibold sm:flex-row sm:gap-2 sm:px-3 sm:text-xs '+(activeMode===id?active:'border-transparent text-slate-300 hover:bg-slate-800')}>
@@ -220,6 +290,7 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
     <header className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-700 bg-slate-950 px-2 py-1.5 sm:gap-2 sm:px-3">
       <button className={button+' min-h-11'} onClick={onExit} aria-label="Volver a la plataforma"><ArrowLeft size={18}/></button>
       <div className="mr-auto min-w-28 flex-1"><h2 className="text-base font-bold text-white">Ubicaciones</h2><p className="truncate text-[11px] text-slate-400" title={visibleTenant}>{visibleTenant}</p></div>
+      <PageReportMenu compact/>
       <div className="w-full sm:w-auto"><MapStyleButtons view={view} onChange={setView}/></div>
       <div role="group" aria-label="Vistas del mapa" className="flex w-full gap-0.5 rounded-xl bg-slate-900 p-1 sm:w-auto sm:gap-1">
         {modeButton('layers','Emprendedores',Store,'border-amber-400 bg-amber-950 text-amber-200')}

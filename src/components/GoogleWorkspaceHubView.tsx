@@ -17,6 +17,7 @@ import type {
 import { WorkspaceFormBuilder } from './WorkspaceFormBuilder';
 import { isNativeApp } from '../lib/nativeTracking';
 import { WorkspaceCalendarPanel } from './WorkspaceCalendarPanel';
+import {usePageReport} from './PageReports';
 
 interface Props {
   key?: React.Key;
@@ -43,6 +44,14 @@ export const GoogleWorkspaceHubView: React.FC<Props> = ({
   const ownerId = auth.currentUser?.uid || '',
     generation = useRef(0),
     native = isNativeApp();
+  usePageReport(() => ({
+    title:'Google Workspace · Hojas',
+    metrics:[{label:'Gastos',value:expenses.length},{label:'Líderes',value:leaders.length}],
+    charts:[{title:'Registros por origen',points:[['Gastos',expenses.length],['Líderes',leaders.length]]}],
+    tables:[{title:'Registros visibles para exportar a Google Sheets',columns:['Origen','Registros'],
+      rows:[['Gastos',expenses.length],['Líderes y metas',leaders.length]]}],
+    note:account?'Cuenta de Google conectada.':'Cuenta de Google sin vincular.',
+  }), tab==='sheets');
   const expired = () => {
     void logoutGoogleWorkspace();
     setAccount(null);

@@ -1,9 +1,12 @@
+import {usePageReport} from './PageReports';
+import {routesReport} from '../lib/logisticsReports';
 import React, {useMemo, useState} from 'react';
 import {ArrowRight, Route} from 'lucide-react';
 import type {AssignedRoute} from '../lib/routeTracking';
 import {routeDateTime, routeDay, routeTime} from '../lib/routePresentation';
 
-export function RouteHistoryList({routes, loading, error, onRetry, onOpen}: {
+export function RouteHistoryList({routes, loading, error, onRetry, onOpen, reportTenantId}: {
+  reportTenantId?: string;
   routes: AssignedRoute[]; loading: boolean; error: string; onRetry: () => void; onOpen: (id: string) => void;
 }) {
   const [person, setPerson] = useState('');
@@ -11,6 +14,8 @@ export function RouteHistoryList({routes, loading, error, onRetry, onOpen}: {
   const members = useMemo(() => [...new Map(routes.map(route => [route.userId, route.employeeName])).entries()], [routes]);
   const filtered = useMemo(() => routes.filter(route => (!person || route.userId === person) && (!day || routeDay(route) === day))
     .sort((a, b) => routeTime(b) - routeTime(a)), [routes, person, day]);
+  usePageReport(()=>reportTenantId?routesReport(reportTenantId,filtered,'Historial de recorridos',
+    [day,person&&'Persona seleccionada'].filter(Boolean)):null,!!reportTenantId&&!loading&&!error);
   const input = 'mt-1 min-h-12 w-full min-w-0 rounded-xl border border-slate-700 bg-slate-950 p-3 text-base text-white';
   return <section aria-label="Lista de recorridos" className="space-y-4">
     <div className="grid gap-3 sm:grid-cols-2">

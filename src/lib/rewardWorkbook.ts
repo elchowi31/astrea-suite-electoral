@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import {PLATFORM,reportDate} from './pageReportModel';
 import {calculateRewards,calculateLegacyRewards,type RewardConfig} from './rewards';
 /** One editable capture; formulas mirror per-team progress and full-pool largest remainders. */
 export function buildRewardWorkbook(source:RewardConfig){
@@ -35,5 +36,9 @@ export function buildRewardWorkbook(source:RewardConfig){
  }
  data['!ref']='A1:P113';matrix['!ref']='A1:M1003';calc['!ref']='A1:D101';data['!cols']=[{wch:3},{wch:8},{wch:25},{wch:20},...Array.from({length:12},()=>({wch:18}))];matrix['!cols']=Array.from({length:13},(_,index)=>({wch:index<2?24:19}));matrix['!autofilter']={ref:'A3:M1003'};
  XLSX.utils.book_append_sheet(book,data,'Datos');XLSX.utils.book_append_sheet(book,matrix,'Matriz');XLSX.utils.book_append_sheet(book,calc,'Calculos');
- book.Workbook={CalcPr:{calcMode:'auto',fullCalcOnLoad:true,forceFullCalc:true}} as typeof book.Workbook;book.Props={Title:'Recompensas: meta individual y horas manuales',Author:'Astrea Suite'};return book;
+ const issued=new Date();
+ const stamp=XLSX.utils.aoa_to_sheet([['Generado por',PLATFORM],['Sección','Recompensas'],['Emisión',reportDate(issued)]]);
+ stamp['!cols']=[{wch:20},{wch:60}];
+ XLSX.utils.book_append_sheet(book,stamp,'Firma de la plataforma');
+ book.Workbook={CalcPr:{calcMode:'auto',fullCalcOnLoad:true,forceFullCalc:true}} as typeof book.Workbook;book.Props={Title:'Recompensas · Meta individual y horas manuales',Author:PLATFORM,CreatedDate:issued};return book;
 }

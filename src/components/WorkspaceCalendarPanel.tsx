@@ -9,6 +9,7 @@ import {
   saveWorkspaceCalendar,
 } from '../lib/workspaceCalendarConfig';
 import { saveWorkspaceEventToFirestore } from '../lib/firebase';
+import {usePageReport} from './PageReports';
 const local = (value: Date) =>
   new Date(value.getTime() - value.getTimezoneOffset() * 60000)
     .toISOString()
@@ -68,6 +69,18 @@ export function WorkspaceCalendarPanel({
     mounted = useRef(true);
   const selected = calendars.find((row) => row.id === calendarId),
     canWrite = !!selected && ['owner', 'writer'].includes(selected.accessRole);
+  usePageReport(() => ({
+    title:'Google Workspace · Calendario',demo:false,
+    filters:['Últimos 7 y próximos 90 días','Hora de Bogotá'],
+    metrics:[{label:'Eventos leídos',value:events.length},
+      {label:'De día completo',value:events.filter(e=>e.start.date).length}],
+    charts:[{title:'Eventos por modalidad',points:[['Día completo',events.filter(e=>e.start.date).length],
+      ['Con horario',events.filter(e=>e.start.dateTime).length]]}],
+    tables:[{title:'Agenda del calendario seleccionado',columns:['N.º','Inicio','Día completo'],
+      rows:events.map((e,i)=>[i+1,calendarEventDate(e),e.start.date?'Sí':'No'])}],
+    note:'Lectura del '+new Date(synced).toLocaleString('es-CO',{timeZone:'America/Bogota'})+'.'
+      +(limited?' Google devolvió una lista parcial.':'')+(error?' La última actualización falló.':''),
+  }), !!account && !!selected && !!synced && !loading);
   useEffect(() => {
     mounted.current = true;
     return () => {

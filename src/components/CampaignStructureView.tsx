@@ -1,4 +1,5 @@
 import { EditRecordButton,DemoEditing } from './common/EditRecordButton';
+import {usePageReport} from './PageReports';
 import {saveDemoTask,saveDemoEntity,saveDemoExecutive} from '../lib/demoWorkspace';
 import { FormSaveStatus, useFirestoreForm } from './FormSaveStatus';
 import { persistEntity, saveCommitteeTask, saveCoordinationToFirestore, subscribeToCollection } from '../lib/firebase';
@@ -145,6 +146,25 @@ export const CampaignStructureView: React.FC<CampaignStructureViewProps> = ({
   const totalTasks = coordinations.reduce((acc, c) => acc + c.committees.reduce((t, cm) => t + cm.tasksCount, 0), 0);
   const totalCompletedTasks = coordinations.reduce((acc, c) => acc + c.committees.reduce((t, cm) => t + cm.completedTasksCount, 0), 0);
   const overallProgress = totalTasks > 0 ? Math.round((totalCompletedTasks / totalTasks) * 100) : 0;
+
+  usePageReport(()=>{
+    const groups=filteredCoordinations.filter(c=>c.tenantId===currentTenant.tenantId);
+    const committees=groups.flatMap(c=>c.committees.map(cm=>[cm.name,c.title,cm.leadPerson||'Sin asignar',cm.status,
+      cm.tasksCount,cm.completedTasksCount,cm.tasksCount?Math.round(100*cm.completedTasksCount/cm.tasksCount):null]));
+    const progress=groups.map(c=>({name:c.title,person:c.coordinatorName,count:c.committees.length,
+      tasks:c.committees.reduce((sum,cm)=>sum+cm.tasksCount,0),done:c.committees.reduce((sum,cm)=>sum+cm.completedTasksCount,0)}));
+    const tasks=progress.reduce((sum,c)=>sum+c.tasks,0),done=progress.reduce((sum,c)=>sum+c.done,0);
+    return {
+      title:'Equipo y comités',
+      filters:[selectedCoordId==='all'?'Todas las coordinaciones':groups[0]?.title||'Coordinación seleccionada',...(searchQuery?['Búsqueda activa']:[])],
+      metrics:[{label:'Coordinaciones',value:groups.length},{label:'Comités',value:committees.length},
+        {label:'Tareas',value:tasks},{label:'Completadas',value:done},{label:'Avance',value:tasks?Math.round(100*done/tasks)+' %':'Sin tareas'}],
+      charts:[{title:'Tareas completadas por coordinación',points:progress.map(c=>[c.name,c.done])}],
+      tables:[{title:'Coordinaciones',columns:['Coordinación','Responsable','Comités','Tareas','Completadas'],
+        rows:progress.map(c=>[c.name,c.person,c.count,c.tasks,c.done])},
+        {title:'Comités',columns:['Comité','Coordinación','Responsable','Estado','Tareas','Completadas','Avance (%)'],rows:committees}],
+    };
+  });
 
   useEffect(() => {
     if(demoWorkspace){const data=(demoWorkspace.bundle.coordinations[0] as any)?.presentationTeam;

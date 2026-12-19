@@ -9,6 +9,7 @@ import {
 } from '../../lib/surveyAnalytics';
 import {SurveyCharts} from './SurveyCharts';
 import {SurveyFollowUp} from './SurveyFollowUp';
+import {usePageReport} from '../PageReports';
 import {SATISFACTION} from '../../lib/surveyFollowUp';
 import './survey-dashboard.css';
 
@@ -178,6 +179,7 @@ export function SurveyDashboard({survey,organization,responses,busy,onToggleExcl
   const [filters,setFilters]=useState<Segments>(ALL_SEGMENTS);
   const base=useMemo(()=>prepareSurvey(survey.definition,responses,survey.excludedIds),[survey.definition,responses,survey.excludedIds]);
   const result=useMemo(()=>analyzeSurvey(base,filters),[base,filters]);
+  usePageReport(()=>result.count&&!busy?{title:survey.title,organization,demo:false,tables:[],survey:{base,result}}:null,true,20);
   if(!base.received)return <p className="manager-notice">Aún no hay respuestas para esta encuesta.</p>;
   return <div className="manager-dashboard survey-dashboard">
     <Filters base={base} result={result} filters={filters} change={setFilters}/>
