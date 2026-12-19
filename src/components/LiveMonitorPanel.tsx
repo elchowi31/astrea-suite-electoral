@@ -1,3 +1,5 @@
+import {usePageReport} from './PageReports';
+import {routeDateTime} from '../lib/routePresentation';
 import React,{useEffect,useMemo,useState} from 'react';
 import {subscribeToCollection} from '../lib/firebase';
 import type {UserProfile} from '../types';
@@ -27,6 +29,18 @@ export function LiveMonitorPanel({tenantId,routes,members,onOpenRoute}:{tenantId
   useEffect(()=>{setSamples([]);if(!focused?.routeId)return;return subscribeToCollection<RouteSample>('puntos_recorrido',setSamples,[],tenantId,{field:'routeId',value:focused.routeId});},[tenantId,focused?.routeId]);
   const trace=useMemo(()=>recordedTrackLayers(focused?routeOf(focused.routeId):undefined,samples),[focused?.routeId,routes,samples]);
   const counts=visible.reduce((sum,item)=>{sum[liveStatus(item,now)]++;return sum;},{'en-vivo':0,'en-reposo':0,'demorado':0,'sin-senal':0} as Record<LiveStatus,number>);
+  usePageReport(()=>{
+    const rows=visible.filter(p=>p.tenantId===tenantId);
+    if(!rows.length&&!alerts.length)return null;
+    const currentAlerts=alerts.filter(a=>routeOf(a.routeId)?.tenantId===tenantId);
+    return {title:'Monitoreo en vivo',
+      metrics:[{label:'Reportes visibles',value:rows.length},{label:'Alertas',value:currentAlerts.length}],
+      tables:[
+        {title:'Estado de la señal',columns:['N.º','Estado','Última posición','Precisión (m)'],
+          rows:rows.map((p,i)=>[i+1,label[liveStatus(p,now)],routeDateTime(p.capturedAtMillis,true),Math.round(p.accuracy)])},
+        {title:'Alertas de seguimiento',columns:['N.º','Estado'],rows:currentAlerts.map((a,i)=>[i+1,a.reason==='sin-datos'?'Sin datos':'Sin señal'])},
+      ],note:'Se incluyen los recorridos en curso y los reportes de las últimas 12 horas.'};
+  });
   return <section aria-label="Monitoreo en vivo" className="space-y-3 rounded-2xl border border-cyan-800 bg-slate-900 p-4">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-bold text-white">Monitoreo en vivo</h3>
       <p className="text-xs text-slate-400"><span className="text-emerald-300">{counts['en-vivo']} en movimiento</span> · {counts['en-reposo']} en reposo · <span className="text-amber-300">{counts.demorado} demorados</span> · <span className="text-rose-300">{counts['sin-senal']} sin señal</span> · se actualiza solo</p></div>

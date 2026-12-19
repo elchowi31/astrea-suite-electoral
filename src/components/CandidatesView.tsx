@@ -1,4 +1,5 @@
 import { EditRecordButton } from './common/EditRecordButton';
+import {usePageReport} from './PageReports';
 import { createRecordId } from '../lib/recordIds';
 import { FormSaveStatus, useFirestoreForm } from './FormSaveStatus';
 import React, { useState, useEffect } from 'react';
@@ -118,6 +119,26 @@ export const CandidatesView: React.FC<CandidatesViewProps> = ({
       (c.veredaOrBarrio && c.veredaOrBarrio.toLowerCase().includes(search.toLowerCase()));
     const matchesLevel = selectedLevel === 'TODOS' || c.electoralLevel === selectedLevel;
     return matchesSearch && matchesLevel;
+  });
+
+  usePageReport(() => {
+    const counts = new Map<string,number>();
+    for(const c of filteredCandidates){
+      const level=c.electoralLevel || c.chamber;
+      counts.set(level,(counts.get(level) || 0)+1);
+    }
+    return {
+      title:'Candidaturas',
+      filters:[scope.scopeTitle,selectedLevel==='TODOS'?'Todos los niveles':selectedLevel,...(search?['Búsqueda activa']:[])],
+      metrics:[
+        {label:'Candidaturas visibles',value:filteredCandidates.length},
+        {label:'Con meta de votos',value:filteredCandidates.filter(c=>(c.voteTarget??0)>0).length},
+        {label:'Municipios',value:new Set(filteredCandidates.map(c=>c.municipality).filter(Boolean)).size},
+      ],
+      charts:[{title:'Candidaturas por nivel',points:Array.from(counts)}],
+      tables:[{title:'Candidaturas del segmento',columns:['Candidatura','Nivel','Departamento','Municipio','Meta de votos','Sondeo (%)'],
+        rows:filteredCandidates.map(c=>[c.fullName,c.electoralLevel || c.chamber,c.department,c.municipality,c.voteTarget || null,c.pollingPercentage])}],
+    };
   });
 
   const handleDepartmentChange = (newDept: string) => {

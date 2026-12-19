@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useOperations } from './operations/OperationsContext';
+import {usePageReport} from './PageReports';
 import { operationalExecutive } from '../lib/operationalExecutive';
 import { authenticatedFetch, saveAiAnalysisToFirestore } from '../lib/firebase';
 import {
@@ -32,6 +33,25 @@ export function OperationalExecutivePlan() {
     setAnalysis(null);
     setError('');
   }, [source.tenant.tenantId, source.user?.uid, report.mode]);
+  usePageReport(() => {
+    if(source.loading||source.error)return null;
+    const {metrics,priorities,requestRows,forecast}=report;
+    return {
+      title:'Resumen ejecutivo y plan de acción',
+      metrics:[
+        {label:'Solicitudes por decidir',value:metrics.pendingRequests},{label:'Atención en 72 horas',value:metrics.urgentRequests},
+        {label:'Saldo tras compromisos (COP)',value:metrics.afterCommitments},{label:'Gastos sin número de soporte',value:metrics.missingSupport},
+      ],
+      charts:[{title:'Solicitudes por estado',points:requestRows.map(r=>[r.name,r.value])}],
+      tables:[
+        {title:'Solicitudes por estado',columns:['Estado','Cantidad'],rows:requestRows.map(r=>[r.name,r.value])},
+        {title:'Plan de acción',columns:['Prioridad','Acción','Responsable sugerido','Plazo propuesto'],
+          rows:priorities.map(r=>['P'+r.priority,r.title,r.owner,r.deadline])},
+        {title:'Control de prioridades',columns:['Acción','Evidencia','Indicador'],rows:priorities.map(r=>[r.title,r.evidence,r.indicator])},
+      ],
+      note:forecast?'Gasto estimado de caja en siete días · '+money(forecast.sevenDayCashCost)+'. El escenario supone que no cambian los gastos ni se reciben ingresos.':undefined,
+    };
+  },true,20);
   return (
     <section className="space-y-4" aria-label="Plan ejecutivo basado en datos">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

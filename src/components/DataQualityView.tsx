@@ -1,4 +1,7 @@
 import {OperationMetricsPanel} from './OperationMetricsPanel';
+import {usePageReport} from './PageReports';
+import {operationMetricsSummary} from '../lib/operationMetrics';
+import {MODULE_LABELS,type ActiveTab} from '../lib/moduleNavigation';
 import React,{useMemo,useState} from 'react';
 import type {GrassrootsVoter,UserProfile} from '../types';
 import {inspectDataQuality,consentPatch,type ConsentChannel} from '../lib/dataQuality';
@@ -16,6 +19,28 @@ export function DataQualityView({tenantId,user,voters,readOnly=false}:{key?:Reac
  const matching=voters.filter(v=>v.tenantId===tenantId&&(!search||[v.fullName,v.documentNumber].some(value=>String(value||'').toLocaleLowerCase('es').includes(search.toLocaleLowerCase('es')))));
  const pages=Math.max(1,Math.ceil(matching.length/30));
  const [backup,setBackup]=useState<OperationalBackup|null>(null),[preview,setPreview]=useState<ReturnType<typeof planOperationalRestore>|null>(null);
+ usePageReport(()=>{
+   const filtered=search?inspectDataQuality(matching,tenantId):quality;
+   const session=operationMetricsSummary();
+   return {
+     title:'Calidad de datos y recuperación',
+     filters:[search?'Fichas que coinciden con la búsqueda':'Todas las fichas de la organización'],
+     metrics:[{label:'Fichas',value:matching.length},{label:'Sin autorización activa',value:filtered.missingConsent},
+       {label:'Sin identificación',value:filtered.missingIdentity},{label:'Territorio incompleto',value:filtered.missingTerritory}],
+     charts:[{title:'Fichas por alerta de calidad',points:[['Sin autorización activa',filtered.missingConsent],
+       ['Sin identificación',filtered.missingIdentity],['Territorio incompleto',filtered.missingTerritory]]}],
+     tables:[
+       {title:'Revisión de las fichas seleccionadas',columns:['Control','Cantidad'],rows:[
+         ['Documentos con coincidencias',filtered.duplicates.length],['Fichas con autorización registrada',matching.length-filtered.missingConsent],
+         ['Sin autorización activa',filtered.missingConsent],['Sin identificación',filtered.missingIdentity],
+         ['Territorio incompleto',filtered.missingTerritory]]},
+       ...(backup&&preview?[{title:'Vista previa de recuperación',columns:['Estado','Registros'],
+         rows:[['Faltantes',preview.missing.length],['Existentes',preview.existing.length],['Excluidos',preview.blocked.length]]}]:[]),
+       ...(session.samples?[{title:'Guardados de la sesión',columns:['Módulo','Completados','Errores','Mediana (ms)','P95 (ms)'],
+         rows:session.modules.map(m=>[MODULE_LABELS[m.module as ActiveTab]||'Otro',m.completed,m.errors,m.medianMs,m.p95Ms])}]:[]),
+     ],
+   };
+ },['AdminTenant','AdminGlobal'].includes(user.role)&&!selected);
  usePageBack('Calidad de datos',()=>{setSelected(null);setEvidence('');},!!selected,20,busy);
  async function run(action:()=>Promise<void>){setBusy(true);setError('');setMessage('');try{if(!allowed)throw new Error('Se requiere administración de la organización y datos reales.');await action();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  function open(row:GrassrootsVoter){setSelected(row);setEvidence('');setChannels([]);setAccepted(false);setConfirmed(false);}

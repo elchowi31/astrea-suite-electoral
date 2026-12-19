@@ -3,6 +3,7 @@ import type {UserProfile} from '../types';
 import {witnessAssignmentId,parseActaLines,consolidateReviewedActas,type WitnessAssignment,type ElectoralEvidence} from '../lib/electoralEvidence';
 import {canCoordinateEvidence,subscribeEvidence,saveWitnessAssignment,saveElectoralEvidence,reviewElectoralEvidence,saveElectoralIncident} from '../lib/electoralEvidenceStore';
 import {usePageBack} from './PageNavigation';
+import {usePageReport} from './PageReports';
 const input='min-h-11 w-full rounded-lg border border-slate-600 bg-slate-950 p-2 text-sm text-white';
 const button='min-h-11 rounded-lg border border-cyan-700 bg-cyan-950 px-4 py-2 text-sm text-cyan-100 disabled:opacity-40';
 async function photoData(file:File){
@@ -18,6 +19,32 @@ export function ElectoralEvidenceView({tenantId,user,users,readOnly=false}:{key?
  usePageBack('Testigos y actas',()=>setForm(false),form,20,busy);
  const totals=useMemo(()=>consolidateReviewedActas(reports,tenantId),[reports,tenantId]);
  const assignment=assignments.find(a=>a.id===selected),existing=reports.find(r=>r.assignmentId===selected);
+ usePageReport(()=>{
+   if(readOnly||error||form)return null;
+   const visible=(r:{tenantId:string;assignedUid:string;assignmentId:string})=>r.tenantId===tenantId
+     && (manager||r.assignedUid===user.uid) && (!selected||r.assignmentId===selected);
+   const desks=assignments.filter(a=>a.tenantId===tenantId&&(manager||a.assignedUid===user.uid)&&(!selected||a.id===selected));
+   const records=reports.filter(visible),counts=consolidateReviewedActas(records,tenantId);
+   const status=new Map(records.map(r=>[r.assignmentId,r.status]));
+   const alerts=incidents.filter(visible);
+   const byDesk=new Map<string,number>();
+   for(const i of alerts)byDesk.set(i.assignmentId,(byDesk.get(i.assignmentId)||0)+1);
+   return {
+     title:'Testigos y actas',
+     filters:desks.length===1&&selected?[desks[0].municipality,desks[0].pollingStation,'Mesa '+desks[0].tableNumber,desks[0].contest]:[],
+     metrics:[
+       {label:'Mesas asignadas',value:desks.length},{label:'Actas por revisar',value:records.filter(r=>r.status==='En revisión').length},
+       {label:'Actas revisadas',value:counts.reviewed},{label:'Incidencias',value:alerts.length},
+     ],
+     tables:[
+       {title:'Seguimiento de mesas',columns:['Municipio','Puesto','Mesa','Elección','Estado','Incidencias'],
+         rows:desks.map(a=>[a.municipality,a.pollingStation,a.tableNumber,a.contest,status.get(a.id)||'Sin captura',byDesk.get(a.id)||0])},
+       {title:'Consolidado de actas revisadas',columns:['Elección','Nombre','Cantidad'],rows:counts.totals.map(r=>[r.contest,r.label,r.votes])},
+     ],
+     note:'Consolidado interno de las actas revisadas en la selección. No sustituye los resultados oficiales.'+
+       (counts.invalid?' Evidencias inválidas o repetidas excluidas · '+counts.invalid:''),
+   };
+ });
  const captureDirty=Boolean(existing&&(photo!==existing.photo||notes!==existing.notes||results!==existing.results.map(r=>`${r.label};${r.votes}`).join('\n')));
  async function run(action:()=>Promise<void>){setBusy(true);setError('');setMessage('');try{if(!editable)throw new Error('Seleccione una cuenta con permiso y datos reales.');await action();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  function choose(id:string){setSelected(id);const previous=reports.find(r=>r.assignmentId===id);setPhoto(previous?.photo||'');setNotes(previous?.notes||'');setResults(previous?.results.map(r=>`${r.label};${r.votes}`).join('\n')||'');setIncident('');}

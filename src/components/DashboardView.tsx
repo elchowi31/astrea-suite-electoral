@@ -1,4 +1,5 @@
 import {WorkspaceTools} from './WorkspaceTools';
+import {usePageReport,type PageReport} from './PageReports';
 import React, { useMemo, useState } from 'react';
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { ArrowUpRight, BarChart3, CheckCheck, ChevronDown, CircleHelp, FileText, FilterX, Printer, ShieldCheck, Truck, Users } from 'lucide-react';
@@ -45,6 +46,37 @@ export function DashboardView({onNavigateTab,dataControls}:{onNavigateTab:(tab:A
     {title:'Costo / confirmado',value:money(model.unitCost,true),detail:'Gastos registrados / fichas verificadas',icon:FileText,color:'#60a5fa',progress:model.spent?model.paid/model.spent*100:null,progressLabel:'Gastos pagados / registrados',tab:'finances'},
     {title:'Litografía',value:money(model.printCost,true),detail:'Material impreso y camisetas',icon:Printer,color:FINANCIAL_COLORS[PRINT_CATEGORY],progress:model.spent?model.printCost/model.spent*100:null,progressLabel:'Participación en el gasto',tab:'finances'},
   ];
+  usePageReport(():PageReport=>{
+    const groups=(title:string,column:string,rows:Row[])=>({title,columns:[column,'Cantidad'],rows:rows.map(r=>[r.name,r.value])});
+    return {
+      title:'Tablero principal',
+      filters:[selectedMunicipality||'Todos los municipios',eligibleLeaders.find(l=>l.id===selectedLeader)?.fullName||'Todos los líderes','Tendencia de los últimos '+days+' días'],
+      note:'Los confirmados son fichas verificadas. El período solo afecta la tendencia. Se excluyeron '+model.duplicates+' duplicados.'+
+        (operationalUnavailable?' Los datos de operación no están disponibles.':''),
+      metrics:[
+        {label:'Registros únicos',value:model.registered},{label:'Confirmados',value:model.confirmed,detail:'Meta de líderes · '+(model.target||'Sin definir')},
+        {label:'Por verificar',value:model.pending},{label:'Conversión',value:rate(model.conversion)},
+        {label:'Cobertura de transporte',value:operationalUnavailable?'Sin datos':rate(model.coverage)},
+        {label:'Costo por confirmado (COP)',value:model.unitCost??'Sin base'},
+        {label:'Gasto registrado (COP)',value:model.spent},{label:'Litografía (COP)',value:model.printCost},
+      ],
+      charts:[{title:'Avance del registro',points:model.funnel.map(r=>[r.name,r.value])},
+        {title:'Gasto registrado por rubro (COP)',points:model.categories.map(r=>[r.name,r.value])}],
+      tables:[
+        {title:'Avance territorial',columns:['Territorio','Registrados','Confirmados','Meta'],rows:model.territoryRows.map(r=>[r.name,r.registered,r.value,r.target||null])},
+        {title:'Avance por líder',columns:['Líder','Registrados','Confirmados','Meta'],rows:model.leaderRows.map(r=>[r.name,r.registered,r.value,r.target||null])},
+        groups('Embudo electoral','Etapa',model.funnel),
+        {title:'Gastos por rubro',columns:['Rubro','Importe (COP)'],rows:model.categories.map(r=>[r.name,r.value])},
+        {title:'Presupuesto y ejecución',columns:['Concepto','Importe (COP)'],rows:[['Asignado a líderes',model.budget],['Gasto directo registrado',model.directSpent]]},
+        {title:'Litografía por estado',columns:['Estado','Importe (COP)'],rows:model.printRows.map(r=>[r.name,r.value])},
+        ...(!operationalUnavailable?[
+          groups('Jornadas','Estado',model.eventRows),groups('Solicitudes','Estado',model.requestRows),
+          {title:'Transporte de ida',columns:['Solicitados','Reservados','Pendientes'],rows:[[model.demand,model.reserved,model.shortage]]},
+        ]:[]),
+        {title:'Tendencia por fecha de alta',columns:['Fecha','Registrados','Verificados hoy'],rows:model.daily.map(r=>[r.date,r.registered,r.confirmed])},
+      ],
+    };
+  });
   const pageCount=Math.max(1,Math.ceil(model.territoryRows.length/6)),page=Math.min(territoryPage,pageCount-1);
   const teamCount=Math.max(1,Math.ceil(model.leaderRows.length/6)),team=Math.min(teamPage,teamCount-1);
   const pages=(current:number,count:number,set:(n:number)=>void)=><div className="manager-pages"><button type="button" disabled={current===0} onClick={()=>set(current-1)}>Anterior</button><span>{current+1} / {count}</span><button type="button" disabled={current+1>=count} onClick={()=>set(current+1)}>Siguiente</button></div>;

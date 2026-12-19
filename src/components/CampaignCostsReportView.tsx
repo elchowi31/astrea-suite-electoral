@@ -1,4 +1,6 @@
 import {WorkspaceTools} from './WorkspaceTools';
+import {usePageReport,type PageReport} from './PageReports';
+import {expenseReport,leaderBudget} from '../lib/financePageReport';
 import { createRecordId } from '../lib/recordIds';
 import {EditRecordButton} from './common/EditRecordButton';
 import { FormSaveStatus, useFirestoreForm } from './FormSaveStatus';
@@ -305,6 +307,34 @@ export const CampaignCostsReportView: React.FC<CampaignCostsReportViewProps> = (
   };
 
   // Number formatter
+  const estimates=(leader:Leader)=>({
+    estRefrigerios:Math.round(leader.voteTarget*0.4),
+    estFuel:Math.round(leader.activistsCount*3.5),
+    estVehicles:Math.max(1,Math.ceil(leader.voteTarget/80)),
+  });
+  usePageReport(():PageReport|null=>{
+    if(showExpenseModal)return null;
+    if(activeSubTab==='gastos_list'){
+      const filters=[selectedPhase==='TODAS'?'':selectedPhase,selectedRubro==='TODOS'?'':selectedRubro,
+        selectedStatus==='TODOS'?'':selectedStatus,searchQuery?'Búsqueda activa':''].filter(Boolean);
+      return expenseReport('Control de gastos · Registro detallado',filteredExpenses,currentTenant.tenantId,filters);
+    }
+    if(activeSubTab!=='leaders_needs')return null;
+    const needs=tenantLeaders.map(l=>({...estimates(l),leader:l}));
+    return {
+      title:'Necesidades por líder y territorio',
+      metrics:[{label:'Líderes',value:needs.length},{label:'Refrigerios estimados',value:needs.reduce((s,n)=>s+n.estRefrigerios,0)},
+        {label:'Combustible estimado (gal)',value:needs.reduce((s,n)=>s+n.estFuel,0)},{label:'Vehículos estimados',value:needs.reduce((s,n)=>s+n.estVehicles,0)}],
+      charts:[{title:'Refrigerios estimados por líder',points:needs.map(n=>[n.leader.fullName,n.estRefrigerios])}],
+      tables:[
+        {title:'Necesidades estimadas',columns:['Líder','Territorio','Refrigerios','Galones','Vehículos'],
+          rows:needs.map(n=>[n.leader.fullName,[n.leader.municipality,n.leader.veredaOrBarrio||n.leader.zoneOrDistrict].filter(Boolean).join(' · '),n.estRefrigerios,n.estFuel,n.estVehicles])},
+        {title:'Recursos y metas',columns:['Líder','Meta','Compromisos declarados','Asignación registrada (COP)','Estado'],
+          rows:tenantLeaders.map(l=>[l.fullName,l.voteTarget,l.votesCommitted,leaderBudget(l),l.status])},
+      ],
+      note:'Las cantidades se estiman con el 40 % de la meta, 3,5 galones por activista y un vehículo por cada 80 de la meta, con mínimo uno. Solo se muestran asignaciones presupuestales registradas.',
+    };
+  });
   const formatCOP = (val: number) => `$${val.toLocaleString('es-CO')} COP`;
 
   return (
@@ -574,9 +604,8 @@ export const CampaignCostsReportView: React.FC<CampaignCostsReportViewProps> = (
                 </thead>
                 <tbody className="divide-y divide-slate-800/60">
                   {tenantLeaders.map((leader, idx) => {
-                    const estRefrigerios = Math.round(leader.voteTarget * 0.4);
-                    const estFuel = Math.round(leader.activistsCount * 3.5);
-                    const estVehicles = Math.max(1, Math.ceil(leader.voteTarget / 80));
+                    const {estRefrigerios,estFuel,estVehicles}=estimates(leader);
+                    const budget=leaderBudget(leader);
 
                     return (
                       <tr key={leader.id} className="hover:bg-slate-800/40 transition">
@@ -607,7 +636,7 @@ export const CampaignCostsReportView: React.FC<CampaignCostsReportViewProps> = (
                         </td>
 
                         <td className="py-3.5 px-4 font-mono font-bold text-emerald-400">
-                          {formatCOP(leader.budgetAllocated || 1800000)}
+                          {budget===null?'Sin asignación':formatCOP(budget)}
                         </td>
 
                         <td className="py-3.5 px-4 text-center">

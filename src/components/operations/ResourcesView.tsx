@@ -1,3 +1,5 @@
+import {usePageReport} from '../PageReports';
+import {eventsReport,requestsReport} from '../../lib/logisticsReports';
 import {filterRequests} from '../../lib/requestFilters';
 import {requestReference} from '../../lib/requestReference';
 import {RequestAgentPanel} from './RequestAgentPanel';
@@ -35,6 +37,14 @@ export function ResourcesView({onSwitchAccount,onUseRealData}:{onSwitchAccount?:
   const municipalities=[...new Set(tenantRequests.map(r=>r.municipality).filter(Boolean))].sort();
   const activeFilters=[resourceFilter,municipalityFilter,placeFilter,fromFilter,toFilter,status,eventFilter,leaderFilter,requestSearch].filter(Boolean).length;
   useEffect(()=>setPage(0),[filtered.length]);
+  usePageReport(()=>{
+    const id=data.tenant.tenantId;
+    if(tab==='events')return eventsReport(id,data.events,tenantRequests);
+    return requestsReport(id,filtered,data.events,[
+      resourceFilter,municipalityFilter,status,placeFilter&&'Lugar seleccionado',leaderFilter&&'Líder seleccionado',
+      eventFilter&&'Jornada seleccionada',requestSearch&&'Búsqueda aplicada',fromFilter&&'Desde '+fromFilter,toFilter&&'Hasta '+toFilter,
+    ].filter(Boolean));
+  },!request&&!event&&!channelsOpen&&!data.loading);
   return <div className="module-view operations-module" aria-label="Solicitudes y jornadas"><h1 className="sr-only">Solicitudes y jornadas</h1>
     <WorkspaceTools>
       <button type="button" className="compact-button" aria-haspopup="dialog" aria-expanded={channelsOpen} onClick={()=>setChannelsOpen(true)}>Canales</button>

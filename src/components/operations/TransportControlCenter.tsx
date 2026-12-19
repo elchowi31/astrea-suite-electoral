@@ -1,3 +1,5 @@
+import {usePageReport} from '../PageReports';
+import {transportReport,type FleetSelection} from '../../lib/logisticsReports';
 import {WorkspaceTools} from '../WorkspaceTools';
 import React,{useState} from 'react';
 import { Bar,BarChart,CartesianGrid,Legend,ResponsiveContainer,Tooltip,XAxis,YAxis } from 'recharts';
@@ -10,7 +12,7 @@ import { TransportReconciliation } from './TransportReconciliation';
 import { Field,Metric,OperationsNotice,Panel,Status,button,input,integer,secondary,tooltipStyle } from './OperationsUI';
 
 const toLocal=(iso:string)=>{const d=new Date(iso);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
-export function TransportControlCenter(){
+export function TransportControlCenter({fleet}:{fleet:FleetSelection}){
   const [planilla,setPlanilla]=useState<TransportTrip|null>(null);
   const data=useOperations();const {saveTrip,saveRequest,editable}=useOperationsActions();const manager=canCoordinate(data.user);const [eventId,setEventId]=useState('');const [direction,setDirection]=useState<'Ida'|'Regreso'>('Ida');const [proposal,setProposal]=useState<ReturnType<typeof suggestTransport>|null>(null);const [editing,setEditing]=useState<TransportTrip|null>(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [success,setSuccess]=useState('');
   const event=data.events.find(e=>e.id===eventId)||data.events.find(e=>!['Cancelado','Finalizado'].includes(e.status))||data.events[0];
@@ -21,6 +23,7 @@ export function TransportControlCenter(){
   const requested=needs.reduce((n,r)=>n+r.quantity,0),reserved=needs.reduce((n,r)=>n+r.reservedPassengers,0),arrived=needs.reduce((n,r)=>n+r.arrivedPassengers,0);
   const run=async(fn:()=>Promise<void>)=>{setBusy(true);setError('');setSuccess('');try{if(!editable||!data.user)throw new Error('Seleccione «Usar datos reales» para guardar.');await fn();setSuccess('Guardado y verificado en Firestore.');}catch(error){setError((error as Error).message);}finally{setBusy(false);}};
   const draft=(vehicleId='',allocations:TransportTrip['allocations']=[])=>({id:`${data.tenant.tenantId}--viaje-${crypto.randomUUID()}`,tenantId:data.tenant.tenantId,eventId:event!.id,vehicleId,startAt:event!.startAt,endAt:event!.endAt,origin:event!.municipality,destination:event!.destination,status:'Programado' as const,allocations,notes:'',createdBy:data.user!.uid,createdAt:new Date().toISOString()});
+  usePageReport(()=>transportReport(data.tenant.tenantId,fleet,event,direction,needs,trips,available),!editing&&!planilla);
   const chart=needs.map(r=>({name:data.leaders.find(l=>l.id===r.leaderId)?.fullName||data.candidates.find(c=>c.id===r.candidateId)?.fullName||r.description,SinCupo:Math.max(0,r.quantity-r.reservedPassengers),Asignados:Math.max(0,r.reservedPassengers-r.arrivedPassengers),Llegadas:r.arrivedPassengers}));
   return <div className="module-view operations-module" aria-label="Centro de control de transporte"><h1 className="sr-only">Transporte y cupos</h1><WorkspaceTools><Field label="Jornada de transporte"><select className={input} value={event?.id||''} onChange={e=>{setEventId(e.target.value);setProposal(null);setEditing(null);setPlanilla(null);}}>{!data.events.length&&<option value="">Cree una jornada en Solicitudes y jornadas</option>}{data.events.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></Field></WorkspaceTools><OperationsNotice/>
     {error&&<p role="alert" className="rounded-xl bg-rose-500/10 p-3 text-sm text-rose-300">{error}</p>}{success&&<p role="status" className="rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-300">{success}</p>}

@@ -1,4 +1,6 @@
 import {WorkspaceTools} from './WorkspaceTools';
+import {usePageReport,type PageReport} from './PageReports';
+import {expenseReport,financialTimeline} from '../lib/financePageReport';
 import {summarizeFinances} from '../lib/financialSummary';
 import { ServiceCostsDashboard } from './ServiceCostsDashboard';
 import {BudgetSettingsButton,CampaignPlanningPanel} from './CampaignPlanningPanel';
@@ -306,25 +308,54 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
   }, [tenantContributions]);
 
   // Data for Timeline AreaChart
-  const chartDataTimeline = useMemo(() => {
-    const fechasMap = new Map<string, { fecha: string; aportes: number; gastos: number }>();
-    
-    tenantContributions.forEach(c => {
-      const f = c.date || '2026-07-01';
-      const item = fechasMap.get(f) || { fecha: f, aportes: 0, gastos: 0 };
-      item.aportes += c.amount;
-      fechasMap.set(f, item);
-    });
+  const chartDataTimeline=useMemo(()=>financialTimeline(tenantExpenses,tenantContributions),[tenantExpenses,tenantContributions]);
 
-    tenantExpenses.forEach(e => {
-      const f = e.date || '2026-07-01';
-      const item = fechasMap.get(f) || { fecha: f, aportes: 0, gastos: 0 };
-      item.gastos += e.amount;
-      fechasMap.set(f, item);
-    });
-
-    return Array.from(fechasMap.values()).sort((a, b) => a.fecha.localeCompare(b.fecha));
-  }, [tenantContributions, tenantExpenses]);
+  const expenseFilters=[filterMuni!=='TODOS'?filterMuni:'',filterRubro!=='TODOS'?filterRubro:'',searchTerm?'Búsqueda activa':''].filter(Boolean);
+  usePageReport(():PageReport|null=>{
+    if(showExpenseModal||showDonorModal||activeTab==='service_costs')return null;
+    if(activeTab==='gastos')return expenseReport('Finanzas · Gastos',filteredExpenses,currentTenant.tenantId,expenseFilters);
+    if(activeTab==='aportantes'){
+      const contributions=summarizeFinances([],filteredContributions,currentTenant.tenantId);
+      return {
+        title:'Finanzas · Aportes',
+        filters:[...expenseFilters,filterDonorPerson!=='TODOS'?'Aportante seleccionado':'',filterContributionType!=='TODOS'?filterContributionType:'',filterCneStatus!=='TODOS'?filterCneStatus:''].filter(Boolean),
+        metrics:[{label:'Registros',value:filteredContributions.length},{label:'Aportes (COP)',value:contributions.registeredContributions},
+          {label:'Efectivo (COP)',value:contributions.cashIncome},{label:'Especie (COP)',value:contributions.inKindIncome}],
+        charts:[{title:'Modalidad de los aportes (COP)',points:[['Efectivo',contributions.cashIncome],['Especie',contributions.inKindIncome],['Sin clasificar',contributions.unknownContributionAmount]]}],
+        tables:[{title:'Aportes del segmento',columns:['Fecha','Municipio','Modalidad','Rubro','Estado','Valor (COP)'],
+          rows:filteredContributions.map(c=>[c.date||null,c.municipality||null,c.contributionType,c.rubroDestino,c.cneStatus,c.amount])}],
+        note:contributions.invalidRecords?'Los importes inválidos se excluyen de los totales.':undefined,
+      };
+    }
+    const budget={label:'Presupuesto (COP)',value:currentTenant.budgetCap??'Sin configurar'};
+    if(activeTab==='topes_cne'){
+      const supported=tenantExpenses.filter(e=>e.invoiceNumber).length;
+      const reported=tenantContributions.filter(c=>c.cneStatus==='Reportado Cuentas Claras').length;
+      return {
+        title:'Control documental y presupuesto',
+        metrics:[budget,{label:'Gastos con soporte',value:supported},{label:'Aportes reportados',value:reported}],
+        tables:[{title:'Control de registros',columns:['Control','Total','Cumplen','Pendientes'],
+          rows:[['Gastos con factura',tenantExpenses.length,supported,tenantExpenses.length-supported],
+            ['Aportes reportados en Cuentas Claras',tenantContributions.length,reported,tenantContributions.length-reported]]}],
+        note:'El presupuesto corresponde a la configuración de la organización. El estado de reporte de los aportes es el declarado en la plataforma.',
+      };
+    }
+    return {
+      title:'Finanzas · Gráficas y comparativas',
+      metrics:[budget,{label:'Aportes (COP)',value:totalAportes},{label:'Gastos (COP)',value:totalGastos},
+        {label:'Saldo monetario (COP)',value:saldoNeto},{label:'Saldo tras compromisos monetarios (COP)',value:ledger.afterCommitments}],
+      charts:[{title:'Gastos por rubro (COP)',points:chartDataRubros.map(r=>[r.rubroCompleto,r.Gastos])},
+        {title:'Aportes por modalidad (COP)',points:chartDataPieAportes.map(r=>[r.name,r.value])}],
+      tables:[
+        {title:'Comparativo por rubro en COP',columns:['Rubro','Aportes','Gastos','Diferencia'],rows:chartDataRubros.map(r=>[r.rubroCompleto,r.Aportes,r.Gastos,r.Diferencia])},
+        {title:'Modalidades de aporte',columns:['Modalidad','Importe (COP)'],rows:chartDataPieAportes.map(r=>[r.name,r.value])},
+        {title:'Estado de pago',columns:['Estado','Importe (COP)'],rows:[['Pagado',ledger.paid],['Aprobado por pagar',ledger.approved],['Pendiente de aprobación',ledger.pending]]},
+        {title:'Movimientos por fecha',columns:['Fecha','Aportes (COP)','Gastos (COP)'],rows:chartDataTimeline.map(r=>[r.fecha,r.aportes,r.gastos])},
+      ],
+      note:'Las comparativas abarcan el total visible de la organización. El saldo monetario excluye aportes y pagos en especie.'+
+        (ledger.invalidRecords||ledger.unknownExpenseStatuses||ledger.unknownContributionAmount?' Hay datos inválidos o sin clasificación pendientes de revisión.':''),
+    };
+  },activeTab!=='service_costs'||showExpenseModal||showDonorModal,30);
 
   // Handlers
   const handleSaveExpense = async (e: React.FormEvent) => {
@@ -611,7 +642,7 @@ export const FinancesView: React.FC<FinancesViewProps> = ({
       {/* ========================================================================= */}
       {/* TAB 1: DASHBOARD & COMPARATIVAS VISUALES CON RECHARTS */}
       {/* ========================================================================= */}
-      {activeTab === 'service_costs' && <ServiceCostsDashboard key={currentTenant.tenantId} expenses={filteredExpenses} leaders={operation.leaders} tenantId={currentTenant.tenantId}/>}
+      {activeTab === 'service_costs' && <ServiceCostsDashboard key={currentTenant.tenantId} filters={expenseFilters} expenses={filteredExpenses} leaders={operation.leaders} tenantId={currentTenant.tenantId}/>}
       {activeTab === 'dashboard' && (
         <div className="space-y-6">
           

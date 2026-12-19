@@ -1,4 +1,5 @@
 import {TrackingStatusPanel} from './RouteTrackingProvider';
+import {usePageReport} from './PageReports';
 import React, { useEffect, useState } from 'react';
 import { browserLocalPersistence, browserSessionPersistence, indexedDBLocalPersistence, onAuthStateChanged, setPersistence, signOut } from 'firebase/auth';
 import { clearIndexedDbPersistence, terminate, waitForPendingWrites } from 'firebase/firestore';
@@ -71,6 +72,17 @@ export function DevicePersistencePanel() {
   useEffect(()=>{let active=true;void offlineAppReadiness().then(value=>{if(active)setOfflineReady(value);}).catch(()=>{if(active)setOfflineReady('No se pudo confirmar la preparación sin internet. Vuelva a comprobar con conexión.');});return()=>{active=false;};},[]);
   useEffect(() => { void navigator.storage?.estimate?.().then(setUsage); const refresh=()=>void gpsPermission().then(state=>{setGps(state);setSeed(updateSeed({gps:state}));}).catch(error=>setMessage((error as Error).message));refresh();document.addEventListener('visibilitychange',refresh);return()=>document.removeEventListener('visibilitychange',refresh); },[]);
   const gpsText = { granted:'autorizado (no se volverá a preguntar)', denied:'bloqueado en el navegador', prompt:'pendiente de autorizar', unsupported:'no disponible en este navegador', unknown:'sin verificar' }[gps];
+  usePageReport(()=>({
+    title:'Mi dispositivo',demo:false,
+    metrics:[{label:'Datos locales',value:choice?.enabled?'Activados':'Desactivados'},
+      {label:'Espacio usado (MB)',value:usage?.usage===undefined?'Sin lectura':Number((usage.usage/1048576).toFixed(1))}],
+    tables:[{title:'Configuración actual',columns:['Comprobación','Valor actual'],rows:[
+      ['Conservación de sesión',choice?.enabled?'Entre aperturas':'Hasta el cierre'],
+      ['Almacenamiento protegido',choice?.persistent?'Concedido':'No concedido'],
+      ['Permiso de GPS',gpsText],['Recorrido activo',seed.activeRouteId?'Sí':'No'],
+      ['Preparación sin internet',offlineReady],
+    ]}],
+  }));
   return <section className="space-y-4 rounded-2xl border border-slate-700 bg-slate-900 p-6 text-slate-200"><h2 className="text-xl font-bold text-white">Mi dispositivo</h2><TrackingStatusPanel/>
     <p>Datos locales: {choice?.enabled ? 'activados' : 'desactivados'}. Sesión: {choice?.enabled ? 'conservada entre aperturas' : 'hasta cerrar esta sesión del navegador'}.</p>
     <div className="rounded-xl border border-slate-700 p-3"><p role="status" className="text-sm">{offlineReady}</p><p className="mt-2 text-xs text-slate-400">Antes de salir sin señal, inicie sesión, abra las listas que necesite y espere a que carguen. Las aprobaciones, reservas de cupos, servicios de Google e IA necesitan conexión.</p><button className={`${button} mt-2`} onClick={()=>void offlineAppReadiness().then(setOfflineReady).catch(()=>setOfflineReady('No se pudo comprobar. Revise la conexión.'))}>Comprobar preparación sin internet</button></div>

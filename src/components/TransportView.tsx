@@ -190,7 +190,7 @@ export const TransportView: React.FC<TransportViewProps> = ({
       
       {/* AUTHOR HEADER */}
 
-      <TransportControlCenter/>
+      <TransportControlCenter fleet={{vehicles:filteredVehicles,municipality:filterMuni,type:filterType}}/>
       {isTrackingAdministrator(currentUser)&&!readOnly&&<details className="rounded-2xl border border-slate-700 p-4"><summary className="cursor-pointer font-semibold">Ubicación y seguimiento de la flota</summary><FleetTrackingPanel key={currentTenant.tenantId} tenantId={currentTenant.tenantId} user={currentUser!} members={members} vehicles={scopedVehicles} /></details>}
       {!readOnly&&<ElectionTransportRoutes tenant={currentTenant} user={currentUser} vehicles={vehicles}/>}
 

@@ -5,6 +5,7 @@ import type {Candidate,Tenant,UserProfile} from '../../types';
 import {subscribeToCollection} from '../../lib/firebase';
 import {candidateRole,operatesSurveys,supervisesSurveys} from '../../lib/surveyAccess';
 import {usePageBack} from '../PageNavigation';
+import {usePageReport} from '../PageReports';
 import {deleteSurvey,newSurveyId,saveSurvey,subscribeSurveyResponses,subscribeSurveys,SURVEY_STATUS_LABELS,type StoredSurvey,type SurveyStatus} from '../../lib/surveyStore';
 import {SURVEY_TEMPLATES} from '../../lib/surveyTemplates';
 import type {SurveyDefinition,SurveyResponse} from '../../lib/surveys';
@@ -47,6 +48,12 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
   const back=()=>{setScreen({kind:'list'});setNotice('');};
   usePageBack('Encuestas y sondeos',back,screen.kind!=='list');
   const visible=useMemo(()=>surveys.filter(s=>(!global||!filter||s.tenantId===filter)&&(canOperate||s.status==='abierta')),[surveys,canOperate,global,filter]);
+  usePageReport(()=>({
+    title:'Encuestas y sondeos',demo:false,organization:global&&!filter?'Todas las organizaciones':tenantName,
+    metrics:[{label:'Encuestas',value:visible.length},{label:'Abiertas',value:visible.filter(s=>s.status==='abierta').length}],
+    tables:[{title:'Encuestas disponibles',columns:['Organización','Encuesta','Origen','Estado','Campos'],
+      rows:visible.map(s=>[orgName(s.tenantId),s.title,SOURCE_LABELS[s.source],SURVEY_STATUS_LABELS[s.status],s.definition.questions.length])}],
+  }),screen.kind==='list'&&!loading&&!error);
 
   const run=async(task:()=>Promise<void>)=>{setBusy(true);setError('');try{await task();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
   const createSurvey=(definition:SurveyDefinition)=>run(async()=>{const saved=await saveSurvey({id:newSurveyId(tenantId),tenantId,title:definition.title,status:'borrador',source:'app',definition,excludedIds:[]});setScreen({kind:'detail',id:saved.id,tab:'results'});setNotice('Encuesta guardada como borrador. Ábrala para que el equipo pueda responder.');});

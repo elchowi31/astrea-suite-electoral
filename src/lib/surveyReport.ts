@@ -1,57 +1,16 @@
-import {zipSync} from 'fflate';
-import {createReportCharts, escapeText, rel, relationships, xml, type ChartPoint} from './surveyReportCharts';
+import {wordDocument,type ReportWriter} from './reportDocument';
+import type {ChartPoint} from './surveyReportCharts';
 import {
   CHANNELS, displayLabel, formatNumber as num, percent, positive, ratio,
   type Prepared, type SurveyAnalysis,
 } from './surveyAnalytics';
 
-// WordprocessingML. Solo se interpolan datos de la encuesta en nodos de texto.
-const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-const run = (s:string|number, props='') => '<w:r>'+props+'<w:t xml:space="preserve">'+escapeText(s)+'</w:t></w:r>';
-const p = (s:string, style='Normal',keepNext=false) => '<w:p><w:pPr><w:pStyle w:val="'+style+'"/>'
-  +(keepNext?'<w:keepNext/>':'')+'</w:pPr>'+run(s)+'</w:p>';
-const heading = (s:string) => p(s,'Heading1');
 const pct = (n:number,total:number) => percent(ratio(n,total)).replace(/\s+%/,'\u00a0%');
 const day = (iso:string) => iso.split('-').reverse().join('/');
 
-function style(id:string,name:string,size:number,color:string,before:number,after:number,headingLevel?:number){
-  const title=headingLevel!==undefined;
-  return '<w:style w:type="paragraph" w:styleId="'+id+'"'+(id==='Normal'?' w:default="1"':'')+'>'
-    +'<w:name w:val="'+name+'"/>'+(id!=='Normal'?'<w:basedOn w:val="Normal"/>':'')+'<w:qFormat/><w:pPr>'
-    +(title?'<w:keepNext/><w:keepLines/>':'')+'<w:spacing w:before="'+before+'" w:after="'+after+'" w:line="260" w:lineRule="auto"/>'
-    +(title&&id!=='Title'?'<w:outlineLvl w:val="'+headingLevel+'"/>':'')+'</w:pPr>'
-    +'<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>'+(title?'<w:b/>':'')
-    +'<w:color w:val="'+color+'"/><w:sz w:val="'+size+'"/><w:lang w:val="es-CO"/></w:rPr></w:style>';
-}
-const styles='<w:styles xmlns:w="'+word+'">'
-  +style('Normal','Normal',24,'1C324A',0,110)+style('Title','Title',38,'113F70',0,80,-1)
-  +style('Heading1','heading 1',30,'124F86',210,90,0)+style('Heading2','heading 2',23,'174671',160,80,1)
-  +style('Note','Nota',21,'415A73',80,90)+style('Cell','Celda',20,'1C324A',0,0)+'</w:styles>';
-
-const borders=['top','left','bottom','right','insideH','insideV'].map(edge=>{
-  const inside=edge.startsWith('inside');
-  return '<w:'+edge+' w:val="single" w:sz="'+(inside?6:8)+'" w:space="0" w:color="'+(inside?'91AAC1':'50779A')+'"/>';
-}).join('');
-
-// Ancho útil de una página carta con márgenes de 2,54 cm, en veinteavos de punto.
-function table(widths:number[],head:string[],rows:(number|string)[][]){
-  const grid=widths.map(w=>'<w:gridCol w:w="'+w+'"/>').join('');
-  const margins=['top','left','bottom','right'].map(edge=>'<w:'+edge+' w:w="65" w:type="dxa"/>').join('');
-  const body=[head,...rows].map((row,i)=>{
-    const fill=i===0?'174F83':i%2?'EAF2FA':'F7FAFD';
-    const keepNext=i===0||(rows.length<=8&&i<rows.length&&row.every(v=>String(v).length<=100));
-    const cells=row.map((v,j)=>'<w:tc><w:tcPr><w:tcW w:w="'+widths[j]+'" w:type="dxa"/>'
-      +'<w:shd w:val="clear" w:fill="'+fill+'"/><w:vAlign w:val="center"/></w:tcPr>'
-      +'<w:p><w:pPr><w:pStyle w:val="Cell"/>'+(keepNext?'<w:keepNext/>':'')
-      +'<w:jc w:val="'+(j?'right':'left')+'"/></w:pPr>'
-      +run(v,i?'':'<w:rPr><w:b/><w:color w:val="FFFFFF"/></w:rPr>')+'</w:p></w:tc>').join('');
-    return '<w:tr><w:trPr><w:cantSplit/>'+(i===0?'<w:tblHeader/>':'')+'</w:trPr>'+cells+'</w:tr>';
-  }).join('');
-  return '<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders>'+borders+'</w:tblBorders><w:tblLayout w:type="fixed"/>'
-    +'<w:tblCellMar>'+margins+'</w:tblCellMar></w:tblPr><w:tblGrid>'+grid+'</w:tblGrid>'+body+'</w:tbl>';
-}
-
-function reportBody(base:Prepared,result:SurveyAnalysis,generatedAt:Date,charts:ReturnType<typeof createReportCharts>,organization?:string){
+export function surveyReportBody(base:Prepared,result:SurveyAnalysis,generatedAt:Date,charts:ReportWriter,organization?:string){
+  const {p,table}=charts;
+  const heading=(title:string)=>p(title,'Heading1');
   const {overall,ratings,choices,population:pop,timeline,count,reportFilters}=result;
   const stamp=generatedAt.toLocaleString('es-CO',{dateStyle:'long',timeStyle:'short',timeZone:'America/Bogota'});
   const period=timeline.length?[...new Set([timeline[0].date,timeline.at(-1)!.date])].map(day).join(' al '):'Sin fechas válidas';
@@ -157,24 +116,6 @@ function reportBody(base:Prepared,result:SurveyAnalysis,generatedAt:Date,charts:
 }
 
 export function buildSurveyReport(base:Prepared,result:SurveyAnalysis,generatedAt:Date,organization?:string):Uint8Array{
-  const charts=createReportCharts();
-  const body=reportBody(base,result,generatedAt,charts,organization);
-  return zipSync({
-    ...charts.parts,
-    '[Content_Types].xml':xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-      +'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-      +'<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>'
-      +charts.types.join('')
-      +['document','styles','footer'].map(part=>'<Override PartName="/word/'+part+'.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.'
-        +(part==='document'?'document.main':part)+'+xml"/>').join('')+'</Types>'),
-    '_rels/.rels':relationships([['rId1','officeDocument','word/document.xml']]),
-    'word/_rels/document.xml.rels':relationships([['rId1','styles','styles.xml'],['rId2','footer','footer.xml'],...charts.links]),
-    'word/styles.xml':xml(styles),
-    'word/footer.xml':xml('<w:ftr xmlns:w="'+word+'"><w:p><w:pPr><w:pStyle w:val="Note"/><w:jc w:val="right"/></w:pPr>'
-      +run('Astrea   /   Encuestas y sondeos      •      Página ')+'<w:fldSimple w:instr="PAGE"/>'+run(' de ')+'<w:fldSimple w:instr="NUMPAGES"/></w:p></w:ftr>'),
-    'word/document.xml':xml('<w:document xmlns:w="'+word+'" xmlns:r="'+rel+'"><w:body>'+body
-      +'<w:sectPr><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="12240" w:h="15840"/>'
-      +'<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
-      +'</w:sectPr></w:body></w:document>'),
-  });
+  return wordDocument({module:'Encuestas y sondeos',organization:organization||'',demo:false,now:generatedAt},
+    writer=>surveyReportBody(base,result,generatedAt,writer,organization));
 }

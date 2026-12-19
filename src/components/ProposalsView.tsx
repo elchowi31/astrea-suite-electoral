@@ -1,4 +1,5 @@
 import { EditRecordButton } from './common/EditRecordButton';
+import {usePageReport} from './PageReports';
 import { FormSaveStatus, useFirestoreForm } from './FormSaveStatus';
 import { createRecordId } from '../lib/recordIds';
 import React, { useState, useEffect } from 'react';
@@ -68,6 +69,18 @@ export const ProposalsView: React.FC<ProposalsViewProps> = ({
   const filteredProposals = tenantProposals.filter((p) => {
     return categoryFilter === 'TODAS' || p.category === categoryFilter;
   });
+
+  usePageReport(() => ({
+    title:'Programa y propuestas',
+    filters:[categoryFilter==='TODAS'?'Todas las categorías':categoryFilter],
+    metrics:[
+      {label:'Iniciativas',value:filteredProposals.length},
+      {label:'Aprobadas',value:filteredProposals.filter(p=>p.status==='Aprobado').length},
+      {label:'En revisión',value:filteredProposals.filter(p=>p.status==='En Revisión').length},
+    ],
+    tables:[{title:'Iniciativas por categoría',columns:['Propuesta','Categoría','Estado','Fecha de creación'],
+      rows:filteredProposals.map(p=>[p.title,p.category,p.status,new Date(p.createdAt).toLocaleDateString('es-CO')])}],
+  }));
 
   const applyPresetProposal = (presetTitle: string, presetCat: string, presetSummary: string) => {
     setTitle(presetTitle);

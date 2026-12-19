@@ -1,4 +1,5 @@
 import { EditRecordButton } from './common/EditRecordButton';
+import {usePageReport} from './PageReports';
 import React, { useState } from 'react';
 import { DriveFileItem, Tenant } from '../types';
 import { FolderGit2, RefreshCw, FileText, Sparkles, ExternalLink, Download, CheckCircle2, AlertCircle, FileCheck2, Loader2 } from 'lucide-react';
@@ -28,6 +29,27 @@ export const DriveView: React.FC<DriveViewProps> = ({
   const filteredFiles = tenantFiles.filter((f) => {
     return selectedCategory === 'TODOS' || f.category === selectedCategory;
   });
+  usePageReport(() => {
+    const category=(text:string)=>text&&!/[@:/]|(?:\d[\s().+-]*){7}/.test(text)?text:'Sin categoría publicable';
+    const byCategory = new Map<string,number>();
+    for (const file of filteredFiles) {
+      const key=category(file.category);
+      byCategory.set(key,(byCategory.get(key) ?? 0)+1);
+    }
+    return {
+      title:'Archivo documental',
+      filters:[selectedCategory === 'TODOS' ? 'Todas las categorías' : 'Categoría · '+category(selectedCategory)],
+      metrics:[{label:'Archivos',value:filteredFiles.length},{label:'Categorías',value:byCategory.size}],
+      charts:[{title:'Archivos por categoría',points:[...byCategory]}],
+      tables:[
+        {title:'Archivos por categoría',columns:['Categoría','Archivos'],rows:[...byCategory]},
+        {title:'Inventario de documentos',columns:['N.º','Categoría','Tamaño','Sincronización (Bogotá)'],
+          rows:filteredFiles.map((f,i)=>[i+1,category(f.category),f.size&&/^[\d., ]+\s*(?:[kmgt]i?b|bytes?|b)$/i.test(f.size)?f.size:null,
+            Number.isFinite(Date.parse(f.syncedAt)) ? new Date(f.syncedAt).toLocaleString('es-CO',{timeZone:'America/Bogota'}) : null])},
+      ],
+      note:'El inventario omite los nombres, el contenido y los enlaces de los documentos.',
+    };
+  }, !driveSyncing);
 
   const handleAnalyzeClick = async (file: DriveFileItem) => {
     setAnalyzingFileId(file.id);

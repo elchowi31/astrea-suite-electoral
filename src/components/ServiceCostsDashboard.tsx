@@ -1,4 +1,6 @@
 import {WorkspaceTools} from './WorkspaceTools';
+import {usePageReport,type PageReport} from './PageReports';
+import {serviceExpenseReport} from '../lib/financePageReport';
 import React,{useMemo,useState} from 'react';
 import {BarChart,Bar,XAxis,YAxis,Tooltip,ResponsiveContainer,CartesianGrid} from 'recharts';
 import type {CampaignExpense,Leader} from '../types';
@@ -26,7 +28,7 @@ function CostChart({title,data,color,chronological=false}:{title:string;data:Cos
  </section>;
 }
 
-export function ServiceCostsDashboard({expenses,leaders,tenantId}:{expenses:CampaignExpense[];leaders:Leader[];tenantId:string;key?:React.Key}){
+export function ServiceCostsDashboard({expenses,leaders,tenantId,filters=[]}:{filters?:string[];expenses:CampaignExpense[];leaders:Leader[];tenantId:string;key?:React.Key}){
  const [responsible,setResponsible]=useState(''),[status,setStatus]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState('');
  const [territory,setTerritory]=useState('');
  const names=useMemo(()=>new Map(leaders.filter(l=>l.tenantId===tenantId).map(l=>[l.id,l.fullName])),[leaders,tenantId]);
@@ -45,6 +47,20 @@ export function ServiceCostsDashboard({expenses,leaders,tenantId}:{expenses:Camp
   [summary.unassigned,'gastos sin responsable atribuido'],
   [summary.mismatched,'gastos cuyo total difiere de cantidad × costo unitario'],
  ].filter(([count])=>Number(count)>0);
+ usePageReport(():PageReport|null=>{
+  if(invalidRange)return null;
+  const active=[...filters,responsible?label(responsible):'',territory,status,from?'Desde '+from:'',to?'Hasta '+to:''].filter(Boolean);
+  const report=serviceExpenseReport('Costos por servicio',summary,active);
+  const group=(title:string,data:CostGroup[])=>({title,columns:['Grupo','Gastos','Importe (COP)'],rows:data.map(r=>[r.name,r.count,r.amount])});
+  report.tables.push(
+    group('Por responsable',summary.responsible.map(r=>({...r,name:label(r.name)}))),
+    group('Por municipio',summary.municipalities),group('Por territorio',summary.territories),
+    group('Por estado',summary.statuses),group('Por fecha',summary.trend),
+    {title:'Costos unitarios documentados',columns:['Rubro','Unidad','Cantidad','Total (COP)','Unitario (COP)'],rows:summary.units.map(r=>[r.category,r.unit,r.quantity,r.amount,r.unitCost])},
+  );
+  if(alerts.length)report.tables.push({title:'Revisiones pendientes',columns:['Motivo','Cantidad'],rows:alerts.map(([count,text])=>[text,count])});
+  return report;
+ });
  return <section className="space-y-5" aria-label="Tablero de costos por servicio">
   <header className="module-heading"><h2>Costos por servicio</h2><span className="text-xs text-slate-400">{summary.records.length} gastos filtrados</span></header>
   <WorkspaceTools>  <details className="app-popover"><summary className="compact-button">Detalle de filtros{(responsible||territory||status||from||to)?' · activos':''}</summary>

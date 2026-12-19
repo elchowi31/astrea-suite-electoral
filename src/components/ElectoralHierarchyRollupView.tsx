@@ -1,4 +1,5 @@
 import {WorkspaceTools} from './WorkspaceTools';
+import {usePageReport} from './PageReports';
 import {candidatePeople,filterElectoralBase,EMPTY_ELECTORAL_FILTERS,electoralNumber} from '../lib/electoralTeam';
 import { EditRecordButton } from './common/EditRecordButton';
 import { createRecordId } from '../lib/recordIds';
@@ -206,6 +207,46 @@ export const ElectoralHierarchyRollupView: React.FC<ElectoralHierarchyRollupView
       );
     });
   }, [grassrootsVoters, selectedMunicipality, selectedCandidateId, selectedLeaderId, searchQuery]);
+
+  usePageReport(()=>{
+    const applied=[
+      selectedDepartment!=='all'?selectedDepartment:'',
+      selectedMunicipality!=='all'?selectedMunicipality:'',
+      selectedSector!=='all'?selectedSector:'',
+      choiceRows.candidates.find(c=>c.id===selectedCandidateId)?.fullName||'',
+      leaderChoices.find(l=>l.id===selectedLeaderId)?.fullName||'',
+    ].filter(Boolean);
+    // La búsqueda del padrón puede contener una cédula o un nombre. Solo se exportan conteos.
+    if(searchQuery){
+      const areas=new Map<string,{municipality:string;sector:string;count:number}>();
+      for(const person of filteredVoters){
+        const key=JSON.stringify([person.municipality,person.sector]);
+        const group=areas.get(key)||{municipality:person.municipality,sector:person.sector,count:0};
+        group.count++;
+        areas.set(key,group);
+      }
+      const rows=Array.from(areas.values());
+      return {title:'Base territorial · Padrón',filters:[...applied,'Búsqueda activa'],
+        metrics:[{label:'Personas encontradas',value:filteredVoters.length},{label:'Sectores',value:rows.length}],
+        charts:[{title:'Personas por sector',points:rows.map(r=>[r.municipality+' · '+r.sector,r.count])}],
+        tables:[{title:'Coincidencias por sector',columns:['Municipio','Sector','Personas'],rows:rows.map(r=>[r.municipality,r.sector,r.count])}]};
+    }
+    const tiers={Gobernacion:governorCandidate?[governorCandidate]:[],Asamblea:assemblyCandidates,Alcaldia:mayoralCandidates,
+      Concejo:councilCandidates,Lideres:[],Votantes:[]};
+    const listed=selectedHierarchyTier==='all'?Object.values(tiers).flat():tiers[selectedHierarchyTier];
+    const sectors=sectorSummaries.filter(s=>selectedMunicipality==='all'||s.municipality===selectedMunicipality);
+    return {
+      title:'Base territorial',filters:[...applied,...(selectedHierarchyTier==='all'?[]:['Nivel · '+selectedHierarchyTier])],
+      metrics:[{label:'Personas registradas',value:grassrootsVoters.length},{label:'Líderes',value:leaders.length},
+        {label:'Candidaturas',value:candidates.length},{label:'Sectores',value:sectors.length}],
+      charts:[{title:'Personas registradas por sector',points:sectors.map(s=>[s.municipality+' · '+s.sector,s.committedVotes])}],
+      tables:[{title:'Distribución territorial',columns:['Sector','Municipio','Personas','Líderes','Meta','Avance (%)','Estado'],
+        rows:sectors.map(s=>[s.sector,s.municipality,s.committedVotes,s.leadersCount,s.targetVotes,s.coveragePct,s.status])},
+        ...(listed.length?[{title:'Candidaturas del nivel visible',columns:['Candidatura','Nivel','Personas registradas','Meta'],
+          rows:listed.map(c=>[c.fullName,c.electoralLevel||c.chamber,registeredFor(c),electoralNumber(c.voteTarget)])}]:[])],
+      note:'Los conteos por candidatura pueden incluir personas de equipos vinculados. El total de personas corresponde a la selección territorial.',
+    };
+  });
 
   // Handle Submit New Voter
   const handleCreateVoter = async (e: React.FormEvent) => {

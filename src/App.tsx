@@ -69,6 +69,7 @@ import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { useModuleNavigation } from './lib/useModuleNavigation';
 import { PageNavigationProvider, PageNavigationBar, PageScrollRestoration } from './components/PageNavigation';
+import {PageReportsProvider, PageReportMenu} from './components/PageReports';
 import { AuthModal } from './components/AuthModal';
 import { LoginView } from './components/LoginView';
 import { LandingPage } from './components/LandingPage';
@@ -614,7 +615,11 @@ export default function App() {
           );
 
   return (
-    <WriteAccessProvider role={userRole}><PageNavigationProvider pageKey={`${navigation.scope}:${activeTab}`}><RouteTrackingProvider user={currentUser} tenantId={currentUser.tenantId} monitorTenantId={currentTenant.tenantId}><div className="astrea-app min-h-screen bg-[#030712] text-slate-100 flex flex-col font-sans antialiased selection:bg-blue-500 selection:text-white relative isolate overflow-x-clip">
+    <WriteAccessProvider role={userRole}><PageNavigationProvider pageKey={`${navigation.scope}:${activeTab}`}>
+    <PageReportsProvider tab={activeTab} demo={demoActive}
+      organization={tenants.find(t=>t.tenantId===selectedTenantId&&t.tenantId===currentTenant.tenantId)?.name||''}
+      scope={JSON.stringify([navigation.scope,userRole,currentTenant.tenantId,currentUser.uid,currentUser.assignedCandidateId])}>
+    <RouteTrackingProvider user={currentUser} tenantId={currentUser.tenantId} monitorTenantId={currentTenant.tenantId}><div className="astrea-app min-h-screen bg-[#030712] text-slate-100 flex flex-col font-sans antialiased selection:bg-blue-500 selection:text-white relative isolate overflow-x-clip">
 
       {/* Top Navigation Header with Streamlined Toolbar & Profile Pill */}
       <Header
@@ -628,6 +633,7 @@ export default function App() {
         onSelectRole={() => {}}
         onLogout={handleLogout}
         dataControl={demoControls}
+        status={<PageReportMenu/>}
       />
 
       <OfflineSyncStatus userId={currentUser.uid} tenantId={selectedTenantId || currentUser.tenantId}/>
@@ -925,6 +931,6 @@ export default function App() {
         <p className="mt-1 text-slate-400">Desarrollada por Wilson José Arias</p>
       </footer>
 
-    </div></RouteTrackingProvider></PageNavigationProvider></WriteAccessProvider>
+    </div></RouteTrackingProvider></PageReportsProvider></PageNavigationProvider></WriteAccessProvider>
   );
 }

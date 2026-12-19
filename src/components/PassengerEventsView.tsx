@@ -1,3 +1,5 @@
+import {usePageReport} from './PageReports';
+import {passengersReport,passengerStates as states} from '../lib/logisticsReports';
 import {WorkspaceTools} from './WorkspaceTools';
 import React,{useEffect,useState} from 'react';
 import {Bus,CheckCircle2,Clock3,MapPin,Plus} from 'lucide-react';
@@ -12,7 +14,6 @@ import {usePageBack} from './PageNavigation';
 const local=(iso:string)=>iso?new Date(Date.parse(iso)-new Date(iso).getTimezoneOffset()*60000).toISOString().slice(0,16):'';
 const iso=(value:string)=>value?new Date(value).toISOString():'';
 const date=(value:string)=>new Date(value).toLocaleString('es-CO',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
-const states={waiting:'Pendiente',assigned:'Con cupo',boarded:'A bordo',arrived:'Llegó',cancelled:'Cancelado'};
 type Props={tenantId:string;user:UserProfile;readOnly:boolean};
 
 export function PassengerEventsView({tenantId,user,readOnly}:Props){
@@ -39,6 +40,11 @@ export function PassengerEventsView({tenantId,user,readOnly}:Props){
   const trips=event?.trips.filter(t=>t.status!=='cancelled')||[],cost=trips.reduce((n,t)=>n+tripCost(t),0),arrived=people(active.filter(p=>p.outboundState==='arrived'));
   const costs=Object.values(trips.reduce<Record<string,{name:string;value:number}>>((all,t)=>{all[t.coordinator]??={name:t.coordinator,value:0};all[t.coordinator].value+=tripCost(t);return all;},{}));
   const flow=(['waiting','assigned','boarded','arrived'] as const).map(state=>({name:states[state],Ida:people(active.filter(p=>p.outboundState===state)),Regreso:people(active.filter(p=>p.returnRequired&&p.returnState===state))}));
+  usePageReport(()=>{
+    if(!event||dataError)return null;
+    const labels:Record<string,string>={pending:'Sin cupo',return:'Regreso pendiente',boarded:'A bordo de ida',arrived:'Llegaron al encuentro',cancelled:'Cancelados'};
+    return passengersReport(tenantId,event,filtered,[place,labels[status],search&&'Búsqueda aplicada'].filter(Boolean),cached);
+  },loaded&&!form&&!readOnly);
   const origins=Object.values(active.reduce<Record<string,{name:string;Pendientes:number;Cubiertos:number}>>((all,p)=>{const name=p.locality||p.pickup;all[name]??={name,Pendientes:0,Cubiertos:0};all[name][p.outboundState==='waiting'?'Pendientes':'Cubiertos']+=p.places;return all;},{}));
   return <section aria-label="Pasajeros y eventos" className="space-y-5 rounded-3xl border border-slate-800 bg-slate-900/80 p-4 text-slate-100 sm:p-6 [color-scheme:dark]">
     <h1 className="sr-only">Pasajeros y eventos</h1><WorkspaceTools><button className={button} disabled={!editable||busy} onClick={()=>setForm('event')}>Nuevo evento</button><details className="app-popover"><summary className="compact-button">Estado</summary><div className="app-popover-panel"><p>{cached?'Datos locales · esperando conexión':!loaded?'Conectando…':'Sincronizado'}</p><p>Horario: {Intl.DateTimeFormat().resolvedOptions().timeZone}</p></div></details></WorkspaceTools>
