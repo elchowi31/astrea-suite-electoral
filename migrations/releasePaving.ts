@@ -9,8 +9,8 @@ async function run(){
   if(!config||config.tenants.size!==1)return console.info('PAVIMENTO sin-conexion-unica');
   if(process.env.VERCEL_GIT_COMMIT_REF==='main'&&process.env.VERCEL_GIT_REPO_SLUG==='astrea-suite-electoral'&&
      process.env.VERCEL_GIT_REPO_OWNER==='elchowi31'&&Date.now()<Date.parse('2026-12-22T05:00:00Z')){
-    try{console.info('PAVIMENTO',await installGps(config));}
-    catch(e){console.info('PAVIMENTO',e instanceof KoboError&&/^[a-z0-9-]+$/.test(e.message)?e.message:'verificar',e instanceof KoboError?e.status:500);}
+    try{console.info('PAVIMENTO',await installGps(config,{onCatalog:(n,m)=>console.info('PAVIMENTO catalogo',n,'titulos',m)}));}
+    catch(e){console.info('PAVIMENTO',e instanceof KoboError&&/^[a-z0-9-]+$/.test(e.message)?e.message:e instanceof KoboError&&e.message.includes('no figura')?'ausente':'verificar',e instanceof KoboError?e.status:500);}
   }else console.info('PAVIMENTO solo-lectura');
   try{
     const state=await readPaving(config,[...config.tenants][0]);

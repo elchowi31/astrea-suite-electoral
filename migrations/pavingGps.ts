@@ -3,7 +3,7 @@ import {koboRequest,KoboError,type KoboConfig} from '../src/server/kobo.js';
 import {findPaving} from '../src/server/pavingKobo.js';
 import type {PavingAsset} from '../src/server/pavingIdentity.js';
 import type {KoboContent} from '../src/lib/surveys.js';
-type Options=NonNullable<Parameters<typeof koboRequest>[3]>;
+type Options=NonNullable<Parameters<typeof findPaving>[1]>;
 const note='Solo si usted lo autoriza, registraremos la ubicación GPS de esta visita para ubicar el acceso al predio durante la obra. Puede participar sin dar su ubicación.';
 const key=(q:Record<string,unknown>)=>String(q.name||q.$autoname||'');
 const gpsFields=['ubicacion_gps','latitud','longitud','precision_metros'];

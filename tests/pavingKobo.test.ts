@@ -85,7 +85,10 @@ test('no lee otra organización, no selecciona otra encuesta y rechaza coinciden
   await assert.rejects(readPaving(config,'otra',f),/organización/);assert.equal(f.requested.length,0);
   f.list.push({...f.asset,uid:'aEncuestaPrueba2'});
   await assert.rejects(findPaving(config,f),/varias/);
-  f.list.pop();f.asset.name='Satisfacción por pavimentación · Astrea';
+  f.list.pop();f.asset.name='Consulta de obra';
+  assert.equal((await findPaving(config,f)).uid,uid);
+  f.asset.name='Satisfacción por pavimentación · Astrea';
+  f.asset.content!.settings={form_id:'satisfaccion'};
   await assert.rejects(findPaving(config,f),/no figura/);
   assert.deepEqual(f.writes,[]);
 });

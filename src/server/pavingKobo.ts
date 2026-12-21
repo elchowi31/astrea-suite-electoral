@@ -2,7 +2,7 @@ import {koboRequest, KoboError, validAssetUid, type KoboConfig} from './kobo.js'
 import {hasPavingSchema, isPavingName, type PavingAsset} from './pavingIdentity.js';
 import {PAVING_FIELDS, summarizePaving} from './pavingSummary.js';
 
-type Options=NonNullable<Parameters<typeof koboRequest>[3]>;
+type Options=NonNullable<Parameters<typeof koboRequest>[3]>&{onCatalog?:(surveys:number,byTitle:number)=>void};
 type Page<T>={count:number;next?:string|null;results:T[]};
 
 // La organización sale de la configuración privada del servidor. Nunca elegir la primera de varias.
@@ -12,24 +12,59 @@ export function pavingEnabled(config:KoboConfig,tenantId:string){
 }
 
 export async function findPaving(config:KoboConfig,options:Options={}):Promise<PavingAsset>{
-  const candidates=new Set<string>();
+  async function detail(uid:string){
+    const asset=await koboRequest(config,'/api/v2/assets/'+uid+'/',{},options) as PavingAsset;
+    if(asset?.uid!==uid||asset.asset_type!=='survey')throw new KoboError('Kobo no confirmó la identidad de la encuesta.',409);
+    return asset;
+  }
+  const mismatch=()=>new KoboError('El formulario encontrado no coincide con las preguntas de la encuesta previa de Astrea.',422);
+  const ambiguous=()=>new KoboError('Hay varias encuestas previas de pavimentación en Kobo. Revise los proyectos antes de continuar.',409);
+  const assigned=process.env.KOBO_PAVING_UID?.trim();
+  if(assigned){
+    if(!validAssetUid(assigned))throw mismatch();
+    const asset=await detail(assigned);
+    if(!hasPavingSchema(asset))throw mismatch();
+    return asset;
+  }
+  const catalog=new Map<string,PavingAsset>();
   let start=0;
   for(;;){
-    const page=await koboRequest(config,'/api/v2/assets/?q=asset_type%3Asurvey&limit=100&offset='+start,{},options) as Page<PavingAsset>;
+    const page=await koboRequest(config,'/api/v2/assets/?asset_type=survey&limit=100&ordering=-date_modified&offset='+start,{},options) as Page<PavingAsset>;
     if(!Array.isArray(page?.results))throw new KoboError('Kobo no devolvió el catálogo de encuestas.');
     for(const row of page.results){
-      if(validAssetUid(row.uid)&&row.asset_type==='survey'&&isPavingName(row.name))candidates.add(row.uid);
+      if(validAssetUid(row.uid)&&(!row.asset_type||row.asset_type==='survey'))catalog.set(row.uid,row);
     }
     if(!page.next)break;
     start+=page.results.length;
     if(!page.results.length||start>=2000)throw new KoboError('No se pudo revisar el catálogo completo de Kobo.',409);
   }
-  if(!candidates.size)throw new KoboError('La encuesta previa de pavimentación no figura en la cuenta de Kobo conectada. Revise el proyecto y sus permisos.',404);
-  if(candidates.size!==1)throw new KoboError('Hay varias encuestas previas de pavimentación en Kobo. Revise los proyectos antes de continuar.',409);
-  const uid=[...candidates][0];
-  const asset=await koboRequest(config,'/api/v2/assets/'+uid+'/',{},options) as PavingAsset;
-  if(asset?.uid!==uid||!hasPavingSchema(asset))throw new KoboError('El formulario encontrado no coincide con las preguntas de la encuesta previa de Astrea.',422);
-  return asset;
+  const named=[...catalog.values()].filter(row=>isPavingName(row.name));
+  options.onCatalog?.(catalog.size,named.length);
+  if(named.length>1)throw ambiguous();
+  if(named.length===1){
+    const asset=await detail(named[0].uid);
+    if(!hasPavingSchema(asset))throw mismatch();
+    return asset;
+  }
+  // Kobo permite renombrar proyectos sin cambiar el identificador del XLSForm.
+  // Si cambia el título, revisar solo el diseño, sin consultar envíos de otros proyectos.
+  const uids=[...catalog.keys()];
+  if(uids.length>40)throw new KoboError('Se necesita el identificador del proyecto de Kobo para distinguir la encuesta.',409);
+  let found:PavingAsset|undefined;
+  for(let i=0;i<uids.length;i+=4){
+    const forms=await Promise.all(uids.slice(i,i+4).map(detail));
+    for(const asset of forms){
+      const settings=Array.isArray(asset.content?.settings)?asset.content.settings[0]:asset.content?.settings;
+      const intro=asset.content?.survey?.find(q=>(q.name||q.$autoname)==='presentacion');
+      const matchesText=String(intro?.label||'').includes('antes de la pavimentación en Astrea')&&hasPavingSchema(asset);
+      if(!matchesText&&![settings?.id_string,settings?.form_id].includes('astrea_previa_pavimentacion')&&!isPavingName(settings?.form_title))continue;
+      if(!hasPavingSchema(asset))throw mismatch();
+      if(found)throw ambiguous();
+      found=asset;
+    }
+  }
+  if(!found)throw new KoboError('La encuesta previa de pavimentación no figura en la cuenta de Kobo conectada. Revise el proyecto y sus permisos.',404);
+  return found;
 }
 
 export async function readPaving(config:KoboConfig,tenantId:string,options:Options={}){
