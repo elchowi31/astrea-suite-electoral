@@ -4,7 +4,7 @@ import type {SurveyDefinition,SurveyResponse} from './surveys';
 import type {FollowUpRequest,FollowUpResult} from './surveyFollowUp';
 
 export type KoboForm={uid:string;name:string;submissions:number;deployed:boolean;modified:string};
-export type KoboStatus={configured:boolean;connected:boolean;server?:string;error?:string};
+export type KoboStatus={configured:boolean;connected:boolean;paving?:boolean;server?:string;error?:string};
 
 async function post<T>(path:string,body:Record<string,unknown>):Promise<T>{
   const response=await authenticatedFetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -45,3 +45,7 @@ export async function koboSubmissions(tenantId:string,uid:string,onPage?:(loaded
   }
   return {responses,total,complete:start===null,signedIds:[...signedIds]};
 }
+
+export const pavingReport=(tenantId:string)=>post<{
+  asOf:string;gps:boolean;deployed:boolean;summary:import('../server/pavingSummary').PavingSummary;
+}>('/api/kobo/pavimentacion',{tenantId});

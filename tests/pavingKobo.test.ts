@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {koboConfig,getKoboSubmissions,listKoboForms} from '../src/server/kobo';
+import {findPaving,readPaving} from '../src/server/pavingKobo';
+import {installGps,withOptionalGps} from '../migrations/pavingGps';
+import type {PavingAsset} from '../src/server/pavingIdentity';
+
+const config=koboConfig({KOBO_API_TOKEN:'solo-prueba',KOBO_TENANT_IDS:'municipio'})!;
+const uid='aEncuestaPrueba0';
+function fixture(){
+  const asset:PavingAsset={
+    uid,name:'Encuesta previa a la pavimentación · Astrea, Cesar',asset_type:'survey',owner__username:'autor',
+    has_deployment:true,deployment__active:true,version_id:'orig',deployed_version_id:'orig',
+    content:{settings:{form_id:'astrea_previa_pavimentacion'},survey:[
+      {name:'inicio',type:'begin_group'},{type:'note',name:'presentacion',label:['Participación voluntaria. Solo resultados generales.']},
+      {name:'participa',type:'select_one'},{type:'end_group'},{name:'visita',type:'begin_group',relevant:"${participa} = 'si'"},
+      {name:'predio',type:'text'},{name:'tipo_unidad',type:'select_one'},{name:'id_unidad',type:'calculate',calculation:'${predio}'},
+      {name:'total_poblacion',type:'calculate',calculation:'${total_masculino}+${total_femenino}'},
+      ...['tipo_registro','q01_conoce','q04_problema','q05_apoyo','q09_informa','q11_canal','q12_expectativa','cantidad_f_6','q13_observaciones'].map(name=>({name,type:'text'})),
+      {type:'end_group'}],choices:[{name:'si',label:['Sí']}]}
+  };
+  const list=[asset],writes:string[]=[],requested:string[]=[];
+  const fetchImpl=async(input:string,options?:RequestInit)=>{
+    const url=new URL(input),path=url.pathname;
+    requested.push(input);
+    assert.equal(url.origin,config.server);
+    if(path==='/api/v2/assets/')return Response.json({count:list.length,results:list});
+    if(path==='/api/v2/me/')return Response.json({username:'autor'});
+    if(options?.method==='PATCH'){
+      const body=JSON.parse(String(options.body));
+      writes.push(path);
+      if(path==='/api/v2/assets/'+uid+'/'){
+        assert.deepEqual(Object.keys(body),['content']);
+        asset.content=body.content;asset.version_id='nueva';
+      }else{
+        assert.equal(path,'/api/v2/assets/'+uid+'/deployment/');
+        assert.deepEqual(body,{active:true,version_id:'nueva'});asset.deployed_version_id='nueva';
+      }
+      return Response.json({});
+    }
+    if(path==='/api/v2/assets/'+uid+'/')return Response.json(asset);
+    if(path.endsWith('/data/')){
+      const start=Number(url.searchParams.get('start'));
+      const fields=JSON.parse(url.searchParams.get('fields')!);
+      assert(!fields.some((k:string)=>/ubicacion_gps|latitud|longitud|observaciones|encuestador|predio/.test(k)));
+      const results=Array.from({length:start?2:3},(_,i)=>({_id:i+start+1,_submission_time:'2025-01-01T12:00:00Z',
+        'inicio/participa':'si','visita/fecha':'2025-01-01','visita/tipo_unidad':'hogar','visita/tipo_registro':'campo',
+        'visita/id_unidad':'T001-P0000'+(i+start+1)+'-H1','visita/precision_metros':6,
+        'cierre/q13_observaciones':'dato confidencial','visita/ubicacion_gps':'9.123456 -73.120000'}));
+      return Response.json({count:5,results,next:start?null:'https://untrusted.invalid/'});
+    }
+    throw Error(path);
+  };
+  return {asset,list,writes,requested,fetchImpl};
+}
+
+test('agrega un punto opcional al proyecto, comprueba su versión y evita duplicar la pregunta',async()=>{
+  const f=fixture(),original=structuredClone(f.asset.content!);
+  assert.equal(await installGps(config,f),'gps-publicado');
+  assert.equal(await installGps(config,f),'gps-existente');
+  assert.deepEqual(f.writes,['/api/v2/assets/'+uid+'/','/api/v2/assets/'+uid+'/deployment/']);
+  const rows=f.asset.content!.survey!;
+  assert.equal(rows.filter(r=>r.type==='geopoint').length,1);
+  const index=rows.findIndex(r=>r.name==='predio');
+  assert.equal(rows[index+1].name,'ubicacion_gps');assert(!rows[index+1].required);
+  assert.equal(rows[index+1].appearance,'hide-input');
+  assert.equal(rows[index+5].name,'tipo_unidad');
+  assert.deepEqual(rows.slice(index+5),original.survey!.slice(index+1));
+  assert.match(String(rows[1].label),/autoriza/);
+});
+
+test('no modifica formularios con borradores pendientes, otra titularidad o GPS renombrado',async()=>{
+  const f=fixture();f.asset.version_id='cambio';
+  await assert.rejects(installGps(config,f),/borrador/);
+  f.asset.version_id='orig';f.asset.owner__username='otro';
+  await assert.rejects(installGps(config,f),/titular/);
+  f.asset.content!.survey!.push({name:'punto_anterior',type:'geopoint'});
+  assert.equal(withOptionalGps(f.asset.content!),undefined);
+  assert.equal(await installGps(config,f),'gps-existente');
+  assert.deepEqual(f.writes,[]);
+});
+
+test('no lee otra organización, no selecciona otra encuesta y rechaza coincidencias ambiguas',async()=>{
+  const f=fixture();
+  await assert.rejects(readPaving(config,'otra',f),/organización/);assert.equal(f.requested.length,0);
+  f.list.push({...f.asset,uid:'aEncuestaPrueba2'});
+  await assert.rejects(findPaving(config,f),/varias/);
+  f.list.pop();f.asset.name='Satisfacción por pavimentación · Astrea';
+  await assert.rejects(findPaving(config,f),/no figura/);
+  assert.deepEqual(f.writes,[]);
+});
+
+test('consulta paginada, sin enviar registros al navegador ni admitir la importación individual',async()=>{
+  const f=fixture();await installGps(config,f);
+  const data=await readPaving(config,'municipio',f);
+  assert.equal(data.summary.received,5);assert.equal(data.summary.households,5);assert.equal(data.summary.withGps,5);
+  assert.doesNotMatch(JSON.stringify(data),/T001|9\.123456|dato confidencial|solo-prueba/);
+  assert.deepEqual(await listKoboForms(config,f),[]);
+  await assert.rejects(getKoboSubmissions(config,uid,0,f),/resultados generales/);
+  assert.equal(f.requested.filter(r=>r.includes('/data/')).length,2);
+});
+
+test('detiene la consulta si se repite una página y no inventa datos en un borrador',async()=>{
+  const f=fixture();
+  await assert.rejects(readPaving(config,'municipio',{fetchImpl:(url,init)=>f.fetchImpl(url.replace(/start=3/,'start=0'),init)}),/incompleto/);
+  f.asset.has_deployment=f.asset.deployment__active=false;f.asset.deployed_version_id=undefined;
+  const data=await readPaving(config,'municipio',f);
+  assert.equal(data.deployed,false);assert.equal(data.summary.received,0);
+  assert.equal(await installGps(config,f),'gps-en-borrador');assert.equal(f.writes.length,1);
+});

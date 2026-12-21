@@ -109,11 +109,10 @@ export function SurveySyncPanel({survey,canManage}:{survey:StoredSurvey;canManag
 }
 
 /** Crear encuestas a partir de KoboToolbox o de Google Forms. */
-export function SurveyImportPanel({user,tenantId,canManage,onCreated}:{user:UserProfile;tenantId:string;canManage:boolean;onCreated:(survey:StoredSurvey)=>void}){
-  const [kobo,setKobo]=useState<KoboStatus|null>(null),[forms,setForms]=useState<KoboForm[]|null>(null);
+export function SurveyImportPanel({user,tenantId,canManage,onCreated,kobo}:{kobo:KoboStatus|null;user:UserProfile;tenantId:string;canManage:boolean;onCreated:(survey:StoredSurvey)=>void}){
+  const [forms,setForms]=useState<KoboForm[]|null>(null);
   const [designs,setDesigns]=useState<SavedFormDesign[]>([]),[googleInput,setGoogleInput]=useState('');
   const [busy,setBusy]=useState(false),[progress,setProgress]=useState(''),[result,setResult]=useState(''),[error,setError]=useState(''),[warnings,setWarnings]=useState<string[]>([]);
-  useEffect(()=>{if(canManage)void koboStatus(tenantId).then(setKobo);},[canManage,tenantId]);
   useEffect(()=>subscribeFormDesigns(tenantId,user.uid,rows=>setDesigns(rows.filter(row=>row.remote?.formId)),()=>setDesigns([])),[tenantId,user.uid]);
   const run=async(task:()=>Promise<string>)=>{setBusy(true);setError('');setResult('');setWarnings([]);try{setResult(await task());}catch(e){setError(message(e));}finally{setBusy(false);setProgress('');}};
   const create=async(definition:SurveyDefinition,source:StoredSurvey['source'],externalId:string)=>saveSurvey({id:newSurveyId(tenantId),tenantId,title:definition.title.slice(0,200),status:'cerrada',source,externalId,definition,excludedIds:[]});

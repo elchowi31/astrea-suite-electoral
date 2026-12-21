@@ -2,6 +2,7 @@
 // El token vive solo en variables de entorno del servidor; nunca llega al navegador.
 import {createHmac,createHash} from 'node:crypto';
 import {koboContentToSurvey,surveyToKoboContent,toSurveyResponse,validateSurveyDefinition,type KoboContent,type SurveyDefinition,type SurveyResponse} from '../lib/surveys.js';
+import {isPavingContent,isPavingName} from './pavingIdentity.js';
 import {visitPoint} from '../lib/surveyFollowUp.js';
 
 export const KOBO_SERVERS=['https://kf.kobotoolbox.org','https://eu.kobotoolbox.org'] as const;
@@ -59,13 +60,15 @@ export async function koboStatus(config:KoboConfig,options:Options={}){
 type AssetRow={uid?:string;name?:string;asset_type?:string;deployment__submission_count?:number;deployment__active?:boolean;has_deployment?:boolean;date_modified?:string};
 export async function listKoboForms(config:KoboConfig,options:Options={}){
   const data=await koboRequest(config,'/api/v2/assets/?asset_type=survey&limit=100&ordering=-date_modified',{},options) as {results?:AssetRow[]};
-  return (data.results||[]).filter(row=>validAssetUid(row.uid)).map(row=>({uid:row.uid!,name:String(row.name||row.uid).slice(0,200),submissions:Number(row.deployment__submission_count)||0,deployed:row.deployment__active===true||row.has_deployment===true,modified:String(row.date_modified||'')}));
+  return (data.results||[]).filter(row=>validAssetUid(row.uid)&&!isPavingName(row.name)).map(row=>({uid:row.uid!,name:String(row.name||row.uid).slice(0,200),submissions:Number(row.deployment__submission_count)||0,deployed:row.deployment__active===true||row.has_deployment===true,modified:String(row.date_modified||'')}));
 }
 
 export async function getKoboForm(config:KoboConfig,uid:string,options:Options={}){
   if(!validAssetUid(uid))throw new KoboError('Identificador de formulario de Kobo inválido.',422);
   const asset=await koboRequest(config,`/api/v2/assets/${uid}/`,{},options) as {name?:string;content?:KoboContent;deployment__submission_count?:number};
   if(!asset.content?.survey?.length)throw new KoboError('El formulario de Kobo no tiene preguntas.',422);
+  if(isPavingName(asset.name)||isPavingContent(asset.content))
+    throw new KoboError('Abra el tablero de la encuesta previa de pavimentación para consultar resultados generales.',403);
   const {survey,warnings}=koboContentToSurvey(asset.content,String(asset.name||'Encuesta de KoboToolbox'));
   return {survey:{...survey,externalId:uid} as SurveyDefinition,warnings,submissions:Number(asset.deployment__submission_count)||0};
 }

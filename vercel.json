@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "buildCommand": "npm run build:frontend",
+  "buildCommand": "npm run build:frontend && node --import tsx migrations/releasePaving.ts",
   "installCommand": "npm ci --no-audit --no-fund --fetch-timeout=60000 --fetch-retries=1",
   "outputDirectory": "dist",
   "functions": {"api/community-draws.ts": {"maxDuration": 60}, "api/whatsapp-pilot.ts": {"maxDuration": 300}, "api/whatsapp-cloud.ts": {"maxDuration": 300}, "api/sorteapp-rewards.ts": {"maxDuration": 60}},
