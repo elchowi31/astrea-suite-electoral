@@ -2,7 +2,7 @@ import {koboRequest, KoboError, validAssetUid, type KoboConfig} from './kobo.js'
 import {hasPavingSchema, isPavingName, type PavingAsset} from './pavingIdentity.js';
 import {PAVING_FIELDS, summarizePaving} from './pavingSummary.js';
 
-type Options=NonNullable<Parameters<typeof koboRequest>[3]>&{onCatalog?:(surveys:number,byTitle:number)=>void};
+type Options=NonNullable<Parameters<typeof koboRequest>[3]>&{onCatalog?:(surveys:number,byTitle:number)=>void;onDesign?:(item:PavingAsset)=>void};
 type Page<T>={count:number;next?:string|null;results:T[]};
 
 // La organización sale de la configuración privada del servidor. Nunca elegir la primera de varias.
@@ -54,10 +54,14 @@ export async function findPaving(config:KoboConfig,options:Options={}):Promise<P
   for(let i=0;i<uids.length;i+=4){
     const forms=await Promise.all(uids.slice(i,i+4).map(detail));
     for(const asset of forms){
+      options.onDesign?.(asset);
       const settings=Array.isArray(asset.content?.settings)?asset.content.settings[0]:asset.content?.settings;
       const intro=asset.content?.survey?.find(q=>(q.name||q.$autoname)==='presentacion');
       const matchesText=String(intro?.label||'').includes('antes de la pavimentación en Astrea')&&hasPavingSchema(asset);
-      if(!matchesText&&![settings?.id_string,settings?.form_id].includes('astrea_previa_pavimentacion')&&!isPavingName(settings?.form_title))continue;
+      const names=new Set(asset.content?.survey?.map(q=>q.name||q.$autoname));
+      const matchesDesign=hasPavingSchema(asset)&&['q02_medios','q03_acta','q06_garaje','q07_acueducto',
+        'q08_alcantarillado','q10_categoria','q13_observaciones','control_total','cantidad_m_6','cantidad_f_6'].every(k=>names.has(k));
+      if(!matchesDesign&&!matchesText&&![settings?.id_string,settings?.form_id].includes('astrea_previa_pavimentacion')&&!isPavingName(settings?.form_title))continue;
       if(!hasPavingSchema(asset))throw mismatch();
       if(found)throw ambiguous();
       found=asset;
