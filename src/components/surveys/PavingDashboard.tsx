@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {ClipboardCheck,House,MapPin,RefreshCw,Store,Users} from 'lucide-react';
 import {pavingReport} from '../../lib/koboApi';
 import {formatNumber as num,percent,ratio} from '../../lib/surveyAnalytics';
-import type {PavingSummary} from '../../server/pavingSummary';
+import {pavingQuestions, type PavingSummary} from '../../server/pavingSummary';
 import {usePageReport,type PageReport} from '../PageReports';
 import './survey-dashboard.css';
 
@@ -18,9 +18,9 @@ const limited='El detalle de respuestas y población se mostrará a partir de ci
 const scope='Los resultados describen a los hogares encuestados. Los locales independientes se cuentan por separado.';
 const multiple='Cada hogar pudo elegir varias opciones. Los porcentajes pueden sumar más del 100 %.';
 
-function indicators(s:PavingSummary,gps:boolean){
+function indicators(s:PavingSummary,gps:boolean,local=false){
   const items=[
-    {label:'Envíos recibidos',value:s.received,detail:'Total en Kobo',icon:ClipboardCheck},
+    {label:'Envíos recibidos',value:s.received,detail:local?'En el archivo':'Total en Kobo',icon:ClipboardCheck},
     {label:'Hogares únicos',value:s.households,detail:'Entrevistas de campo',icon:House},
     {label:'Locales únicos',value:s.shops,detail:'Sin residentes',icon:Store},
   ];
@@ -37,8 +37,8 @@ function report(data:Reading,organization:string,q?:Question):PageReport{
   const s=data.summary;
   const out:PageReport & Required<Pick<PageReport,'charts'>>={
     title,organization,demo:false,
-    note:'KoboToolbox · '+dateLabel(data.asOf)+' (Bogotá). '+scope+' '+(s.households<5?limited:q?.multiple?multiple:''),
-    metrics:indicators(s,data.gps).map(({label,value,detail})=>({label,value,detail})),
+    note:(data.local?'Exportación de Kobo leída en el dispositivo · ':'KoboToolbox · ')+dateLabel(data.asOf)+' (Bogotá). '+scope+' '+(s.households<5?limited:q?.multiple?multiple:''),
+    metrics:indicators(s,data.gps,data.local).map(({label,value,detail})=>({label,value,detail})),
     charts:[],tables:[{title:'Control de envíos',columns:['Motivo de exclusión','Envíos'],
       rows:[['Pruebas',s.pilots],['Repeticiones',s.duplicates],['Otros descartes',s.discarded]]}],
   };
@@ -87,7 +87,7 @@ function Results({data,organization}:{data:Reading;organization:string}){
   usePageReport(()=>report(data,organization,q),true,20);
   return <>
     <section className="manager-kpis" aria-label="Avance de la encuesta">
-      {indicators(s,data.gps).map(({label,value,detail,icon:Icon})=><div className="manager-kpi" key={label}>
+      {indicators(s,data.gps,data.local).map(({label,value,detail,icon:Icon})=><div className="manager-kpi" key={label}>
         <span className="manager-kpi-title">{label}<Icon size={17} color="#67e8f9" aria-hidden/></span>
         <strong className="manager-kpi-value">{num(value)}</strong><span className="survey-detail">{detail}</span>
       </div>)}
@@ -128,19 +128,49 @@ export function PavingDashboard(props:Props){
   return <React.Fragment key={props.tenantId}><Dashboard {...props}/></React.Fragment>;
 }
 
+function Questionnaire(){
+  return <details className="compact-disclosure">
+    <summary>Ver cuestionario · 22 preguntas cerradas y una abierta</summary>
+    <div className="grid gap-3 py-3 text-sm">
+      <p>La entrevista es voluntaria. La visita se identifica por tramo, localidad y código del predio.
+        El conteo de personas por edad y sexo se realiza en los hogares que aceptan informarlo.</p>
+      {pavingQuestions.map(item=><details className="rounded-lg border border-slate-700 p-2" key={item.label}>
+        <summary className="cursor-pointer">{item.label}</summary>
+        <p className="py-1 text-xs text-cyan-300">{item.multiple?'Selección múltiple':'Una respuesta'}</p>
+        <ul className="list-disc pl-5">{item.options.map(o=><li key={o}>{o}</li>)}</ul>
+      </details>)}
+      <p>13. ¿Qué inquietud o sugerencia quiere compartir antes del inicio de los trabajos?</p>
+      <p>Las respuestas abiertas y las coordenadas quedan reservadas al equipo de obra.</p>
+    </div>
+  </details>;
+}
+
 function Dashboard({tenantId,organization}:Props){
   const [data,setData]=useState<Reading|null>(null);
   const [error,setError]=useState('');
   const [loading,setLoading]=useState(true);
-  const refresh=useRef<()=>void>(()=>{});
+  const refresh=useRef<(version?:string)=>void>(()=>{});
+  const localRef=useRef(false);
+  const [fileError,setFileError]=useState('');
+  async function openFile(file:File){
+    if(loading)return;
+    localRef.current=true;setLoading(true);setFileError('');
+    try{
+      const {readPavingFile}=await import('../../lib/pavingFile');
+      setData(await readPavingFile(file));setError('');
+    }catch(err){
+      localRef.current=!!data?.local;
+      setFileError(err instanceof Error?err.message:'No se pudo leer la exportación.');
+    }finally{setLoading(false);}
+  }
   useEffect(()=>{
     let live=true,busy=false,last=-Infinity,timer:number;
-    const read=async()=>{
+    const read=async(version?:string)=>{
       if(!live||busy)return;
       window.clearTimeout(timer);
-      busy=true;setLoading(true);setError('');
+      busy=true;localRef.current=false;setLoading(true);setError('');setFileError('');
       try{
-        const reply=await pavingReport(tenantId);
+        const reply=await pavingReport(tenantId,version);
         if(!reply?.summary||!Number.isFinite(Date.parse(reply.asOf)))throw new Error('Kobo no devolvió un resumen válido.');
         if(live)setData(reply);
       }catch(e){
@@ -150,7 +180,7 @@ function Dashboard({tenantId,organization}:Props){
         if(live){setLoading(false);timer=window.setTimeout(check,interval);}
       }
     };
-    const check=()=>{if(!document.hidden&&Date.now()-last>=interval)void read();};
+    const check=()=>{if(!localRef.current&&!document.hidden&&Date.now()-last>=interval)void read();};
     refresh.current=read;
     queueMicrotask(check);
     document.addEventListener('visibilitychange',check);
@@ -159,18 +189,32 @@ function Dashboard({tenantId,organization}:Props){
   return <div className="module-view survey-view">
     <div className="module-heading flex-wrap">
       <div className="min-w-0"><strong className="survey-org">{organization}</strong><h2>{title}</h2>
-        <p className="text-sm text-slate-400" role="status">{data?'KoboToolbox · '+dateLabel(data.asOf)+' (Bogotá)':'KoboToolbox'}
-          {loading?' · Consultando…':data?' · Actualización cada 15 minutos':''}</p>
+        <p className="text-sm text-slate-400" role="status">{data?(data.local?'Exportación leída · ':'KoboToolbox · ')+dateLabel(data.asOf)+' (Bogotá)':'KoboToolbox'}
+          {loading?' · Procesando…':data?.local?' · Solo en este dispositivo':data?' · Actualización cada 15 minutos':''}</p>
       </div>
       <button type="button" className="compact-button" disabled={loading} onClick={()=>refresh.current()}>
-        <RefreshCw size={16} aria-hidden/>{loading?'Consultando…':error?'Reintentar':'Actualizar'}
+        <RefreshCw size={16} aria-hidden/>{loading?'Procesando…':data?.local?'Volver a Kobo':error?'Reintentar':'Actualizar'}
       </button>
     </div>
     {error&&<p className="compact-alert" role="alert">{error}</p>}
+    <Questionnaire/>
+    <details className="compact-disclosure" open={error?true:undefined}>
+      <summary>Analizar una exportación de Kobo</summary>
+      <p className="py-2 text-sm">Seleccione el archivo de respuestas en Excel o CSV con nombres y valores XML. El análisis se realiza en este dispositivo. El archivo no se envía al servidor y los resultados se descartan al salir.</p>
+      <input type="file" accept=".xlsx,.csv" aria-label="Exportación de respuestas de Kobo" className="block w-full min-w-0 text-sm"
+        disabled={loading} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file)void openFile(file);}}/>
+      {fileError&&<p role="alert" className="compact-alert">{fileError}</p>}
+    </details>
     {data&&<div className="manager-dashboard survey-dashboard">
-      {!data.deployed&&<p className="survey-scope">La recolección está inactiva en Kobo. Revise la publicación del formulario.</p>}
-      <p>Formulario de Kobo · {data.gps?'Campo GPS disponible':'Sin campo GPS'}</p>
-      <Results data={data} organization={organization}/>
+      {!data.local&&<>
+        {!data.deployed&&<p className="survey-scope">La recolección está inactiva en Kobo. Revise la publicación del formulario.</p>}
+        {data.draft?<p>Hay cambios pendientes en Kobo. Revise el borrador antes de actualizar el GPS.</p>:
+          data.deployed&&<p>Formulario de Kobo · {data.gps?'Campo GPS disponible':'Sin campo GPS'}</p>}
+        {data.updateVersion&&<button type="button" className="compact-button" disabled={loading} onClick={()=>{
+          if(window.confirm('¿Agregar el GPS opcional después del código de predio y volver a publicar la encuesta previa en Kobo?'))refresh.current(data.updateVersion);
+        }}><MapPin size={16} aria-hidden/>Activar GPS en Kobo</button>}
+      </>}
+      <React.Fragment key={data.local?'file':'kobo'}><Results data={data} organization={organization}/></React.Fragment>
     </div>}
   </div>;
 }

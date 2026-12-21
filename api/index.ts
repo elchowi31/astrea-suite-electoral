@@ -4,6 +4,7 @@ import {validateOperationalSnapshot} from '../src/lib/operationalSnapshot.js';
 import {generateWorkspaceJson} from '../src/server/workspaceAi.js';
 import {parseSuggestedForm} from '../src/lib/formDesign.js';
 import {KoboError,deployKoboForm,getKoboForm,getKoboSubmissions,koboConfig,koboStatus,listKoboForms,validAssetUid} from '../src/server/kobo.js';
+import {installGps} from '../src/server/pavingGps.js';
 import {pavingEnabled,readPaving} from '../src/server/pavingKobo.js';
 import {surveyFollowUp} from '../src/server/surveyFollowUp.js';
 import {connectKobo,receiveKobo,receptionContext,verifyKoboNotification} from '../src/server/koboReception.js';
@@ -172,7 +173,20 @@ async function handleKobo(pathname: string, user: TokenPayload, token: string, b
       return json(res,200,{success:true,...result});
     }
     if (pathname === '/api/kobo/status') return json(res, 200, { success: true, configured: true, ...await koboStatus(config),paving:admin&&pavingEnabled(config,tenantId) });
-    if(pathname==='/api/kobo/pavimentacion')return json(res,200,{success:true,...await readPaving(config,tenantId)});
+    if(pathname==='/api/kobo/pavimentacion'){
+      if(body.action==='activarGPS'){
+        if(typeof body.version!=='string'||!body.version||body.confirmed!==true)
+          return json(res,422,{success:false,error:'Actualice el tablero y confirme la edición del formulario.'});
+        try{
+          await installGps(config,{},body.version);
+        }catch(error){
+          if(error instanceof KoboError&&error.status===409)
+            return json(res,409,{success:false,error:'No se pudo confirmar la publicación del GPS. Revise la titularidad y los borradores en Kobo antes de reintentar.'});
+          throw error;
+        }
+      }
+      return json(res,200,{success:true,...await readPaving(config,tenantId)});
+    }
     if (pathname === '/api/kobo/forms') return json(res, 200, { success: true, forms: await listKoboForms(config) });
     if (!validAssetUid(body.uid) && pathname !== '/api/kobo/deploy') return json(res, 422, { success: false, error: 'Indique el identificador del formulario de Kobo.' });
     if (pathname === '/api/kobo/form') return json(res, 200, { success: true, ...await getKoboForm(config, body.uid as string) });

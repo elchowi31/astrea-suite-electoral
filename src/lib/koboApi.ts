@@ -46,6 +46,6 @@ export async function koboSubmissions(tenantId:string,uid:string,onPage?:(loaded
   return {responses,total,complete:start===null,signedIds:[...signedIds]};
 }
 
-export const pavingReport=(tenantId:string)=>post<{
-  asOf:string;gps:boolean;deployed:boolean;summary:import('../server/pavingSummary').PavingSummary;
-}>('/api/kobo/pavimentacion',{tenantId});
+export const pavingReport=(tenantId:string,version?:string)=>post<{
+  asOf:string;gps:boolean;deployed:boolean;local?:boolean;draft?:boolean;updateVersion?:string;summary:import('../server/pavingSummary').PavingSummary;
+}>('/api/kobo/pavimentacion',version?{tenantId,version,confirmed:true,action:'activarGPS'}:{tenantId});
