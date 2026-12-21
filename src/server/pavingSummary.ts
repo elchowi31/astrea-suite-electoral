@@ -197,3 +197,8 @@ export function summarizePaving(rows:Record<string,unknown>[]):PavingSummary{
   out.questions=items.map(item=>tally(item,households));
   return out;
 }
+
+/** Opciones fijas del formulario para consultar el cuestionario sin respuestas. */
+export const pavingQuestions=items.map(q=>({
+  label:q.label, multiple:!!q.multiple, options:Object.values(q.values)
+}));

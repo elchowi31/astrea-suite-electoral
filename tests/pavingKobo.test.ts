@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {koboConfig,getKoboSubmissions,listKoboForms} from '../src/server/kobo';
 import {findPaving,readPaving} from '../src/server/pavingKobo';
-import {installGps,withOptionalGps} from '../migrations/pavingGps';
+import {installGps,withOptionalGps} from '../src/server/pavingGps';
 import type {PavingAsset} from '../src/server/pavingIdentity';
 
 const config=koboConfig({KOBO_API_TOKEN:'solo-prueba',KOBO_TENANT_IDS:'municipio'})!;
@@ -110,4 +110,13 @@ test('detiene la consulta si se repite una página y no inventa datos en un borr
   const data=await readPaving(config,'municipio',f);
   assert.equal(data.deployed,false);assert.equal(data.summary.received,0);
   assert.equal(await installGps(config,f),'gps-en-borrador');assert.equal(f.writes.length,1);
+});
+
+test('una vista desactualizada no puede publicar sobre cambios en curso',async()=>{
+  const f=fixture();
+  const data=await readPaving(config,'municipio',f);
+  assert.equal(data.updateVersion,'orig');
+  f.asset.version_id='edicion';
+  await assert.rejects(installGps(config,f,data.updateVersion),/cambio-concurrente/);
+  assert.deepEqual(f.writes,[]);
 });

@@ -1,8 +1,8 @@
-// Migración única del proyecto existente. No crea formularios ni cambia los permisos.
-import {koboRequest,KoboError,type KoboConfig} from '../src/server/kobo.js';
-import {findPaving} from '../src/server/pavingKobo.js';
-import type {PavingAsset} from '../src/server/pavingIdentity.js';
-import type {KoboContent} from '../src/lib/surveys.js';
+// Actualización a solicitud del administrador del proyecto existente. No crea formularios ni cambia los permisos.
+import {koboRequest,KoboError,type KoboConfig} from './kobo.js';
+import {findPaving} from './pavingKobo.js';
+import type {PavingAsset} from './pavingIdentity.js';
+import type {KoboContent} from '../lib/surveys.js';
 type Options=NonNullable<Parameters<typeof findPaving>[1]>;
 const note='Solo si usted lo autoriza, registraremos la ubicación GPS de esta visita para ubicar el acceso al predio durante la obra. Puede participar sin dar su ubicación.';
 const key=(q:Record<string,unknown>)=>String(q.name||q.$autoname||'');
@@ -47,10 +47,12 @@ function checkDraft(asset:PavingAsset,expected:KoboContent){
     return blocked('validacion-posterior');
 }
 
-export async function installGps(config:KoboConfig,options:Options={}){
+export async function installGps(config:KoboConfig,options:Options={},expectedVersion?:string){
   const a=await findPaving(config,options);
+  if(expectedVersion!==undefined&&(!expectedVersion||a.version_id!==expectedVersion))return blocked('cambio-concurrente');
   const content=a.content!;
   if(hasPoint(content))return a.version_id===a.deployed_version_id&&a.deployment__active?'gps-existente':'gps-borrador';
+  if(expectedVersion!==undefined&&!a.deployment__active)return blocked('proyecto-inactivo');
   if(!a.version_id||!a.owner__username)return blocked('sin-identidad');
   if(a.has_deployment&&(!a.deployment__active||a.version_id!==a.deployed_version_id))return blocked('borrador-o-archivo');
   if(a.deployment__active&&a.version_id!==a.deployed_version_id)return blocked('version-en-edicion');

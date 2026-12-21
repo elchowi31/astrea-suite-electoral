@@ -2,7 +2,7 @@ import {koboRequest, KoboError, validAssetUid, type KoboConfig} from './kobo.js'
 import {hasPavingSchema, isPavingName, type PavingAsset} from './pavingIdentity.js';
 import {PAVING_FIELDS, summarizePaving} from './pavingSummary.js';
 
-type Options=NonNullable<Parameters<typeof koboRequest>[3]>&{onCatalog?:(surveys:number,byTitle:number)=>void;onDesign?:(item:PavingAsset)=>void};
+type Options=NonNullable<Parameters<typeof koboRequest>[3]>;
 type Page<T>={count:number;next?:string|null;results:T[]};
 
 // La organización sale de la configuración privada del servidor. Nunca elegir la primera de varias.
@@ -39,7 +39,6 @@ export async function findPaving(config:KoboConfig,options:Options={}):Promise<P
     if(!page.results.length||start>=2000)throw new KoboError('No se pudo revisar el catálogo completo de Kobo.',409);
   }
   const named=[...catalog.values()].filter(row=>isPavingName(row.name));
-  options.onCatalog?.(catalog.size,named.length);
   if(named.length>1)throw ambiguous();
   if(named.length===1){
     const asset=await detail(named[0].uid);
@@ -54,7 +53,6 @@ export async function findPaving(config:KoboConfig,options:Options={}):Promise<P
   for(let i=0;i<uids.length;i+=4){
     const forms=await Promise.all(uids.slice(i,i+4).map(detail));
     for(const asset of forms){
-      options.onDesign?.(asset);
       const settings=Array.isArray(asset.content?.settings)?asset.content.settings[0]:asset.content?.settings;
       const intro=asset.content?.survey?.find(q=>(q.name||q.$autoname)==='presentacion');
       const matchesText=String(intro?.label||'').includes('antes de la pavimentación en Astrea')&&hasPavingSchema(asset);
@@ -76,7 +74,8 @@ export async function readPaving(config:KoboConfig,tenantId:string,options:Optio
   const asset=await findPaving(config,options);
   const deployed=asset.deployment__active===true;
   const draft=!!asset.deployed_version_id&&asset.deployed_version_id!==asset.version_id;
-  const gps=!draft&&deployed&&!!asset.content?.survey?.some(q=>q.type==='geopoint');
+  const gps=!draft&&deployed&&!!asset.content?.survey?.some(q=>['geopoint','start-geopoint','start_geopoint'].includes(String(q.type)));
+  const updateVersion=deployed&&!gps&&!draft&&asset.version_id&&asset.deployed_version_id===asset.version_id?asset.version_id:undefined;
   const rows:Record<string,unknown>[]=[];
   const ids=new Set<string>();
   const selected=PAVING_FIELDS.filter(path=>!path.endsWith('/precision_metros')||asset.content?.survey?.some(q=>(q.name||q.$autoname)==='precision_metros'));
@@ -100,5 +99,5 @@ export async function readPaving(config:KoboConfig,tenantId:string,options:Optio
       if(!page.results.length||!page.next)throw changed();
     }
   }
-  return {asOf:new Date().toISOString(),deployed,gps,summary:summarizePaving(rows)};
+  return {asOf:new Date().toISOString(),deployed,gps,draft,updateVersion,summary:summarizePaving(rows)};
 }
