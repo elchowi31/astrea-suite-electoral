@@ -51,6 +51,7 @@ async function source(ctx:Context,tenantId:string,surveyId:string){
 
 export async function connectKobo(ctx:Context,tenantId:string,surveyId:string,enable:boolean){
   const {src,survey}=await source(ctx,tenantId,surveyId);
+  if(enable)await getKoboForm(ctx.config,src.asset,ctx);
   const id=serviceId(src),path='recepcion_kobo/'+id,db=surveyStore(ctx);
   const saved=(await db.read([path])).get(path);
   const name='Astrea '+id.slice(0,16);
@@ -123,6 +124,7 @@ export async function receiveKobo(ctx:Context,id:string,body:Record<string,unkno
   const {src,def,survey}=await source(ctx,String(binding.tenantId),String(binding.surveyId));
   if(serviceId(src)!==id||src.asset!==binding.asset||survey.ownerId!==binding.ownerId||survey.createdAt!==binding.createdAt)throw denied();
   const {asset,surveyId,tenantId}=src;
+  const {survey:original}=await getKoboForm(ctx.config,asset,ctx);
   let externalId=submissionId(body);
   const base='/api/v2/assets/'+asset+'/data/';
   const uuid=typeof body._uuid==='string'&&/^[a-zA-Z0-9-]{8,80}$/.test(body._uuid)?body._uuid:'';
@@ -132,7 +134,6 @@ export async function receiveKobo(ctx:Context,id:string,body:Record<string,unkno
     (await koboRequest(ctx.config,base+'?format=json&limit=1&query='+encodeURIComponent(JSON.stringify({_uuid:uuid})),{},ctx) as {results:Record<string,unknown>[]}).results?.[0];
   if(!raw||!submissionId(raw)||externalId&&submissionId(raw)!==externalId||uuid&&raw._uuid!==uuid)throw denied();
   externalId=submissionId(raw);
-  const {survey:original}=await getKoboForm(ctx.config,asset,ctx);
   const parsed=await toSurveyResponse(raw,original,{source:'kobo',hash:householdHash(ctx.config,asset)});
   if(!parsed)throw denied();
   const row=applySavedPrivacy(def,parsed);

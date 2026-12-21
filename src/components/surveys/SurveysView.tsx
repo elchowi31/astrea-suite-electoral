@@ -9,13 +9,15 @@ import {usePageReport} from '../PageReports';
 import {deleteSurvey,newSurveyId,saveSurvey,subscribeSurveyResponses,subscribeSurveys,SURVEY_STATUS_LABELS,type StoredSurvey,type SurveyStatus} from '../../lib/surveyStore';
 import {SURVEY_TEMPLATES} from '../../lib/surveyTemplates';
 import type {SurveyDefinition,SurveyResponse} from '../../lib/surveys';
+import {koboStatus,type KoboStatus} from '../../lib/koboApi';
+import {PavingDashboard} from './PavingDashboard';
 import {SurveyBuilder} from './SurveyBuilder';
 import {SurveyForm} from './SurveyForm';
 import {SurveyDashboard} from './SurveyDashboard';
 import {SurveyImportPanel,SurveySyncPanel} from './SurveyConnections';
 
 const SOURCE_LABELS:Record<StoredSurvey['source'],string>={app:'Creada en la app',kobo:'KoboToolbox','google-forms':'Google Forms',file:'Archivo'};
-type Screen={kind:'list'}|{kind:'new';definition:SurveyDefinition}|{kind:'detail';id:string;tab:'results'|'answer'|'edit'};
+type Screen={kind:'list'}|{kind:'paving';tenantId:string}|{kind:'new';definition:SurveyDefinition}|{kind:'detail';id:string;tab:'results'|'answer'|'edit'};
 
 export function SurveysView({user,tenantId:activeId,tenantName:activeName,candidates,tenants,onMap}:{user:UserProfile;tenantId:string;tenantName:string;candidates:Candidate[];tenants:Tenant[];onMap?:(tenantId:string)=>void}){
   const global=user.role==='AdminGlobal';
@@ -31,6 +33,16 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
   const current=screen.kind==='detail'?surveys.find(s=>s.id===screen.id)||null:null;
   const tenantId=global?(current?.tenantId||filter||homeId):homeId;
   const tenantName=orgName(tenantId);
+  const [connection,setConnection]=useState<{tenantId:string;status:KoboStatus}|null>(null);
+  const kobo=connection?.tenantId===tenantId?connection.status:null;
+  useEffect(()=>{
+    let live=true;
+    setConnection(null);
+    if(supervisor&&tenantId&&screen.kind==='list'){
+      void koboStatus(tenantId).then(status=>{if(live)setConnection({tenantId,status});});
+    }
+    return ()=>{live=false;};
+  },[supervisor,tenantId,screen.kind]);
   const [externalCandidates,setExternalCandidates]=useState<Candidate[]>([]);
   useEffect(()=>{
     if(global&&current&&tenantId!==activeId)return subscribeToCollection<Candidate>('candidatos',setExternalCandidates,[],tenantId);
@@ -70,6 +82,9 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
     void update(survey,{excludedIds:[...set]},'Se actualizó la base del tablero.');
   };
   const remove=(survey:StoredSurvey)=>{if(!window.confirm(`¿Eliminar «${survey.title}» y sus ${responses.length} respuestas guardadas en la plataforma? No se borra nada en Kobo ni en Google Forms.`))return;void run(async()=>{await deleteSurvey(survey,responses.map(r=>r.id));back();});};
+
+  if(screen.kind==='paving'&&global&&screen.tenantId===tenantId)
+    return <PavingDashboard tenantId={tenantId} organization={tenantName}/>;
 
   if(screen.kind==='new')return <div className="module-view"><div className="module-heading"><h2>Nueva encuesta</h2></div>
     <SurveyBuilder initial={screen.definition} busy={busy} onCancel={back} onSave={definition=>void createSurvey(definition)}/>{error&&<p className="compact-alert" role="alert">{error}</p>}</div>;
@@ -133,7 +148,16 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
     <div className="module-heading"><div><h2>Encuestas y sondeos</h2><p className="text-sm text-slate-400">{canOperate?'Cree sondeos internos, recoja respuestas en la app o tráigalas de KoboToolbox y Google Forms, y vea los resultados aquí.':'Responda los sondeos abiertos por su organización.'}</p></div>
       {canOperate&&onMap&&<button type="button" className="compact-button" onClick={()=>onMap(global?filter:homeId)}><MapPinned size={16} aria-hidden/> Ver todas en el mapa</button>}</div>
     {error&&<p className="compact-alert" role="alert">{error}</p>}
-    {loading?<p className="compact-state">Cargando encuestas…</p>:visible.length===0?<p className="compact-state">{canOperate?'Aún no hay encuestas. Cree una o tráigala de Kobo o Google Forms.':'No hay sondeos abiertos en este momento.'}</p>:
+    {global&&kobo?.paving&&<button type="button" onClick={()=>setScreen({kind:'paving',tenantId})}
+      className="flex w-full items-start gap-3 rounded-lg border border-cyan-700 bg-slate-900/60 p-3 text-left hover:border-cyan-400">
+      <ChartColumn size={20} className="mt-1 shrink-0 text-cyan-300" aria-hidden/>
+      <span className="min-w-0"><span className="survey-org">{tenantName}</span>
+        <strong className="block">Encuesta previa a la pavimentación · Astrea, Cesar</strong>
+        <span className="text-xs text-slate-400">KoboToolbox · Resultados generales</span>
+        <span className="block text-sm text-cyan-300">Ver tablero gerencial</span>
+      </span>
+    </button>}
+    {loading?<p className="compact-state">Cargando encuestas…</p>:visible.length===0?kobo?.paving?null:<p className="compact-state">{canOperate?'Aún no hay encuestas. Cree una o tráigala de Kobo o Google Forms.':'No hay sondeos abiertos en este momento.'}</p>:
       <ul className="grid gap-2">{visible.map(s=><li key={s.id}><button type="button" className="flex w-full items-start gap-3 rounded-lg border border-slate-700 bg-slate-900/60 p-3 text-left hover:border-cyan-500" onClick={()=>{setNotice('');setScreen({kind:'detail',id:s.id,tab:canOperate?'results':'answer'});}}>
         <ClipboardList size={20} className="mt-0.5 shrink-0 text-cyan-300" aria-hidden/><span className="min-w-0">
           {global&&<span className="survey-org">{orgName(s.tenantId)}</span>}
@@ -141,7 +165,7 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
     {canOperate&&<React.Fragment key={tenantId}>
       <h3 className="text-sm font-semibold text-slate-200">Crear o importar en {tenantName}</h3>
       <div className="module-actions">{SURVEY_TEMPLATES.map(t=><button key={t.id} type="button" className={`compact-button${t.id==='blank'?' is-primary':''}`} onClick={()=>setScreen({kind:'new',definition:structuredClone(t.definition)})}><Plus size={16}/>{t.label}</button>)}</div>
-      <SurveyImportPanel user={user} tenantId={tenantId} canManage={supervisor} onCreated={survey=>setScreen({kind:'detail',id:survey.id,tab:'results'})}/>
+      <SurveyImportPanel kobo={kobo} user={user} tenantId={tenantId} canManage={supervisor} onCreated={survey=>setScreen({kind:'detail',id:survey.id,tab:'results'})}/>
     </React.Fragment>}
   </div>;
 }

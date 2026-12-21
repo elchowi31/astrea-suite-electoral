@@ -4,6 +4,7 @@ import {validateOperationalSnapshot} from '../src/lib/operationalSnapshot.js';
 import {generateWorkspaceJson} from '../src/server/workspaceAi.js';
 import {parseSuggestedForm} from '../src/lib/formDesign.js';
 import {KoboError,deployKoboForm,getKoboForm,getKoboSubmissions,koboConfig,koboStatus,listKoboForms,validAssetUid} from '../src/server/kobo.js';
+import {pavingEnabled,readPaving} from '../src/server/pavingKobo.js';
 import {surveyFollowUp} from '../src/server/surveyFollowUp.js';
 import {connectKobo,receiveKobo,receptionContext,verifyKoboNotification} from '../src/server/koboReception.js';
 import type {SurveyDefinition} from '../src/lib/surveys.js';
@@ -136,7 +137,7 @@ export async function authorize(req: ApiRequest, res: ServerResponse) {
 }
 
 // Orígenes de la app instalada (Capacitor). La API se autoriza con token Bearer, no con cookies.
-export const KOBO_ROUTES = ['/api/kobo/status', '/api/kobo/forms', '/api/kobo/form', '/api/kobo/submissions', '/api/kobo/deploy', '/api/kobo/seguimiento','/api/kobo/automatico'];
+export const KOBO_ROUTES = ['/api/kobo/status', '/api/kobo/pavimentacion', '/api/kobo/forms', '/api/kobo/form', '/api/kobo/submissions', '/api/kobo/deploy', '/api/kobo/seguimiento','/api/kobo/automatico'];
 const KOBO_ROLES = ['AdminTenant', 'Gobernador', 'Diputado', 'Alcalde', 'Concejal', 'JefePolitico'];
 
 /** Kobo usa un token compartido: solo perfiles directivos de organizaciones autorizadas en KOBO_TENANT_IDS. */
@@ -155,6 +156,8 @@ async function handleKobo(pathname: string, user: TokenPayload, token: string, b
     return json(res,200,{success:true,configured:false,connected:false});
   if(pathname==='/api/kobo/automatico'&&!config)return json(res,503,{success:false,error:'No hay una cuenta de Kobo conectada.'});
   if(pathname==='/api/kobo/seguimiento'&&!config)return json(res,503,{success:false,error:'La conexión de Kobo no está disponible.'});
+  if(pathname==='/api/kobo/pavimentacion'&&(!config||!admin||!pavingEnabled(config,tenantId)))
+    return json(res,403,{success:false,error:'Este tablero requiere la cuenta administradora y la organización conectada a Kobo.'});
   if (!config) return json(res, 200, { success: true, configured: false, connected: false });
   if (!config.tenants.has(tenantId)) return json(res, 403, { success: false, configured: false, error: 'Esta organización no tiene una cuenta de Kobo conectada.' });
   try {
@@ -168,7 +171,8 @@ async function handleKobo(pathname: string, user: TokenPayload, token: string, b
         userId:user.sub,token,admin,tenantId,config,profile},body);
       return json(res,200,{success:true,...result});
     }
-    if (pathname === '/api/kobo/status') return json(res, 200, { success: true, configured: true, ...await koboStatus(config) });
+    if (pathname === '/api/kobo/status') return json(res, 200, { success: true, configured: true, ...await koboStatus(config),paving:admin&&pavingEnabled(config,tenantId) });
+    if(pathname==='/api/kobo/pavimentacion')return json(res,200,{success:true,...await readPaving(config,tenantId)});
     if (pathname === '/api/kobo/forms') return json(res, 200, { success: true, forms: await listKoboForms(config) });
     if (!validAssetUid(body.uid) && pathname !== '/api/kobo/deploy') return json(res, 422, { success: false, error: 'Indique el identificador del formulario de Kobo.' });
     if (pathname === '/api/kobo/form') return json(res, 200, { success: true, ...await getKoboForm(config, body.uid as string) });
