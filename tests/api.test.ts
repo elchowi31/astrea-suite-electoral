@@ -160,3 +160,41 @@ test('WhatsApp pilot accepts only supported native preflights and still requires
  const foreign=await nativeFetch(`${base}/api/whatsapp/pilot`,{method:'OPTIONS',headers:{Origin:'https://other.example'}});assert.equal(foreign.status,403);assert.equal(foreign.headers.get('Access-Control-Allow-Origin'),null);
 });
 
+
+test('pavimentación requiere sesión global, organización activa y Kobo configurado para esa organización',async()=>{
+  const original=globalThis.fetch;
+  const before={...process.env};
+  const requestPaving=(admin:boolean,tenantId='tenant-a')=>nativeFetch(base+'/api/kobo/pavimentacion',{
+    method:'POST',headers:{Authorization:'Bearer '+token({sub:'paving-admin',admin}),'Content-Type':'application/json'},
+    body:JSON.stringify({tenantId,uid:'no-elegir-proyectos-desde-el-cliente'})
+  });
+  let calls=0;
+  try{
+    process.env.KOBO_API_TOKEN='token-prueba-local';
+    process.env.KOBO_SERVER='https://kf.kobotoolbox.org';
+    process.env.KOBO_TENANT_IDS='tenant-a';
+    delete process.env.KOBO_PAVING_TENANT_ID;
+    globalThis.fetch=async(url,init)=>{
+      if(String(url).startsWith('https://kf.kobotoolbox.org/')){
+        calls++;return Response.json({count:0,results:[]});
+      }
+      return original(url,init);
+    };
+    assert.equal((await nativeFetch(base+'/api/kobo/pavimentacion',{method:'POST'})).status,401);
+    assert.equal((await requestPaving(false)).status,403);
+    assert.equal((await requestPaving(true,'tenant-b')).status,403);
+    tenantActive=false;assert.equal((await requestPaving(true)).status,403);tenantActive=true;
+    process.env.KOBO_TENANT_IDS='tenant-b';
+    assert.equal((await requestPaving(true)).status,403);
+    assert.equal(calls,0);
+    process.env.KOBO_TENANT_IDS='tenant-a';
+    const empty=await requestPaving(true);
+    assert.equal(empty.status,404);assert.equal(calls,1);
+    assert.equal(empty.headers.get('cache-control'),'no-store');
+  }finally{
+    globalThis.fetch=original;tenantActive=true;
+    for(const key of ['KOBO_API_TOKEN','KOBO_SERVER','KOBO_TENANT_IDS','KOBO_PAVING_TENANT_ID']){
+      if(before[key]===undefined)delete process.env[key];else process.env[key]=before[key];
+    }
+  }
+});

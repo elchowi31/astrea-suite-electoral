@@ -60,11 +60,12 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
   const back=()=>{setScreen({kind:'list'});setNotice('');};
   usePageBack('Encuestas y sondeos',back,screen.kind!=='list');
   const visible=useMemo(()=>surveys.filter(s=>(!global||!filter||s.tenantId===filter)&&(canOperate||s.status==='abierta')),[surveys,canOperate,global,filter]);
+  const showPaving=global&&kobo?.paving===true;
   usePageReport(()=>({
     title:'Encuestas y sondeos',demo:false,organization:global&&!filter?'Todas las organizaciones':tenantName,
-    metrics:[{label:'Encuestas',value:visible.length},{label:'Abiertas',value:visible.filter(s=>s.status==='abierta').length}],
+    metrics:[{label:'Encuestas',value:visible.length+Number(showPaving)},{label:'Abiertas',value:visible.filter(s=>s.status==='abierta').length}],
     tables:[{title:'Encuestas disponibles',columns:['Organización','Encuesta','Origen','Estado','Campos'],
-      rows:visible.map(s=>[orgName(s.tenantId),s.title,SOURCE_LABELS[s.source],SURVEY_STATUS_LABELS[s.status],s.definition.questions.length])}],
+      rows:[...(showPaving?[[tenantName,'Encuesta previa a la pavimentación · Astrea, Cesar','KoboToolbox','Resultados generales',null]]:[]),...visible.map(s=>[orgName(s.tenantId),s.title,SOURCE_LABELS[s.source],SURVEY_STATUS_LABELS[s.status],s.definition.questions.length])]}],
   }),screen.kind==='list'&&!loading&&!error);
 
   const run=async(task:()=>Promise<void>)=>{setBusy(true);setError('');try{await task();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
@@ -148,7 +149,7 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
     <div className="module-heading"><div><h2>Encuestas y sondeos</h2><p className="text-sm text-slate-400">{canOperate?'Cree sondeos internos, recoja respuestas en la app o tráigalas de KoboToolbox y Google Forms, y vea los resultados aquí.':'Responda los sondeos abiertos por su organización.'}</p></div>
       {canOperate&&onMap&&<button type="button" className="compact-button" onClick={()=>onMap(global?filter:homeId)}><MapPinned size={16} aria-hidden/> Ver todas en el mapa</button>}</div>
     {error&&<p className="compact-alert" role="alert">{error}</p>}
-    {global&&kobo?.paving&&<button type="button" onClick={()=>setScreen({kind:'paving',tenantId})}
+    {showPaving&&<button type="button" onClick={()=>setScreen({kind:'paving',tenantId})}
       className="flex w-full items-start gap-3 rounded-lg border border-cyan-700 bg-slate-900/60 p-3 text-left hover:border-cyan-400">
       <ChartColumn size={20} className="mt-1 shrink-0 text-cyan-300" aria-hidden/>
       <span className="min-w-0"><span className="survey-org">{tenantName}</span>
@@ -157,7 +158,7 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
         <span className="block text-sm text-cyan-300">Ver tablero gerencial</span>
       </span>
     </button>}
-    {loading?<p className="compact-state">Cargando encuestas…</p>:visible.length===0?kobo?.paving?null:<p className="compact-state">{canOperate?'Aún no hay encuestas. Cree una o tráigala de Kobo o Google Forms.':'No hay sondeos abiertos en este momento.'}</p>:
+    {loading?<p className="compact-state">Cargando encuestas…</p>:visible.length===0?showPaving?null:<p className="compact-state">{canOperate?'Aún no hay encuestas. Cree una o tráigala de Kobo o Google Forms.':'No hay sondeos abiertos en este momento.'}</p>:
       <ul className="grid gap-2">{visible.map(s=><li key={s.id}><button type="button" className="flex w-full items-start gap-3 rounded-lg border border-slate-700 bg-slate-900/60 p-3 text-left hover:border-cyan-500" onClick={()=>{setNotice('');setScreen({kind:'detail',id:s.id,tab:canOperate?'results':'answer'});}}>
         <ClipboardList size={20} className="mt-0.5 shrink-0 text-cyan-300" aria-hidden/><span className="min-w-0">
           {global&&<span className="survey-org">{orgName(s.tenantId)}</span>}

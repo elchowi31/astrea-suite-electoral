@@ -125,7 +125,7 @@ function Results({data,organization}:{data:Reading;organization:string}){
 
 // El cambio de organización descarta los datos, la selección y cualquier consulta pendiente.
 export function PavingDashboard(props:Props){
-  return <Dashboard key={props.tenantId} {...props}/>;
+  return <React.Fragment key={props.tenantId}><Dashboard {...props}/></React.Fragment>;
 }
 
 function Dashboard({tenantId,organization}:Props){
