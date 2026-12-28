@@ -3,11 +3,12 @@ import { APIProvider, AdvancedMarker, Map, Pin, useMap } from '@vis.gl/react-goo
 import { googleLocationUrl, type Coordinate, type TerritoryPoint } from '../lib/territorialMaps';
 import type { GeographicLayer } from '../lib/geographicImport';
 import {DETAIL_ZOOM,mapFrame,shouldFit,type MapFrame} from '../lib/mapZoom';
-import { badgeStyle, markerColor, markerDimensions } from '../lib/markerLayout';
+import { badgeStyle, markerColor, markerDimensions, markerText } from '../lib/markerLayout';
 
 const API_KEY = import.meta.env.VITE_GOOGLE_MAPS_PLATFORM_KEY || '';
 interface Props {
   markerLabels?: Record<string, string>;
+  markerCounts?: Record<string, string>;
   center: Coordinate; closeUp?:Coordinate; fitScope?:string; points: TerritoryPoint[]; route: Coordinate[]; pickedLocation: Coordinate | null;
   onSelectPoint: (point: TerritoryPoint) => void; onPickLocation: (point: Coordinate) => void;
   geographicLayers?: GeographicLayer[]; fitCoordinates?:Coordinate[];fill?:boolean;onSelectFeature?:(layerId:string,featureId:string)=>void;
@@ -52,14 +53,15 @@ const GoogleOverlays: React.FC<Pick<Props, 'center' | 'closeUp' | 'fitScope' | '
   },[map,closeUp]);
   return null;
 };
-const GooglePoints: React.FC<Pick<Props,'points'|'markerLabels'|'onSelectPoint'>> = ({points,markerLabels,onSelectPoint}) => {
+const GooglePoints: React.FC<Pick<Props,'points'|'markerLabels'|'markerCounts'|'onSelectPoint'>> = ({points,markerLabels,markerCounts,onSelectPoint}) => {
   return <>
     {points.map(point=>{
-      const badge = markerLabels?.[point.id];
-      const center = badge ? -markerDimensions(badge).radius+'px' : undefined;
-      return <AdvancedMarker key={point.id} position={{lat:point.latitude,lng:point.longitude}} anchorLeft={center} anchorTop={center}
+      const badge = markerText(markerCounts?.[point.id], markerLabels?.[point.id]);
+      const isCircle = badge !== undefined;
+      const center = isCircle ? -markerDimensions(badge).radius+'px' : undefined;
+      return <AdvancedMarker key={point.id+(isCircle ? ':circle' : ':pin')} position={{lat:point.latitude,lng:point.longitude}} anchorLeft={center} anchorTop={center}
         title={`Ver ${point.name}`} onClick={()=>onSelectPoint(point)}>
-        {badge ? <span style={badgeStyle(badge,markerColor(point))}>{badge}</span> :
+        {isCircle ? <span style={badgeStyle(badge,markerColor(point))}>{badge}</span> :
           <Pin background={markerColor(point)} borderColor="#fff" glyphColor="#fff"/>}
       </AdvancedMarker>;
     })}
@@ -82,7 +84,7 @@ export const GoogleTerritorialMap: React.FC<Props> = props => {
       <Map defaultCenter={{ lat: props.center.latitude, lng: props.center.longitude }} defaultZoom={13}
         mapTypeId="hybrid" mapId={import.meta.env.VITE_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID'} gestureHandling="greedy" zoomControl={true} cameraControl={false}
         onClick={event => { if (event.detail.latLng) props.onPickLocation({ latitude: event.detail.latLng.lat, longitude: event.detail.latLng.lng }); }}>
-        <GooglePoints points={props.points} markerLabels={props.markerLabels} onSelectPoint={props.onSelectPoint}/>
+        <GooglePoints points={props.points} markerLabels={props.markerLabels} markerCounts={props.markerCounts} onSelectPoint={props.onSelectPoint}/>
         {props.pickedLocation && <AdvancedMarker position={{ lat: props.pickedLocation.latitude, lng: props.pickedLocation.longitude }} title="Ubicación seleccionada"><Pin background="#f59e0b" /></AdvancedMarker>}
         <GoogleOverlays center={props.center} fitScope={props.fitScope} closeUp={props.closeUp} route={props.route} geographicLayers={props.geographicLayers} fitCoordinates={props.fitCoordinates} onSelectFeature={props.onSelectFeature}/>
       </Map>

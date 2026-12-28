@@ -1,3 +1,9 @@
+// Un texto vacío representa un punto GPS. Sin conteo ni rótulo se conserva el marcador del visor.
+export function markerText(count?:string, label?:string) {
+  if (count === undefined) return label || undefined;
+  return Number(count) >= 2 ? count : '';
+}
+
 // El centro del círculo coincide con la coordenada que suministra cada capa.
 // El tamaño depende del rótulo y nunca de la distancia entre dos ubicaciones.
 export function markerDimensions(label:string) {
