@@ -1,9 +1,11 @@
+import {printedLayout} from './pavingIdentity.js';
 // Encuesta previa de pavimentación de Astrea. La API solo entrega estos agregados.
 export type PavingZone = {
   latitude:number; longitude:number; count:number; pointCounts?:number[]; unverified?:boolean;
 };
 export type PavingSummary = {
   received:number; households:number; shops:number; pilots:number; duplicates:number; discarded:number;
+  paperRecords?:number;
   withGps:number; population:number; validHouseholds:number;
   coverage:PavingZone[];
   groups:{label:string; men:number; women:number}[];
@@ -14,6 +16,7 @@ type Answers = Record<string,string>;
 type Item = {
   field:string; label:string; values:Record<string,string>; multiple?:boolean;
   relevant?:(r:Answers)=>boolean;
+  textCoverage?:boolean;
 };
 
 // Opciones y saltos del XLSForm astrea_previa_pavimentacion. Ninguna etiqueta procede de una entrevista.
@@ -85,8 +88,33 @@ const items:Item[] = [
     values:choices.expectativa},
 ];
 
+// La versión impresa conserva las opciones del documento. Para los textos libres
+// se consultan únicamente indicadores de presencia calculados por el formulario.
+const paperAges=['0-5 años','6-11 años','12-18 años','19-26 años','27-59 años','Mayor de 60 años'];
+const yesNo={si:'Sí', no:'No'}, noYes={no:'No',si:'Sí'};
+const filled={si:'Con respuesta', no:'Sin respuesta'};
+const paperItems:Item[]=[
+  {field:'visita/tenencia',label:'Calidad en la que habita el predio',
+    values:{propia:'Propietario(a)',arriendo:'Arrendatario(a)',comerciante:'Comerciante',otra:'Otro'}},
+  {field:'visita/negocio',label:'¿Funciona algún negocio o actividad económica en esta vivienda?',values:noYes},
+  {field:'informacion/q01_conoce',label:'1. ¿Tenía conocimiento de que próximamente iniciará la obra de pavimentación en su calle?',values:yesNo},
+  {field:'informacion/q02_medios',label:'2. ¿Por qué medio se enteró del proyecto? (Puede marcar varias opciones)',multiple:true,
+    values:{reunion:'Reunión de socialización',jac:'Junta de Acción Comunal (JAC)',impreso:'Volantes / Carteleras',vecinos:'Vecinos',no_enterado:'No estaba enterado(a)'}},
+  {field:'accesos/q04_problema',label:'3. ¿Cuál es el principal problema que le genera actualmente el estado de la vía sin pavimentar?',
+    values:{polvo:'Polvo / Afectaciones respiratorias',barro:'Barro e inundaciones en época de lluvia',
+      vehiculo:'Dificultad para ingreso de vehículos/ambulancias',inseguridad:'Inseguridad o acumulación de basuras',otro:'Otro'}},
+  {field:'accesos/q05_apoyo',label:'4. ¿En esta vivienda residen personas con discapacidad, movilidad reducida, adultos mayores o pacientes que requieran atención médica domiciliaria constante?',values:noYes},
+  {field:'accesos/q06_garaje',label:'5. ¿Cuenta con garaje o parqueadero en el predio que se vea afectado temporalmente por el cierre de la vía?',values:yesNo},
+  {field:'redes/q07_conexiones',label:'6. ¿Presenta actualmente algún problema con sus conexiones de acueducto o alcantarillado (fugas, rebosamientos, acometidas en mal estado)?',values:noYes},
+  {field:'cierre/q10_con_dato',label:'8. ¿Sabe usted qué entidad pública gestionó el proyecto de pavimentación de esta calle?',textCoverage:true,values:filled},
+  {field:'cierre/q11_con_dato',label:'9. ¿Sabe usted quién fue el profesional encargado de formular y elaborar el proyecto de pavimentación?',textCoverage:true,values:filled},
+  {field:'cierre/q12_expectativa',label:'10. ¿Cuál es su principal expectativa frente a esta obra de pavimentación?',
+    values:{movilidad:'Mejorar la movilidad y el acceso al barrio',valorizacion:'Valorización de las viviendas',entorno:'Mejorar la salud y el entorno ambiental',otra:'Otro'}},
+  {field:'cierre/q13_con_dato',label:'11. ¿Qué inquietud, sugerencia o recomendación tiene antes de que inicien los trabajos?',textCoverage:true,values:filled},
+];
+
 // El mapa solo recibe la zona calculada por el formulario. Se excluyen puntos GPS y textos libres.
-export const PAVING_FIELDS:string[] = [
+export const LEGACY_FIELDS:string[] = [
   '_id','_submission_time','_validation_status','inicio/participa','visita/tipo_registro','visita/fecha',
   'visita/tipo_unidad','visita/id_unidad','visita/numero_hogar','visita/precision_metros',
   'visita/autoriza_gps','visita/zona_gps',
@@ -96,12 +124,25 @@ export const PAVING_FIELDS:string[] = [
     .map(name=>'poblacion/'+name+'_'+(i+1))),
 ];
 
+export const PRINTED_FIELDS=[
+  '_id','_submission_time','_validation_status','visita/formato_impreso','visita/fecha',
+  'visita/precision_metros','visita/autoriza_gps','visita/zona_gps',...paperItems.map(q=>q.field),
+  'poblacion/total_masculino','poblacion/total_femenino','poblacion/total_poblacion',
+  ...paperAges.flatMap((_,i)=>['poblacion/cantidad_m_'+(i+1),'poblacion/cantidad_f_'+(i+1)]),
+];
+export const PAVING_FIELDS=[...new Set([...LEGACY_FIELDS,...PRINTED_FIELDS])];
+const paper=(r:Answers)=>r.formato_impreso===printedLayout;
+
 const fieldName = (path:string)=>path.slice(path.lastIndexOf('/')+1);
 function readRow(raw:Record<string,unknown>):Answers {
   const row:Answers=Object.create(null);
-  for(const path of PAVING_FIELDS){
+  const marker=raw['visita/formato_impreso']??raw.formato_impreso;
+  // Una exportación de versiones combinadas puede compartir nombres con
+  // campos que anteriormente eran cerrados y ahora son de texto libre.
+  for(const path of marker===printedLayout?PRINTED_FIELDS:LEGACY_FIELDS){
     const name=fieldName(path);
     let value=Object.hasOwn(raw,path)?raw[path]:raw[name];
+    if(marker===printedLayout&&name==='autoriza_gps'&&Array.isArray(value)&&value.length===1&&value[0]==='si')value='si';
     if((name==='autoriza_gps'||name==='zona_gps')&&typeof value!=='string')value='';
     if(name==='_validation_status' && value && typeof value==='object')value=(value as {uid?:string}).uid;
     if(Array.isArray(value)&&value.every(v=>typeof v==='string'))value=value.join(' ');
@@ -139,6 +180,22 @@ function submissionOrder(r:Answers){
 
 // Una inconsistencia de población invalida solo el conteo de personas.
 function addPopulation(r:Answers,out:PavingSummary){
+  if(paper(r)){
+    const cells=paperAges.map((_,i)=>[r['cantidad_m_'+(i+1)],r['cantidad_f_'+(i+1)]]);
+    if(!cells.some(([m,f])=>m||f))return;
+    const pairs=cells.map(([m,f])=>[integer(m||'0'),integer(f||'0')]);
+    if(pairs.some(([m,f])=>m<0||f<0))return;
+    const men=pairs.reduce((n,[m])=>n+m,0),women=pairs.reduce((n,[,f])=>n+f,0);
+    const total=men+women;
+    if(!Number.isSafeInteger(out.population+total)||
+      (r.total_poblacion&&integer(r.total_poblacion)!==total)||
+      (r.total_masculino&&integer(r.total_masculino)!==men)||
+      (r.total_femenino&&integer(r.total_femenino)!==women))return;
+    out.population+=total;
+    out.validHouseholds++;
+    pairs.forEach(([m,f],i)=>{out.groups[i].men+=m;out.groups[i].women+=f;});
+    return;
+  }
   const total=integer(r.total_hogar_declarado);
   if(r.q09_informa!=='si'||total<1||!Number.isSafeInteger(out.population+total))return;
   const selected=r.grupos_edad_presentes.split(/\s+/);
@@ -172,7 +229,7 @@ function tally(item:Item,rows:Answers[]):PavingSummary['questions'][number]{
     if(item.relevant&&!item.relevant(row))continue;
     const values=row[fieldName(item.field)].split(/\s+/);
     if(values.some(v=>!counts.has(v))||new Set(values).size!==values.length||
-      (values.length>1&&(!item.multiple||values.includes('ns')||values.includes('pnr'))))continue;
+      (values.length>1&&(!item.multiple||values.includes('ns')||values.includes('pnr')||values.includes('no_enterado'))))continue;
     base++;
     for(const v of values)counts.set(v,counts.get(v)!+1);
   }
@@ -188,8 +245,8 @@ export function summarizePaving(rows:Record<string,unknown>[],onLocated?:(zone:P
     if(!raw||typeof raw!=='object'){out.discarded++;continue;}
     const row=readRow(raw);
     if(row.tipo_registro==='piloto'){out.pilots++;continue;}
-    const id=row.id_unidad,order=submissionOrder(row);
-    if(row.tipo_registro!=='campo'||!order||!/^T(?!000)\d{3}-P(?!00000)\d{5}-(?:H[1-9]\d*|L)$/.test(id)){
+    const id=paper(row)?'envio-'+row._id:row.id_unidad,order=submissionOrder(row);
+    if(!order||(!paper(row)&&(row.tipo_registro!=='campo'||!/^T(?!000)\d{3}-P(?!00000)\d{5}-(?:H[1-9]\d*|L)$/.test(id)))){
       out.discarded++;continue;
     }
     const previous=latest.get(id);
@@ -205,9 +262,10 @@ export function summarizePaving(rows:Record<string,unknown>[],onLocated?:(zone:P
   };
   for(const {row} of latest.values()){
     // No sustituir una entrevista rechazada por la versión anterior de la misma unidad.
-    if(row.participa!=='si'||row._validation_status==='validation_status_not_approved'||!dateOK(row.fecha)||row.fecha>today){
+    if((!paper(row)&&row.participa!=='si')||row._validation_status==='validation_status_not_approved'||!dateOK(row.fecha)||row.fecha>today){
       out.discarded++;continue;
     }
+    if(paper(row)){households.push(row);locate(row);continue;}
     if(row.tipo_unidad==='local'&&row.id_unidad.endsWith('-L')){out.shops++;locate(row);continue;}
     if(row.tipo_unidad!=='hogar'||row.id_unidad.endsWith('-L')||
        (row.numero_hogar&&row.numero_hogar!==row.id_unidad.split('-H')[1])){
@@ -218,11 +276,20 @@ export function summarizePaving(rows:Record<string,unknown>[],onLocated?:(zone:P
   }
   out.coverage=[...zones.values()].sort((a,b)=>a.latitude-b.latitude||a.longitude-b.longitude);
   out.households=households.length;
+  const current=households.filter(paper);
+  if(current.length)out.paperRecords=current.length;
   if(out.households<5)return out;
-  out.groups=ages.map(label=>({label,men:0,women:0}));
+  const labels=current.length?paperAges.slice():ages;
+  if(current.length&&current.length<households.length)labels[5]='Mayor de 60 años (antes, 60 años o más)';
+  out.groups=labels.map(label=>({label,men:0,women:0}));
   for(const row of households){
-    if((!row.autoriza_gps||row.autoriza_gps==='si')&&/^\d+(?:\.\d+)?$/.test(row.precision_metros)&&Number.isFinite(+row.precision_metros)&&+row.precision_metros>0)out.withGps++;
+    if(((!paper(row)&&!row.autoriza_gps)||row.autoriza_gps==='si')&&/^\d+(?:\.\d+)?$/.test(row.precision_metros)&&Number.isFinite(+row.precision_metros)&&+row.precision_metros>0)out.withGps++;
     addPopulation(row,out);
+  }
+  // No combinar respuestas a preguntas con opciones y enunciados diferentes.
+  if(current.length){
+    if(current.length>=5)out.questions=paperItems.map(item=>tally(item,current));
+    return out;
   }
   // La versión anterior solo preguntaba por el canal en el numeral 11.
   const hasProfessional=households.some(row=>row.q11_profesional);
@@ -231,6 +298,8 @@ export function summarizePaving(rows:Record<string,unknown>[],onLocated?:(zone:P
 }
 
 /** Opciones fijas del formulario para consultar el cuestionario sin respuestas. */
-export const pavingQuestions=items.map(q=>({
-  label:q.label, multiple:!!q.multiple, options:Object.values(q.values)
+export const pavingQuestions=paperItems.map(q=>({
+  label:q.label,multiple:!!q.multiple,options:q.textCoverage?[]:Object.values(q.values),
+  kind:(q.textCoverage?'text':'choice') as 'text'|'choice'|'population',
 }));
+pavingQuestions.splice(8,0,{label:'7. Población beneficiaria del proyecto',multiple:false,options:paperAges,kind:'population'});

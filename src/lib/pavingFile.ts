@@ -1,12 +1,15 @@
 import {unzipSync} from 'fflate';
-import {PAVING_FIELDS,summarizePaving,type PavingSummary} from '../server/pavingSummary.js';
+import {printedLayout} from '../server/pavingIdentity.js';
+import {LEGACY_FIELDS,PRINTED_FIELDS,PAVING_FIELDS,summarizePaving,type PavingSummary} from '../server/pavingSummary.js';
 
 type Result={asOf:string;gps:boolean;deployed:boolean;local:true;summary:PavingSummary};
 const maxBytes=10*1024*1024;
 const required=['_id','_submission_time','participa','tipo_registro','fecha','tipo_unidad','id_unidad'];
-const multiple=['q02_medios','q05_medidas','q06_vehiculo','q07_acueducto_detalle','q07_alcantarillado_detalle','grupos_edad_presentes'];
+const multiple=['autoriza_gps','q02_medios','q05_medidas','q06_vehiculo','q07_acueducto_detalle','q07_alcantarillado_detalle','grupos_edad_presentes'];
 const leaf=(path:string)=>path.slice(path.lastIndexOf('/')+1);
 const allowed=new Set(PAVING_FIELDS.map(leaf));
+const paperColumns=new Set(PRINTED_FIELDS.map(leaf));
+const legacyColumns=new Set(LEGACY_FIELDS.map(leaf));
 const guide='Exporte los datos de la encuesta previa desde Kobo en XLSX o CSV con nombres y valores XML.';
 const design='Este archivo es el diseño del formulario. '+guide;
 const incompatible='No se reconoció la exportación de la encuesta previa. '+guide;
@@ -52,12 +55,18 @@ function extract(table:unknown[][],date1904:boolean){
     if(columns.has(name))throw new Error('Hay columnas XML repetidas. '+guide);
     columns.set(name,index);
   });
-  if(!required.every(name=>columns.has(name))||!['q01_conoce','q05_apoyo','q11_profesional','q11_canal','q12_expectativa'].some(name=>columns.has(name)))return;
+  const paper=['_id','_submission_time','fecha','formato_impreso','q01_conoce','q04_problema'].every(name=>columns.has(name));
+  const legacy=required.every(name=>columns.has(name))&&['q01_conoce','q05_apoyo','q11_profesional','q11_canal','q12_expectativa'].some(name=>columns.has(name));
+  if(!paper&&!legacy)return;
   const rows:Record<string,unknown>[]=[];
   for(const cells of body){
     if(!cells.some(value=>String(value??'').trim()))continue;
     const row:Record<string,string>=Object.create(null);
+    const marker=columns.has('formato_impreso')?String(cells[columns.get('formato_impreso')!]??'').trim():'';
+    if(marker?(!paper||marker!==printedLayout):!legacy)throw new Error(incompatible);
+    const permitted=marker?paperColumns:legacyColumns;
     for(const [name,index] of columns){
+      if(!permitted.has(name))continue;
       const value=String(cells[index]??'').trim();
       if(name==='fecha'||name==='_submission_time')row[name]=dateCell(value,name==='_submission_time',date1904);
       else if(name==='_validation_status')row[name]=status(value);
@@ -65,7 +74,7 @@ function extract(table:unknown[][],date1904:boolean){
       else row[name]=value;
     }
     for(const {name,value,index} of split){
-      if(!columns.has(name)&&/^(?:1|true|yes|sí|si)$/i.test(String(cells[index]??'').trim()))row[name]=[row[name],value].filter(Boolean).join(' ');
+      if(permitted.has(name)&&!columns.has(name)&&/^(?:1|true|yes|sí|si)$/i.test(String(cells[index]??'').trim()))row[name]=[row[name],value].filter(Boolean).join(' ');
     }
     if((row.participa&&!['si','no'].includes(row.participa))||(row.tipo_registro&&!['campo','piloto'].includes(row.tipo_registro))||
        (row.tipo_unidad&&!['hogar','local'].includes(row.tipo_unidad)))throw new Error(incompatible);

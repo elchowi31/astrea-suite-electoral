@@ -13,20 +13,26 @@ const title='Encuesta previa a la pavimentación · Astrea, Cesar';
 const dateLabel=(iso:string)=>new Date(iso).toLocaleString('es-CO',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Bogota'});
 const pct=(part:number,base:number)=>percent(ratio(part,base));
 const width=(part:number,base:number)=>100*(ratio(part,base)??0)+'%';
-const limited='El detalle de respuestas y población se mostrará a partir de cinco hogares únicos.';
-const scope='Los resultados describen a los hogares encuestados. Los locales independientes se cuentan por separado.';
-const multiple='Cada hogar pudo elegir varias opciones. Los porcentajes pueden sumar más del 100 %.';
+const limited='El detalle de respuestas y población se mostrará a partir de cinco registros válidos.';
+const fewNew='El detalle por pregunta se mostrará al reunir cinco registros válidos del formulario actual.';
+const multiple='Se podían elegir varias opciones. Los porcentajes pueden sumar más del 100 %.';
+const scope=(s:PavingSummary)=>{
+  if(!s.received)return '';
+  if(!s.paperRecords)return 'Los resultados corresponden a la versión anterior. Los locales independientes se cuentan por separado.';
+  if(s.paperRecords===s.households)return 'Cada envío válido de la encuesta actual cuenta como un registro.';
+  return 'Las respuestas por pregunta corresponden a la versión actual. El total de registros y la población incluyen los hogares de la versión anterior.';
+};
 
 function indicators(s:PavingSummary,gps:boolean,local=false){
   const items=[
     {label:'Envíos recibidos',value:s.received,detail:local?'En el archivo':'Total en Kobo',icon:ClipboardCheck},
-    {label:'Hogares únicos',value:s.households,detail:'Entrevistas de campo',icon:House},
-    {label:'Locales únicos',value:s.shops,detail:'Sin residentes',icon:Store},
+    {label:'Registros válidos',value:s.households,detail:'Entrevistas de campo',icon:House},
   ];
+  if(s.shops)items.push({label:'Locales únicos',value:s.shops,detail:'Sin residentes',icon:Store});
   if(s.households>=5){
     if(s.validHouseholds)items.push({label:'Personas registradas',value:s.population,icon:Users,
-      detail:'Hogares con conteo válido · '+num(s.validHouseholds)});
-    if(gps||s.withGps)items.push({label:'Hogares con GPS',value:s.withGps,icon:MapPin,
+      detail:'Registros con conteo válido · '+num(s.validHouseholds)});
+    if(gps||s.withGps)items.push({label:'Registros con GPS',value:s.withGps,icon:MapPin,
       detail:pct(s.withGps,s.households)+' con dato de precisión'});
   }
   return items;
@@ -36,7 +42,7 @@ function report(data:Reading,organization:string,q?:Question):PageReport{
   const s=data.summary;
   const out:PageReport & Required<Pick<PageReport,'charts'>>={
     title,organization,demo:false,
-    note:(data.local?'Exportación de Kobo leída en el dispositivo · ':'KoboToolbox · ')+dateLabel(data.asOf)+' (Bogotá). '+scope+' '+(s.households<5?limited:q?.multiple?multiple:''),
+    note:(data.local?'Exportación de Kobo leída en el dispositivo · ':'KoboToolbox · ')+dateLabel(data.asOf)+' (Bogotá). '+scope(s)+' '+(s.households<5?limited:(s.paperRecords??s.households)<5?fewNew:q?.multiple?multiple:''),
     metrics:indicators(s,data.gps,data.local).map(({label,value,detail})=>({label,value,detail})),
     charts:[],tables:[{title:'Control de envíos',columns:['Motivo de exclusión','Envíos'],
       rows:[['Pruebas',s.pilots],['Repeticiones',s.duplicates],['Otros descartes',s.discarded]]}],
@@ -45,8 +51,8 @@ function report(data:Reading,organization:string,q?:Question):PageReport{
   if(q){
     out.filters=[q.label];
     if(q.base){
-      out.charts.push({title:'Hogares por respuesta',points:q.options.map(o=>[o.label,o.count])});
-      out.tables.push({title:'Respuestas por opción',columns:['Opción','Hogares','Base válida','Porcentaje (%)'],
+      out.charts.push({title:'Registros por respuesta',points:q.options.map(o=>[o.label,o.count])});
+      out.tables.push({title:'Respuestas por opción',columns:['Opción','Registros','Base válida','Porcentaje (%)'],
         rows:q.options.map(o=>[o.label,o.count,q.base,Math.round(o.count*1000/q.base)/10])});
     }else out.note+=' La pregunta seleccionada aún no tiene respuestas válidas.';
   }
@@ -61,9 +67,9 @@ function report(data:Reading,organization:string,q?:Question):PageReport{
 function Population({summary:s}:{summary:PavingSummary}){
   const max=Math.max(...s.groups.map(g=>g.men+g.women),1);
   return <section className="manager-panel" aria-label="Personas por edad y sexo">
-    <h2>Personas por edad y sexo</h2>
-    {!s.validHouseholds?<p>Aún no hay hogares con un conteo de población válido.</p>:<>
-      <p>{num(s.population)} personas · Hogares con conteo válido {num(s.validHouseholds)} de {num(s.households)}</p>
+    <h2>{s.paperRecords?'7. Población beneficiaria por edad y sexo':'Personas por edad y sexo'}</h2>
+    {!s.validHouseholds?<p>Aún no hay registros con un conteo de población válido.</p>:<>
+      <p>{num(s.population)} personas · Registros con conteo válido {num(s.validHouseholds)} de {num(s.households)}</p>
       <ul className="survey-bars">{s.groups.map(g=><li key={g.label}>
         <div className="survey-line"><strong>{g.label}</strong><strong>{num(g.men+g.women)}</strong></div>
         <div className="manager-bar-track" aria-hidden>
@@ -82,6 +88,7 @@ function Population({summary:s}:{summary:PavingSummary}){
 function Results({data,organization}:{data:Reading;organization:string}){
   const [chosen,setChosen]=useState('');
   const s=data.summary;
+  const questionBase=s.paperRecords??s.households;
   const q=s.questions.find(item=>item.label===chosen)??s.questions.find(item=>item.base>0)??s.questions[0];
   usePageReport(()=>report(data,organization,q),true,20);
   return <>
@@ -97,27 +104,28 @@ function Results({data,organization}:{data:Reading;organization:string}){
     {s.households<5?<p className="manager-notice">{!s.received&&'Kobo aún no ha recibido envíos. '}{limited}</p>:<>
       <div className="survey-grid">
         <section className="manager-panel" aria-label="Resultados por pregunta">
-          <h2>Resultados por pregunta</h2>
+          <h2>{s.paperRecords?'Resultados por pregunta':'Resultados de la versión anterior'}</h2>
           {q?<><label className="grid min-w-0 mt-2">Pregunta
             <select className="compact-input w-full min-w-0" value={q.label} onChange={e=>setChosen(e.target.value)}>
               {s.questions.map(item=><option key={item.label} value={item.label}>{item.label}</option>)}
             </select>
           </label>
+          {!!s.paperRecords&&<p>La pregunta 7 se muestra en el gráfico de población.</p>}
           <div aria-live="polite">
             <h3>{q.label}</h3>
             {!q.base?<p>Aún no hay respuestas válidas a esta pregunta.</p>:<>
-              <p>Hogares que respondieron · {num(q.base)} de {num(s.households)}</p>
+              <p>Base de cálculo · {num(q.base)} de {num(questionBase)} registros</p>
               <ul className="survey-bars">{q.options.map(o=><li key={o.label}>
                 <div className="survey-line"><span>{o.label}</span><strong>{num(o.count)} · {pct(o.count,q.base)}</strong></div>
                 <div className="manager-bar-track" aria-hidden><span style={{width:width(o.count,q.base),background:'#22d3ee'}}/></div>
               </li>)}</ul>
               {q.multiple&&<p>{multiple}</p>}
             </>}
-          </div></>:<p>Aún no hay preguntas con resultados.</p>}
+          </div></>:<p>{questionBase<5?fewNew:'Aún no hay preguntas con resultados.'}</p>}
         </section>
         <Population summary={s}/>
       </div>
-      <p>{scope} En <strong>Informes</strong> puede descargar o imprimir el resumen con la pregunta seleccionada.</p>
+      <p>{scope(s)} En <strong>Informes</strong> puede descargar o imprimir el resumen con la pregunta seleccionada.</p>
     </>}
   </>;
 }
@@ -128,18 +136,25 @@ export function PavingDashboard(props:Props){
 }
 
 function Questionnaire(){
+  const heading=pavingQuestions.filter(item=>!/^\d+\./.test(item.label));
+  const numbered=pavingQuestions.filter(item=>/^\d+\./.test(item.label));
+  const renderField=(item:typeof pavingQuestions[number])=><details className="rounded-lg border border-slate-700 p-2" key={item.label}>
+    <summary className="cursor-pointer">{item.label}</summary>
+    <p className="py-1 text-xs text-cyan-300">{item.kind==='population'?'Cantidad de hombres y mujeres por rango de edad':
+      item.kind==='text'?'Respuesta abierta':item.multiple?'Selección múltiple':'Una respuesta'}</p>
+    {!!item.options.length&&<ul className="list-disc pl-5">{item.options.map(o=><li key={o}>{o}</li>)}</ul>}
+  </details>;
   return <details className="compact-disclosure">
-    <summary>Ver cuestionario · {pavingQuestions.length} preguntas cerradas y campos abiertos</summary>
+    <summary>Ver cuestionario · {numbered.length} preguntas</summary>
     <div className="grid gap-3 py-3 text-sm">
-      <p>La entrevista es voluntaria. La visita se identifica por tramo, localidad y código del predio.
-        El conteo de personas por edad y sexo se realiza en los hogares que aceptan informarlo.</p>
-      {pavingQuestions.map(item=><details className="rounded-lg border border-slate-700 p-2" key={item.label}>
-        <summary className="cursor-pointer">{item.label}</summary>
-        <p className="py-1 text-xs text-cyan-300">{item.multiple?'Selección múltiple':'Una respuesta'}</p>
-        <ul className="list-disc pl-5">{item.options.map(o=><li key={o}>{o}</li>)}</ul>
-      </details>)}
-      <p>13. ¿Qué inquietud o sugerencia quiere compartir antes del inicio de los trabajos?</p>
-      <p>Las respuestas abiertas y las coordenadas quedan reservadas al equipo de obra.</p>
+      <h3>Datos del predio y del encuestado</h3>
+      <p>Barrio, encuestador, fecha, número de encuesta, nombre completo, teléfono, dirección y cédula.
+        La ubicación GPS es opcional y se registra junto a la dirección con autorización.</p>
+      {heading.map(renderField)}
+      <h3>Preguntas de la encuesta</h3>
+      {numbered.map(renderField)}
+      <p>Firma del encuestado al final del formulario.</p>
+      <p>Los datos personales y las respuestas abiertas se guardan en Kobo. El tablero muestra cifras agregadas y cobertura geográfica aproximada.</p>
     </div>
   </details>;
 }
@@ -198,7 +213,7 @@ function Dashboard({tenantId,organization,onMap}:Props){
         {data.draft?<p>Hay cambios pendientes en Kobo. Revise el borrador antes de actualizar el GPS.</p>:
           data.deployed&&<p>Formulario de Kobo · {data.gps?'Campo GPS disponible':'Sin campo GPS'}</p>}
         {data.updateVersion&&<button type="button" className="compact-button" disabled={loading} onClick={()=>{
-          if(window.confirm('¿Agregar el GPS opcional después del código de predio y volver a publicar la encuesta previa en Kobo?'))refresh(data.updateVersion);
+          if(window.confirm('¿Agregar el GPS opcional y volver a publicar la encuesta previa en Kobo?'))refresh(data.updateVersion);
         }}><MapPin size={16} aria-hidden/>Activar GPS en Kobo</button>}
       </>}
       <React.Fragment key={data.local?'file':'kobo'}><Results data={data} organization={organization}/></React.Fragment>

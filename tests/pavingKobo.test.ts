@@ -244,3 +244,32 @@ test('las coincidencias de una zona se cuentan entre lotes de referencias difere
   const data=await readPaving(config,'municipio',{fetchImpl,compareGps:true});
   assert.deepEqual(data.summary.coverage,[{latitude:9.5,longitude:-73.98,count:151,pointCounts:[151]}]);
 });
+
+test('la versión impresa no consulta textos y conserva la autorización al contrastar el GPS',async()=>{
+  const {f,calls,fetchImpl,rows}=coverageFixture();
+  const names=['visita','fecha','formato_impreso','autoriza_gps','zona_gps','ubicacion_gps','q01_conoce',
+    'q02_medios','q04_problema','q05_apoyo','q06_garaje','q07_conexiones','cantidad_m_6','cantidad_f_6',
+    'total_poblacion','q10_con_dato','q11_con_dato','q12_expectativa','q13_con_dato'];
+  f.asset.content!.survey=names.map(name=>({name,type:name==='ubicacion_gps'?'geopoint':'calculate'}));
+  f.asset.name='Visitas sin códigos';
+  f.asset.content!.settings={};
+  rows.length=5;
+  rows.forEach((r,i)=>Object.assign(r,{
+    'visita/formato_impreso':'papel11','inicio/participa':'','visita/tipo_registro':'',
+    'visita/id_unidad':'','visita/tipo_unidad':'','visita/autoriza_gps':i===4?'':'si',
+    'cierre/q10_con_dato':'si','cierre/q10_entidad_texto':'privado',
+  }));
+  const {summary}=await readPaving(config,'municipio',{fetchImpl,compareGps:true});
+  assert.equal(summary.paperRecords,5);
+  assert.equal(summary.questions.find(q=>q.label.startsWith('8.'))?.base,5);
+  assert.deepEqual(summary.coverage[0].pointCounts,[2,1,1]);
+  const fields=calls[0].searchParams.get('fields')!;
+  assert.match(fields,/q10_con_dato/);
+  assert.doesNotMatch(fields,/q08_|ubicacion_gps|_texto|observaciones|cedula|firma|telefono|nombre|direccion|especifique|descripcion/);
+  const query=JSON.parse(calls[1].searchParams.get('query')!);
+  assert.equal(query['visita/autoriza_gps'],'si');
+  assert.deepEqual(query._id.$in,[1,2,3,4]);
+  assert.deepEqual(query.$or,[{'visita/formato_impreso':'papel11'},{'inicio/participa':'si','visita/tipo_registro':'campo'}]);
+  assert.doesNotMatch(JSON.stringify(summary),/privado|9\.498/);
+  await assert.rejects(getKoboSubmissions(config,uid,0,f),/resultados generales/);
+});

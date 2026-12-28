@@ -113,7 +113,7 @@ test('la consulta omite textos y coordenadas exactas y la respuesta solo contien
 test('la pregunta 10 sobre el profesional y la 10a sobre el canal usan bases independientes',()=>{
   const out=summarizePaving([visit(1),visit(2,{'cierre/q11_profesional':'si'}),visit(3,{'cierre/q11_profesional':'no'}),
     visit(4,{'cierre/q11_profesional':'ns'}),visit(5,{'cierre/q11_profesional':'pnr'}),visit(6,{'cierre/q11_profesional':'nombre ajeno'})]);
-  assert.equal(pavingQuestions.length,22);
+  assert.equal(pavingQuestions.length,13);
   assert.equal(out.questions.length,22);
   const professional=out.questions.find(q=>q.label.startsWith('10.'))!;
   assert.match(professional.label,/profesional que formuló/);
@@ -168,4 +168,58 @@ test('solo se ofrecen a la comparación transitoria los envíos finales con GPS 
   assert.deepEqual(ids,['1','7']);
   assert.deepEqual(report,summarizePaving(rows));
   assert.deepEqual(report.coverage,[{latitude:9.5,longitude:-73.98,count:2}]);
+});
+
+const printed=(id:number,patch:Record<string,unknown>={})=>({
+  _id:id,_submission_time:'2025-03-21T04:12:11Z','visita/fecha':'2025-03-20','visita/formato_impreso':'papel11',
+  'visita/autoriza_gps':'si','visita/zona_gps':'9.50 -73.98','visita/precision_metros':3,
+  'visita/tenencia':'comerciante','informacion/q01_conoce':'no','informacion/q02_medios':'no_enterado',
+  'accesos/q04_problema':'polvo','redes/q07_conexiones':'si',
+  'poblacion/cantidad_m_1':1,'poblacion/cantidad_f_6':2,'poblacion/total_poblacion':3,
+  'cierre/q10_con_dato':'si','cierre/q11_con_dato':'no','cierre/q13_con_dato':'no',
+  'cierre/q11_profesional_texto':'reservado','visita/cedula':'privado',...patch,
+});
+
+test('la previa impresa sigue los once numerales del Word con población y cobertura de textos',()=>{
+  assert.deepEqual(pavingQuestions.slice(2).map(q=>q.label.split('.')[0]),Array.from({length:11},(_,i)=>String(i+1)));
+  assert.equal(pavingQuestions.find(q=>q.kind==='population')?.options.at(-1),'Mayor de 60 años');
+  assert.equal(pavingQuestions.filter(q=>q.kind==='text').length,3);
+  assert.doesNotMatch(JSON.stringify(pavingQuestions),/acta de vecindad|estado cree|puede informar|código/i);
+  const out=summarizePaving([
+    printed(1),printed(2,{'visita/autoriza_gps':['si']}),printed(3,{'visita/autoriza_gps':'no'}),
+    printed(4,{'visita/autoriza_gps':'','poblacion/cantidad_f_6':-1}),printed(5,{'informacion/q02_medios':'jac reunion'}),
+    printed(6,{'informacion/q02_medios':'no_enterado jac','poblacion/total_poblacion':7}),
+    printed(7,{_validation_status:'validation_status_not_approved'}), printed(1),
+  ]);
+  assert.equal(out.paperRecords,6);
+  assert.equal(out.households,6);
+  assert.equal(out.duplicates,1);
+  assert.equal(out.discarded,1);
+  assert.equal(out.withGps,4);
+  assert.deepEqual(out.coverage,[{latitude:9.5,longitude:-73.98,count:4}]);
+  assert.equal(out.population,12);
+  assert.equal(out.validHouseholds,4);
+  assert.deepEqual(out.groups[5],{label:'Mayor de 60 años',men:0,women:8});
+  const q=(num:number)=>out.questions.find(q=>q.label.startsWith(num+'.'))!;
+  assert.equal(q(2).base,5);
+  assert.equal(q(2).options.at(-1)?.count,4);
+  assert.equal(q(3).options[0].count,6);
+  assert.equal(q(6).options[1].count,6);
+  assert.deepEqual(q(8).options.map(o=>o.count),[6,0]);
+  assert.deepEqual(q(9).options.map(o=>o.count),[0,6]);
+  assert.equal(q(11).base,6);
+  assert.doesNotMatch(JSON.stringify(out),/reservado|privado|q11_profesional_texto|_id|papel11/);
+});
+
+test('un envío impreso nunca se combina por cercanía con otro ni se mezcla con respuestas antiguas',()=>{
+  const old=visit(1,{'visita/autoriza_gps':'si','visita/zona_gps':'9.50 -73.98'});
+  const rows=[printed(2),printed(3),printed(4),printed(5),old];
+  const limited=summarizePaving(rows);
+  assert.equal(limited.households,5);
+  assert.equal(limited.paperRecords,4);
+  assert.equal(limited.questions.length,0);
+  assert.equal(limited.population,15);
+  const out=summarizePaving([...rows,printed(6)]);
+  assert.equal(out.questions.find(q=>q.label.startsWith('3.'))?.base,5);
+  assert.equal(out.coverage[0].count,6);
 });

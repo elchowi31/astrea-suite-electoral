@@ -1,6 +1,6 @@
 import {koboRequest, KoboError, validAssetUid, type KoboConfig} from './kobo.js';
-import {hasPavingSchema, isPavingName, type PavingAsset} from './pavingIdentity.js';
-import {PAVING_FIELDS, summarizePaving, type PavingZone} from './pavingSummary.js';
+import {hasPavingSchema, hasPrintedLayout, printedLayout, isPavingName, type PavingAsset} from './pavingIdentity.js';
+import {LEGACY_FIELDS, PRINTED_FIELDS, summarizePaving, type PavingZone} from './pavingSummary.js';
 import {visitPoint} from '../lib/surveyFollowUp.js';
 
 type Options=NonNullable<Parameters<typeof koboRequest>[3]>;
@@ -60,7 +60,7 @@ export async function findPaving(config:KoboConfig,options:Options={}):Promise<P
       const names=new Set(asset.content?.survey?.map(q=>q.name||q.$autoname));
       const matchesDesign=hasPavingSchema(asset)&&['q02_medios','q05_medidas','q06_garaje','q07_acueducto',
         'q08_alcantarillado','q10_categoria','q13_observaciones','control_total','cantidad_m_6','cantidad_f_6'].every(k=>names.has(k));
-      if(!matchesDesign&&!matchesText&&![settings?.id_string,settings?.form_id].includes('astrea_previa_pavimentacion')&&!isPavingName(settings?.form_title))continue;
+      if(!matchesDesign&&!matchesText&&!hasPrintedLayout(asset.content)&&![settings?.id_string,settings?.form_id].includes('astrea_previa_pavimentacion')&&!isPavingName(settings?.form_title))continue;
       if(!hasPavingSchema(asset))throw mismatch();
       if(found)throw ambiguous();
       found=asset;
@@ -87,10 +87,14 @@ async function compareZones(config:KoboConfig,asset:PavingAsset,byZone:Map<Pavin
   }
   const ids=[...byId.keys()];
   const fields=encodeURIComponent(JSON.stringify(['_id','visita/ubicacion_gps']));
+  const legacy='"inicio/participa":"si","visita/tipo_registro":"campo"';
+  const eligible=hasPrintedLayout(asset.content)
+    ? '"$or":[{"visita/formato_impreso":"'+printedLayout+'"},{'+legacy+'}]'
+    : legacy;
   for(let i=0;i<ids.length;i+=150){
     const batch=ids.slice(i,i+150);
     // Comprobar los permisos otra vez en Kobo si se modificó un envío entre las dos lecturas.
-    const query=encodeURIComponent('{"_id":{"$in":['+batch.join(',')+']},"inicio/participa":"si","visita/autoriza_gps":"si","visita/tipo_registro":"campo"}');
+    const query=encodeURIComponent('{"_id":{"$in":['+batch.join(',')+']},"visita/autoriza_gps":"si",'+eligible+'}');
     const route='/api/v2/assets/'+asset.uid+'/data/?format=json&limit=150&fields='+fields+'&query='+query;
     const pending=new Set(batch);
     try{
@@ -140,7 +144,12 @@ export async function readPaving(config:KoboConfig,tenantId:string,options:Optio
   const ids=new Set<string>();
   const known=new Set(asset.content?.survey?.map(q=>q.name||q.$autoname));
   const optional=['visita/precision_metros','visita/zona_gps','visita/autoriza_gps','cierre/q11_profesional'];
-  const selected=PAVING_FIELDS.filter(path=>!optional.includes(path)||known.has(path.split('/')[1]));
+  // Kobo puede recibir envíos sin conexión de la versión anterior. Para el mapa
+  // y los totales solo se necesitan sus claves técnicas y conteos de población.
+  const legacyControl=['inicio/participa','visita/tipo_registro','visita/tipo_unidad','visita/id_unidad','visita/numero_hogar'];
+  const selected=hasPrintedLayout(asset.content)
+    ? [...new Set([...PRINTED_FIELDS,...legacyControl,...LEGACY_FIELDS.filter(f=>f.startsWith('poblacion/'))])]
+    : LEGACY_FIELDS.filter(path=>!optional.includes(path)||known.has(path.split('/')[1]));
   const fields=encodeURIComponent(JSON.stringify(selected));
   const changed=()=>new KoboError('Kobo actualizó los envíos durante la consulta o entregó un corte incompleto. Pulse Actualizar.',409);
   if(deployed||asset.has_deployment){

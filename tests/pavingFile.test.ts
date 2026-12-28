@@ -74,3 +74,18 @@ test('rechaza diseños, formatos incorrectos, columnas ambiguas, archivos vacío
   await assert.rejects(readPavingFile(new File(['inválido'],'prueba.txt')),/XML/);
   await assert.rejects(readPavingFile({name:'x.csv',size:11000000,arrayBuffer:()=>{throw new Error('No leer');}}),/10 MB/);
 });
+
+test('el formato impreso por envío admite Excel y CSV sin códigos ni nombres en el resumen',async()=>{
+  const labels=['_id','_submission_time','visita/fecha','visita/formato_impreso','informacion/q01_conoce',
+    'accesos/q04_problema','visita/autoriza_gps/si','visita/zona_gps','poblacion/cantidad_f_2',
+    'cierre/q10_entidad_texto','visita/nombre_completo','cierre/q10_con_dato'];
+  const rows=[1,2,3,4,5].map(id=>[id,'2025-02-01T10:01:19Z','2025-02-01','papel11','si','barro',1,
+    '9.50 -73.98',2,'Texto reservado','Nombre privado','si']);
+  for(const file of [csv([labels,...rows]),workbook([labels,...rows])]){
+    const {summary}=await readPavingFile(file);
+    assert.equal(summary.population,10);
+    assert.equal(summary.questions.find(q=>q.label.startsWith('8.'))?.options[0].count,5);
+    assert.equal(summary.coverage[0].count,5);
+    assert.doesNotMatch(JSON.stringify(summary),/Texto reservado|Nombre privado/);
+  }
+});
