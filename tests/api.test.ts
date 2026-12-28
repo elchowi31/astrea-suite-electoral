@@ -180,6 +180,8 @@ test('pavimentación requiere sesión global, organización activa y Kobo config
       }
       return original(url,init);
     };
+    assert.equal((await nativeFetch(base+'/api/kobo/pavimentacion/aviso')).status,405);
+    assert.equal((await nativeFetch(base+'/api/kobo/pavimentacion/aviso',{method:'POST',headers:{'X-Astrea-Kobo':'a'.repeat(64)}})).status,401);
     assert.equal((await nativeFetch(base+'/api/kobo/pavimentacion',{method:'POST'})).status,401);
     assert.equal((await requestPaving(false)).status,403);
     assert.equal((await requestPaving(true,'tenant-b')).status,403);

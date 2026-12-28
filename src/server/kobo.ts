@@ -31,7 +31,7 @@ export function householdHash(config:KoboConfig,uid:string){
 const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 
 export async function koboRequest(config:KoboConfig,path:string,init:RequestInit={},options:Options={}):Promise<unknown>{
-  if(!path.startsWith('/api/v2/'))throw new KoboError('Ruta de Kobo no permitida.',400);
+  if(!path.startsWith('/api/v2/')&&!(path==='/me/'&&(!init.method||init.method==='GET')))throw new KoboError('Ruta de Kobo no permitida.',400);
   const fetchImpl=options.fetchImpl||fetch,sleep=options.sleep||wait;
   for(let attempt=0;;attempt++){
     let response:Response;

@@ -25,7 +25,7 @@ function fixture(){
     requested.push(input);
     assert.equal(url.origin,config.server);
     if(path==='/api/v2/assets/')return Response.json({count:list.length,results:list});
-    if(path==='/api/v2/me/')return Response.json({username:'autor'});
+    if(path==='/me/')return Response.json({username:'autor'});
     if(options?.method==='PATCH'){
       const body=JSON.parse(String(options.body));
       writes.push(path);
@@ -119,4 +119,19 @@ test('una vista desactualizada no puede publicar sobre cambios en curso',async()
   f.asset.version_id='edicion';
   await assert.rejects(installGps(config,f,data.updateVersion),/cambio-concurrente/);
   assert.deepEqual(f.writes,[]);
+});
+
+test('en la previa activa, solo se piden celdas consentidas y el enlace de captura se limita a Kobo',async()=>{
+  const f=fixture();
+  f.asset.deployment__links={offline_url:'https://ee.kobotoolbox.org/x/ejemplo'};
+  const old=await readPaving(config,'municipio',f);
+  assert.equal(old.collectUrl,f.asset.deployment__links.offline_url);
+  const requested=()=>JSON.parse(new URL(f.requested.filter(k=>k.includes('/data/')).at(-1)!).searchParams.get('fields')!);
+  assert(!requested().includes('visita/zona_gps'));
+  f.asset.content!.survey!.push({type:'calculate',name:'zona_gps'},{type:'select_one',name:'autoriza_gps'},{type:'select_one',name:'q11_profesional'});
+  f.asset.deployment__links={offline_url:'https://ee.kobotoolbox.org.example.org/x/ejemplo'};
+  const updated=await readPaving(config,'municipio',f);
+  assert.equal(updated.collectUrl,undefined);
+  for(const key of ['visita/autoriza_gps','visita/zona_gps','cierre/q11_profesional'])assert(requested().includes(key));
+  assert(!requested().some((k:string)=>/ubicacion_gps|latitud|longitud|observaciones|encuestador|predio/.test(k)));
 });

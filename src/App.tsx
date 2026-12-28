@@ -124,7 +124,7 @@ export default function App() {
   const navigation = useModuleNavigation(currentUser ? JSON.stringify([currentUser.uid, currentUser.role]) : null, selectedTenantId);
   const { activeTab, navigate } = navigation;
   const [routeToOpen,setRouteToOpen]=useState('');
-  const [mapSurvey,setMapSurvey]=useState<{scope:string;tenantId:string}|null>(null);
+  const [mapSurvey,setMapSurvey]=useState<{scope:string;tenantId:string;surveyId?:string}|null>(null);
   useEffect(()=>{if(activeTab!=='map'||mapSurvey?.scope!==navigation.scope)setMapSurvey(null);},
     [activeTab,navigation.scope,mapSurvey]);
   const [geographicDraft,setGeographicDraft]=useState<(GeographicImportDraft&{uid:string;tenantId:string;role:string})|null>(null);
@@ -666,7 +666,7 @@ export default function App() {
           {activeTab === 'rewards' && <RewardsView key={currentTenant.tenantId} user={currentUser} tenantId={currentTenant.tenantId}/>}
           {currentUser && activeTab === 'reward_draws' && <SorteappRewardDrawsView key={navigation.scope} user={currentUser} tenantId={currentTenant.tenantId} tenants={tenants}/>}
           {activeTab === 'surveys' && currentUser && <SurveysView key={JSON.stringify([navigation.scope,currentUser.assignedCandidateId])}
-            user={currentUser} tenantId={currentTenant.tenantId} tenantName={currentTenant.name} tenants={tenants} candidates={candidates} onMap={canOpenModule('map',currentUser,userRole)?tenantId=>{setMapSurvey({scope:navigation.scope,tenantId});setDemoEnabled(false);navigate('map');}:undefined}/>}
+            user={currentUser} tenantId={currentTenant.tenantId} tenantName={currentTenant.name} tenants={tenants} candidates={candidates} onMap={canOpenModule('map',currentUser,userRole)?(tenantId,surveyId)=>{setMapSurvey({scope:navigation.scope,tenantId,surveyId});setDemoEnabled(false);navigate('map');}:undefined}/>}
           {activeTab === 'data_imports' && <DataImportsView key={currentTenant.tenantId} user={currentUser} tenantId={currentTenant.tenantId} onMap={()=>{setDemoEnabled(false);navigate('map');}}/>}
           {activeTab === 'witnesses' && <ElectoralEvidenceView key={currentTenant.tenantId} tenantId={currentTenant.tenantId} user={currentUser} users={users} readOnly={demoActive}/>}
           {activeTab === 'data_quality' && ['AdminTenant','AdminGlobal'].includes(currentUser.role) && <DataQualityView key={currentTenant.tenantId} tenantId={currentTenant.tenantId} user={currentUser} voters={visibleVoters} readOnly={demoActive}/>}
@@ -772,6 +772,7 @@ export default function App() {
             <TerritorialMapView
               key={JSON.stringify([currentUser.uid,currentUser.role,currentUser.assignedCandidateId,currentTenant.tenantId,demoActive])}
               initialSurveyTenant={mapSurvey?.scope===navigation.scope?mapSurvey?.tenantId:undefined}
+              initialSurveyId={mapSurvey?.scope===navigation.scope?mapSurvey?.surveyId:undefined}
               tenantId={currentTenant.tenantId}
               currentUser={currentUser}
               userRole={userRole}

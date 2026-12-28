@@ -1,16 +1,15 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useState} from 'react';
 import {ClipboardCheck,House,MapPin,RefreshCw,Store,Users} from 'lucide-react';
-import {pavingReport} from '../../lib/koboApi';
+import {usePavingLive,type PavingReport} from './usePavingLive';
 import {formatNumber as num,percent,ratio} from '../../lib/surveyAnalytics';
 import {pavingQuestions, type PavingSummary} from '../../server/pavingSummary';
 import {usePageReport,type PageReport} from '../PageReports';
 import './survey-dashboard.css';
 
-type Props={tenantId:string;organization:string};
-type Reading=Awaited<ReturnType<typeof pavingReport>>;
+type Props={tenantId:string;organization:string;onMap?:()=>void};
+type Reading=PavingReport;
 type Question=PavingSummary['questions'][number];
 const title='Encuesta previa a la pavimentación · Astrea, Cesar';
-const interval=15*60*1000;
 const dateLabel=(iso:string)=>new Date(iso).toLocaleString('es-CO',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Bogota'});
 const pct=(part:number,base:number)=>percent(ratio(part,base));
 const width=(part:number,base:number)=>100*(ratio(part,base)??0)+'%';
@@ -130,7 +129,7 @@ export function PavingDashboard(props:Props){
 
 function Questionnaire(){
   return <details className="compact-disclosure">
-    <summary>Ver cuestionario · 22 preguntas cerradas y una abierta</summary>
+    <summary>Ver cuestionario · {pavingQuestions.length} preguntas cerradas y campos abiertos</summary>
     <div className="grid gap-3 py-3 text-sm">
       <p>La entrevista es voluntaria. La visita se identifica por tramo, localidad y código del predio.
         El conteo de personas por edad y sexo se realiza en los hogares que aceptan informarlo.</p>
@@ -145,57 +144,45 @@ function Questionnaire(){
   </details>;
 }
 
-function Dashboard({tenantId,organization}:Props){
-  const [data,setData]=useState<Reading|null>(null);
-  const [error,setError]=useState('');
-  const [loading,setLoading]=useState(true);
-  const refresh=useRef<(version?:string)=>void>(()=>{});
-  const localRef=useRef(false);
+function Dashboard({tenantId,organization,onMap}:Props){
+  const [local,setLocal]=useState<Reading|null>(null);
+  const [opening,setOpening]=useState(false);
   const [fileError,setFileError]=useState('');
+  const live=usePavingLive(tenantId,!local);
+  const loading=opening||live.loading,error=live.error,data=local||live.report;
+  function refresh(version?:string){
+    setFileError('');
+    if(local)setLocal(null);
+    else live.refresh(version);
+  }
   async function openFile(file:File){
     if(loading)return;
-    localRef.current=true;setLoading(true);setFileError('');
+    setOpening(true);setFileError('');
     try{
       const {readPavingFile}=await import('../../lib/pavingFile');
-      setData(await readPavingFile(file));setError('');
+      setLocal(await readPavingFile(file));
     }catch(err){
-      localRef.current=!!data?.local;
       setFileError(err instanceof Error?err.message:'No se pudo leer la exportación.');
-    }finally{setLoading(false);}
+    }finally{setOpening(false);}
   }
-  useEffect(()=>{
-    let live=true,busy=false,last=-Infinity,timer:number;
-    const read=async(version?:string)=>{
-      if(!live||busy)return;
-      window.clearTimeout(timer);
-      busy=true;localRef.current=false;setLoading(true);setError('');setFileError('');
-      try{
-        const reply=await pavingReport(tenantId,version);
-        if(!reply?.summary||!Number.isFinite(Date.parse(reply.asOf)))throw new Error('Kobo no devolvió un resumen válido.');
-        if(live)setData(reply);
-      }catch(e){
-        if(live){setData(null);setError(e instanceof Error&&e.message?e.message:'No fue posible consultar la encuesta en Kobo.');}
-      }finally{
-        busy=false;last=Date.now();
-        if(live){setLoading(false);timer=window.setTimeout(check,interval);}
-      }
-    };
-    const check=()=>{if(!localRef.current&&!document.hidden&&Date.now()-last>=interval)void read();};
-    refresh.current=read;
-    queueMicrotask(check);
-    document.addEventListener('visibilitychange',check);
-    return ()=>{live=false;window.clearTimeout(timer);document.removeEventListener('visibilitychange',check);};
-  },[tenantId]);
   return <div className="module-view survey-view">
     <div className="module-heading flex-wrap">
       <div className="min-w-0"><strong className="survey-org">{organization}</strong><h2>{title}</h2>
         <p className="text-sm text-slate-400" role="status">{data?(data.local?'Exportación leída · ':'KoboToolbox · ')+dateLabel(data.asOf)+' (Bogotá)':'KoboToolbox'}
-          {loading?' · Procesando…':data?.local?' · Solo en este dispositivo':data?' · Actualización cada 15 minutos':''}</p>
+          {loading?' · Procesando…':data?.local?' · Solo en este dispositivo':data?' · Actualización automática':''}</p>
       </div>
-      <button type="button" className="compact-button" disabled={loading} onClick={()=>refresh.current()}>
+      <button type="button" className="compact-button" disabled={loading} onClick={()=>refresh()}>
         <RefreshCw size={16} aria-hidden/>{loading?'Procesando…':data?.local?'Volver a Kobo':error?'Reintentar':'Actualizar'}
       </button>
     </div>
+    {!local&&(onMap||data?.collectUrl)&&<div className="flex flex-wrap gap-2">
+      {onMap&&<button type="button" className="compact-button" onClick={onMap}>
+        <MapPin size={16} aria-hidden/>Ver cobertura en el mapa
+      </button>}
+      {data?.collectUrl&&<a className="compact-button" href={data.collectUrl} target="_blank" rel="noopener noreferrer">
+        <ClipboardCheck size={16} aria-hidden/>Abrir formulario en Kobo
+      </a>}
+    </div>}
     {error&&<p className="compact-alert" role="alert">{error}</p>}
     <Questionnaire/>
     <details className="compact-disclosure" open={error?true:undefined}>
@@ -211,7 +198,7 @@ function Dashboard({tenantId,organization}:Props){
         {data.draft?<p>Hay cambios pendientes en Kobo. Revise el borrador antes de actualizar el GPS.</p>:
           data.deployed&&<p>Formulario de Kobo · {data.gps?'Campo GPS disponible':'Sin campo GPS'}</p>}
         {data.updateVersion&&<button type="button" className="compact-button" disabled={loading} onClick={()=>{
-          if(window.confirm('¿Agregar el GPS opcional después del código de predio y volver a publicar la encuesta previa en Kobo?'))refresh.current(data.updateVersion);
+          if(window.confirm('¿Agregar el GPS opcional después del código de predio y volver a publicar la encuesta previa en Kobo?'))refresh(data.updateVersion);
         }}><MapPin size={16} aria-hidden/>Activar GPS en Kobo</button>}
       </>}
       <React.Fragment key={data.local?'file':'kobo'}><Results data={data} organization={organization}/></React.Fragment>

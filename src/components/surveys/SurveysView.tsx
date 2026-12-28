@@ -10,6 +10,7 @@ import {deleteSurvey,newSurveyId,saveSurvey,subscribeSurveyResponses,subscribeSu
 import {SURVEY_TEMPLATES} from '../../lib/surveyTemplates';
 import type {SurveyDefinition,SurveyResponse} from '../../lib/surveys';
 import {koboStatus,type KoboStatus} from '../../lib/koboApi';
+import {PAVING_MAP_ID} from '../../lib/surveyMap';
 import {PavingDashboard} from './PavingDashboard';
 import {SurveyBuilder} from './SurveyBuilder';
 import {SurveyForm} from './SurveyForm';
@@ -19,7 +20,7 @@ import {SurveyImportPanel,SurveySyncPanel} from './SurveyConnections';
 const SOURCE_LABELS:Record<StoredSurvey['source'],string>={app:'Creada en la app',kobo:'KoboToolbox','google-forms':'Google Forms',file:'Archivo'};
 type Screen={kind:'list'}|{kind:'paving';tenantId:string}|{kind:'new';definition:SurveyDefinition}|{kind:'detail';id:string;tab:'results'|'answer'|'edit'};
 
-export function SurveysView({user,tenantId:activeId,tenantName:activeName,candidates,tenants,onMap}:{user:UserProfile;tenantId:string;tenantName:string;candidates:Candidate[];tenants:Tenant[];onMap?:(tenantId:string)=>void}){
+export function SurveysView({user,tenantId:activeId,tenantName:activeName,candidates,tenants,onMap}:{user:UserProfile;tenantId:string;tenantName:string;candidates:Candidate[];tenants:Tenant[];onMap?:(tenantId:string,surveyId?:string)=>void}){
   const global=user.role==='AdminGlobal';
   const [filter,setFilter]=useState('');
   const homeId=global?activeId:user.tenantId;
@@ -85,7 +86,7 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
   const remove=(survey:StoredSurvey)=>{if(!window.confirm(`¿Eliminar «${survey.title}» y sus ${responses.length} respuestas guardadas en la plataforma? No se borra nada en Kobo ni en Google Forms.`))return;void run(async()=>{await deleteSurvey(survey,responses.map(r=>r.id));back();});};
 
   if(screen.kind==='paving'&&global&&screen.tenantId===tenantId)
-    return <PavingDashboard tenantId={tenantId} organization={tenantName}/>;
+    return <PavingDashboard tenantId={tenantId} organization={tenantName} onMap={onMap?()=>onMap(tenantId,PAVING_MAP_ID):undefined}/>;
 
   if(screen.kind==='new')return <div className="module-view"><div className="module-heading"><h2>Nueva encuesta</h2></div>
     <SurveyBuilder initial={screen.definition} busy={busy} onCancel={back} onSave={definition=>void createSurvey(definition)}/>{error&&<p className="compact-alert" role="alert">{error}</p>}</div>;
@@ -147,7 +148,7 @@ export function SurveysView({user,tenantId:activeId,tenantName:activeName,candid
       </select>
     </label>:<strong className="survey-org">{tenantName}</strong>}
     <div className="module-heading"><div><h2>Encuestas y sondeos</h2><p className="text-sm text-slate-400">{canOperate?'Cree sondeos internos, recoja respuestas en la app o tráigalas de KoboToolbox y Google Forms, y vea los resultados aquí.':'Responda los sondeos abiertos por su organización.'}</p></div>
-      {canOperate&&onMap&&<button type="button" className="compact-button" onClick={()=>onMap(global?filter:homeId)}><MapPinned size={16} aria-hidden/> Ver todas en el mapa</button>}</div>
+      {canOperate&&onMap&&<button type="button" className="compact-button" onClick={()=>onMap(global?filter:homeId)}><MapPinned size={16} aria-hidden/> Elegir encuesta en el mapa</button>}</div>
     {error&&<p className="compact-alert" role="alert">{error}</p>}
     {showPaving&&<button type="button" onClick={()=>setScreen({kind:'paving',tenantId})}
       className="flex w-full items-start gap-3 rounded-lg border border-cyan-700 bg-slate-900/60 p-3 text-left hover:border-cyan-400">

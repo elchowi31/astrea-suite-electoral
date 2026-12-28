@@ -52,7 +52,7 @@ function extract(table:unknown[][],date1904:boolean){
     if(columns.has(name))throw new Error('Hay columnas XML repetidas. '+guide);
     columns.set(name,index);
   });
-  if(!required.every(name=>columns.has(name))||!['q01_conoce','q05_apoyo','q11_canal','q12_expectativa'].some(name=>columns.has(name)))return;
+  if(!required.every(name=>columns.has(name))||!['q01_conoce','q05_apoyo','q11_profesional','q11_canal','q12_expectativa'].some(name=>columns.has(name)))return;
   const rows:Record<string,unknown>[]=[];
   for(const cells of body){
     if(!cells.some(value=>String(value??'').trim()))continue;
@@ -72,7 +72,7 @@ function extract(table:unknown[][],date1904:boolean){
     rows.push(row);
   }
   if(!rows.length)throw new Error('La exportación no tiene envíos.');
-  const gps=columns.has('precision_metros')||paths.some(path=>leaf(path)==='ubicacion_gps');
+  const gps=columns.has('precision_metros')||columns.has('zona_gps')||paths.some(path=>leaf(path)==='ubicacion_gps');
   return {gps,summary:summarizePaving(rows)};
 }
 

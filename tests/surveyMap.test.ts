@@ -4,7 +4,7 @@ import type {SurveyResponse} from '../src/lib/surveys';
 import {PAVING_SATISFACTION_TEMPLATE as paving} from '../src/lib/surveyTemplates';
 import {ALL_SEGMENTS, analyzeSurvey, prepareSurvey} from '../src/lib/surveyAnalytics';
 import {
-  SURVEY_POINT_COLOR, surveyMapScope, locationQuestions, matchesMapSurvey, parseSurveyLocation, pointsAtSameLocation, submissionFields, surveyMapPoints, surveyMarkers,
+  ALL_SURVEYS, PAVING_MAP_ID, PAVING_MAP_TITLE, pavingCoverage, SURVEY_POINT_COLOR, surveyMapScope, locationQuestions, matchesMapSurvey, parseSurveyLocation, pointsAtSameLocation, submissionFields, surveyMapPoints, surveyMarkers,
 } from '../src/lib/surveyMap';
 
 // Datos ficticios.
@@ -12,6 +12,32 @@ const row=(id:string,answers:SurveyResponse['answers'],extra:Partial<SurveyRespo
   id,answers,source:'kobo',submittedAt:'2026-12-06T18:00:00Z',...extra,
 });
 const survey={id:'t1--enc-demo',title:'Satisfacción pavimentación',definition:paving};
+
+test('la encuesta previa se reconoce por título y su primera visita encuadra una zona completa',()=>{
+  assert.notEqual(PAVING_MAP_ID,ALL_SURVEYS);
+  assert.ok(matchesMapSurvey(PAVING_MAP_TITLE,'Astrea','pavimentacion previa'));
+  assert.equal(matchesMapSurvey(PAVING_MAP_TITLE,'Astrea','satisfacción'),false);
+  assert.deepEqual(pavingCoverage([]),{markers:[],labels:{},count:0,bounds:[]});
+  const {markers,labels,bounds,count}=pavingCoverage([{latitude:9.50,longitude:-73.98,count:1}]);
+  assert.equal(count,1);
+  assert.equal(markers.length,1);
+  assert.equal(labels[markers[0].id],'1');
+  assert.equal(markers[0].recordId,'');
+  assert.equal(bounds.length,2);
+  assert.ok(Math.abs(bounds[1].latitude-bounds[0].latitude-0.01)<1e-6);
+  assert.ok(Math.abs(bounds[1].longitude-bounds[0].longitude-0.01)<1e-6);
+});
+
+test('la cobertura descarta ubicaciones inválidas y representa conteos sin identificar envíos',()=>{
+  const extra={latitude:9.49961,longitude:-73.97802,count:2,recordId:'secreto',name:'texto privado'};
+  const result=pavingCoverage([extra,{latitude:9.5,longitude:-73.98,count:1},{latitude:9.51,longitude:-73.98,count:8},
+    {latitude:0,longitude:0,count:1},{latitude:91,longitude:4,count:3},{latitude:9,longitude:-74,count:-10},
+    {latitude:9,longitude:-74,count:1.3}]);
+  assert.equal(result.count,11);
+  assert.equal(result.markers.length,2);
+  assert.deepEqual(result.markers.map(p=>[p.latitude,p.longitude,result.labels[p.id]]),[[9.5,-73.98,'3'],[9.51,-73.98,'8']]);
+  assert.doesNotMatch(JSON.stringify(result),/secreto|texto privado|9\.49961|73\.97802/);
+});
 
 test('el mapa elige una organización con GPS para la cuenta global sin cambiar la del archivo',()=>{
   const home={tenantId:'archivo',definition:{...paving,questions:[]}};

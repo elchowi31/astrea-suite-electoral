@@ -78,7 +78,9 @@ export async function readPaving(config:KoboConfig,tenantId:string,options:Optio
   const updateVersion=deployed&&!gps&&!draft&&asset.version_id&&asset.deployed_version_id===asset.version_id?asset.version_id:undefined;
   const rows:Record<string,unknown>[]=[];
   const ids=new Set<string>();
-  const selected=PAVING_FIELDS.filter(path=>!path.endsWith('/precision_metros')||asset.content?.survey?.some(q=>(q.name||q.$autoname)==='precision_metros'));
+  const known=new Set(asset.content?.survey?.map(q=>q.name||q.$autoname));
+  const optional=['visita/precision_metros','visita/zona_gps','visita/autoriza_gps','cierre/q11_profesional'];
+  const selected=PAVING_FIELDS.filter(path=>!optional.includes(path)||known.has(path.split('/')[1]));
   const fields=encodeURIComponent(JSON.stringify(selected));
   const changed=()=>new KoboError('Kobo actualizó los envíos durante la consulta o entregó un corte incompleto. Pulse Actualizar.',409);
   if(deployed||asset.has_deployment){
@@ -99,5 +101,7 @@ export async function readPaving(config:KoboConfig,tenantId:string,options:Optio
       if(!page.results.length||!page.next)throw changed();
     }
   }
-  return {asOf:new Date().toISOString(),deployed,gps,draft,updateVersion,summary:summarizePaving(rows)};
+  const link=String(asset.deployment__links?.offline_url||'');
+  const collectUrl=deployed&&/^https:\/\/ee(?:\.eu)?\.kobotoolbox\.org\/x\/[a-zA-Z0-9_-]+$/.test(link)?link:undefined;
+  return {asOf:new Date().toISOString(),deployed,gps,draft,updateVersion,collectUrl,summary:summarizePaving(rows)};
 }
