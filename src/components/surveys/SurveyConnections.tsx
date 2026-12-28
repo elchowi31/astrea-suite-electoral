@@ -29,7 +29,7 @@ async function syncGoogle(survey:StoredSurvey,onProgress:(text:string)=>void){
   const api=await googleApi();
   onProgress('Leyendo respuestas de Google Forms…');
   const {responses:rows,limited}=await api.formResponseRows(formId);
-  const responses=(await Promise.all(rows.map(row=>toSurveyResponse(googleResponseRecord(row),survey.definition,{source:'google-forms',hash:text=>sha256Hex(`${survey.id}:${text}`)})))).filter(Boolean) as SurveyResponse[];
+  const responses=(await Promise.all(rows.map(row=>toSurveyResponse(googleResponseRecord(row),survey.definition,{source:'google-forms',gpsScope:survey.tenantId,hash:text=>sha256Hex(`${survey.id}:${text}`)})))).filter(Boolean) as SurveyResponse[];
   const saved=await saveImportedResponses(survey,responses,count=>onProgress(`Guardando ${count} de ${responses.length}…`));
   await saveSurvey({...survey,lastSync:{at:new Date().toISOString(),received:rows.length,imported:responses.length,origin:'Google Forms'}});
   return `${saved} respuestas actualizadas desde Google Forms${limited?' (se leyeron las primeras 5.000)':''}.`;
@@ -70,7 +70,7 @@ export function SurveySyncPanel({survey,canManage}:{survey:StoredSurvey;canManag
   const importFile=(file:File)=>run(async()=>{
     const table=await importTableFile(file);
     const rows=table.tables.flatMap(t=>t.rows);
-    const prepared=(await Promise.all(rows.map((row,index)=>{const record=recordFromExportRow(survey.definition,row);if(!record._id)record._id=`${file.name}-${index+1}`;return toSurveyResponse(record,survey.definition,{source:'file',hash:text=>sha256Hex(`${survey.id}:${text}`)});}))).filter(Boolean) as SurveyResponse[];
+    const prepared=(await Promise.all(rows.map((row,index)=>{const record=recordFromExportRow(survey.definition,row);if(!record._id)record._id=`${file.name}-${index+1}`;return toSurveyResponse(record,survey.definition,{source:'file',gpsScope:survey.tenantId,hash:text=>sha256Hex(`${survey.id}:${text}`)});}))).filter(Boolean) as SurveyResponse[];
     if(!prepared.length)throw new Error('El archivo no tiene filas con respuestas reconocibles para esta encuesta. Use la exportación de Kobo o Google Forms con encabezados de pregunta.');
     const saved=await saveImportedResponses(survey,prepared,count=>setProgress(`Guardando ${count} de ${prepared.length}…`));
     await saveSurvey({...survey,lastSync:{at:new Date().toISOString(),received:rows.length,imported:prepared.length,origin:`Archivo ${file.name}`}});

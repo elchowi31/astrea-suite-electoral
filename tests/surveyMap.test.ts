@@ -17,7 +17,7 @@ test('la encuesta previa se reconoce por título y su primera visita encuadra un
   assert.notEqual(PAVING_MAP_ID,ALL_SURVEYS);
   assert.ok(matchesMapSurvey(PAVING_MAP_TITLE,'Astrea','pavimentacion previa'));
   assert.equal(matchesMapSurvey(PAVING_MAP_TITLE,'Astrea','satisfacción'),false);
-  assert.deepEqual(pavingCoverage([]),{markers:[],labels:{},count:0,bounds:[]});
+  assert.deepEqual(pavingCoverage([]),{markers:[],labels:{},count:0,bounds:[],zones:0,unverified:0});
   const {markers,labels,bounds,count}=pavingCoverage([{latitude:9.50,longitude:-73.98,count:1}]);
   assert.equal(count,1);
   assert.equal(markers.length,1);
@@ -34,8 +34,15 @@ test('la cobertura descarta ubicaciones inválidas y representa conteos sin iden
     {latitude:0,longitude:0,count:1},{latitude:91,longitude:4,count:3},{latitude:9,longitude:-74,count:-10},
     {latitude:9,longitude:-74,count:1.3}]);
   assert.equal(result.count,11);
-  assert.equal(result.markers.length,2);
-  assert.deepEqual(result.markers.map(p=>[p.latitude,p.longitude,result.labels[p.id]]),[[9.5,-73.98,'3'],[9.51,-73.98,'8']]);
+  assert.equal(result.zones,2);
+  assert.equal(result.markers.length,11);
+  assert.equal(result.unverified,10);
+  assert(result.markers.every(p=>result.labels[p.id]==='1'));
+  const split=pavingCoverage([{latitude:9.5,longitude:-73.98,count:4,pointCounts:[2,1,1]}]);
+  assert.equal(split.zones,1);
+  assert.equal(split.count,4);
+  assert.deepEqual(split.markers.map(p=>split.labels[p.id]),['2','1','1']);
+  assert.equal(split.unverified,0);
   assert.doesNotMatch(JSON.stringify(result),/secreto|texto privado|9\.49961|73\.97802/);
 });
 
@@ -70,7 +77,7 @@ test('una ubicación compartida muestra su cantidad y conserva cada ficha al fil
   assert.match(markers[0].name,/^2 envíos en este punto/);
   assert.deepEqual(pointsAtSameLocation(points,markers[0]).map(p=>p.recordId),['1','2']);
   assert.equal(markers[1].latitude,9.499);
-  assert.deepEqual(surveyMarkers(points.slice(1)).labels,{});
+  assert.deepEqual(surveyMarkers(points.slice(1)).labels,{[points[1].id]:'1',[points[2].id]:'1'});
   assert.deepEqual(surveyMarkers([]).markers,[]);
   assert.equal(points[1].name,survey.title);
 });
@@ -160,4 +167,37 @@ test('todas las encuestas a la vez: un color por encuesta y la ficha encuentra s
   const second=combined.points[1];
   assert.equal(combined.entries.get(second.id)?.surveyId,'t1--enc-otra');
   assert.equal(combined.entries.get(combined.points[0].id)?.response.answers.localidad,'Norte');
+});
+
+test('la igualdad del GPS se evalúa antes de reducir la precisión para mostrarlo',()=>{
+  const sample=['a','b','c','d','e'].map(id=>row(id,{ubicacion_gps:'9.498 -73.979'}));
+  const {points}=surveyMapPoints(survey,sample);
+  const mapped=points.map((p,i)=>({...p,gpsKey:['A','A','B','individual:d','individual:e'][i]}));
+  const {markers,labels}=surveyMarkers(mapped,mapped[1].id);
+  assert.deepEqual(markers.map(m=>labels[m.id]),['2','1','1','1']);
+  assert.equal(markers[0].recordId,'b');
+  assert.deepEqual(pointsAtSameLocation(mapped,markers[0]).map(p=>p.recordId),['a','b']);
+  assert.deepEqual(pointsAtSameLocation(mapped,markers[3]).map(p=>p.recordId),['e']);
+  assert.equal(surveyMarkers(mapped.slice(1)).markers.length,4);
+});
+
+test('la app y las correcciones conservan la igualdad original sin almacenar la posición fina',async()=>{
+  const {toSurveyResponse,gpsMeta,applySavedPrivacy}=await import('../src/lib/surveys');
+  const {correctMappedAnswers,keepCorrections}=await import('../src/lib/surveyCorrections');
+  const prepare=async (raw:string,scope='A')=>(await toSurveyResponse({_id:2,ubicacion_gps:raw},paving,
+    {source:'app',hash:async()=>'',gpsScope:scope}))!.answers;
+  const a=await prepare('9.498111 -73.979123 0 12');
+  const b=await prepare('9.4981110 -73.9791230 100 9');
+  const c=await prepare('9.498112 -73.979123');
+  const meta=gpsMeta('ubicacion_gps');
+  assert.equal(a.ubicacion_gps,c.ubicacion_gps);
+  assert.equal(a[meta],b[meta]);
+  assert.notEqual(a[meta],c[meta]);
+  assert.notEqual(a[meta],(await prepare('9.498111 -73.979123','B'))[meta]);
+  assert.doesNotMatch(JSON.stringify(a),/9\.498111|73\.979123/);
+  const corrected=await correctMappedAnswers(paving,a,{ubicacion_gps:'9.498112 -73.979123'},'A');
+  assert.deepEqual(corrected.changed,['ubicacion_gps']);
+  assert.equal(keepCorrections(corrected.answers,b)[meta],c[meta]);
+  const hidden={...paving,questions:paving.questions.map(q=>q.type==='geopoint'?{...q,personal:true}:q)};
+  assert.equal(applySavedPrivacy(hidden,row('3',a)).answers[meta],undefined);
 });

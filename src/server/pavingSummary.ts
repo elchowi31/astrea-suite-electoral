@@ -1,8 +1,11 @@
 // Encuesta previa de pavimentación de Astrea. La API solo entrega estos agregados.
+export type PavingZone = {
+  latitude:number; longitude:number; count:number; pointCounts?:number[]; unverified?:boolean;
+};
 export type PavingSummary = {
   received:number; households:number; shops:number; pilots:number; duplicates:number; discarded:number;
   withGps:number; population:number; validHouseholds:number;
-  coverage:{latitude:number; longitude:number; count:number}[];
+  coverage:PavingZone[];
   groups:{label:string; men:number; women:number}[];
   questions:{label:string; base:number; multiple:boolean; options:{label:string; count:number}[]}[];
 };
@@ -111,7 +114,7 @@ function readRow(raw:Record<string,unknown>):Answers {
 
 // Solo la autorización expresa y dos números en zona_gps habilitan la cobertura.
 // Repetimos el redondeo al centésimo antes de agrupar, incluso si el archivo se editó.
-function addZone(row:Answers,zones:Map<string,PavingSummary['coverage'][number]>){
+function addZone(row:Answers,zones:Map<string,PavingZone>){
   if(row.autoriza_gps!=='si'||!/^[-]?\d{1,2}(?:\.\d+)?\s+-\d{1,2}(?:\.\d+)?$/.test(row.zona_gps))return;
   const [latitude,longitude]=row.zona_gps.split(/\s+/).map(value=>Math.round(Number(value)*100)/100);
   // Filtro de rangos geográficos, sin consultar servicios externos.
@@ -120,9 +123,10 @@ function addZone(row:Answers,zones:Map<string,PavingSummary['coverage'][number]>
   const malpelo=latitude>=3.95&&latitude<=4&&longitude>=-81.62&&longitude<=-81.57;
   if(!mainland&&!islands&&!malpelo)return;
   const key=latitude+','+longitude;
-  const cell=zones.get(key);
-  if(cell)cell.count++;
-  else zones.set(key,{latitude,longitude,count:1});
+  let cell=zones.get(key);
+  if(!cell){cell={latitude,longitude,count:0};zones.set(key,cell);}
+  cell.count++;
+  return cell;
 }
 
 const integer=(s:string)=>/^(0|[1-9]\d*)$/.test(s)&&Number.isSafeInteger(+s)?+s:-1;
@@ -177,7 +181,7 @@ function tally(item:Item,rows:Answers[]):PavingSummary['questions'][number]{
   return {label:item.label,base,multiple:!!item.multiple,options:[...counts].map(([key,count])=>({label:item.values[key],count}))};
 }
 
-export function summarizePaving(rows:Record<string,unknown>[]):PavingSummary{
+export function summarizePaving(rows:Record<string,unknown>[],onLocated?:(zone:PavingZone,id:string)=>void):PavingSummary{
   const out:PavingSummary={received:rows.length,households:0,shops:0,pilots:0,duplicates:0,discarded:0,
     withGps:0,population:0,validHouseholds:0,coverage:[],groups:[],questions:[]};
   const today=new Date(Date.now()-5*3600000).toISOString().slice(0,10); // Colombia
@@ -195,19 +199,24 @@ export function summarizePaving(rows:Record<string,unknown>[]):PavingSummary{
     if(!previous||previous.order<order)latest.set(id,{order,row});
   }
   const households:Answers[]=[];
-  const zones=new Map<string,PavingSummary['coverage'][number]>();
+  const zones=new Map<string,PavingZone>();
+  const locate=(row:Answers)=>{
+    const zone=addZone(row,zones);
+    // La referencia se usa solo durante la consulta y nunca se incorpora al resumen.
+    if(zone)onLocated?.(zone,row._id);
+  };
   for(const {row} of latest.values()){
     // No sustituir una entrevista rechazada por la versión anterior de la misma unidad.
     if(row.participa!=='si'||row._validation_status==='validation_status_not_approved'||!dateOK(row.fecha)||row.fecha>today){
       out.discarded++;continue;
     }
-    if(row.tipo_unidad==='local'&&row.id_unidad.endsWith('-L')){out.shops++;addZone(row,zones);continue;}
+    if(row.tipo_unidad==='local'&&row.id_unidad.endsWith('-L')){out.shops++;locate(row);continue;}
     if(row.tipo_unidad!=='hogar'||row.id_unidad.endsWith('-L')||
        (row.numero_hogar&&row.numero_hogar!==row.id_unidad.split('-H')[1])){
       out.discarded++;continue;
     }
     households.push(row);
-    addZone(row,zones);
+    locate(row);
   }
   out.coverage=[...zones.values()].sort((a,b)=>a.latitude-b.latitude||a.longitude-b.longitude);
   out.households=households.length;

@@ -4,18 +4,24 @@ export type Coordinate = { latitude: number; longitude: number };
 export type TerritoryPoint = Coordinate & {
   id: string; recordId: string; type: 'leader' | 'vehicle' | 'import' | 'member' | 'survey' | 'delivery'; name: string;
   subtitle: string; municipality: string; status: string; capturedAt?: string;
+  /** Igualdad de origen cuando el punto visible es aproximado. Nunca se usa como coordenada. */
+  gpsKey?: string;
   layerId?: string; featureId?: string; color?: string;
 };
+function locationIdentity(point:Coordinate & {gpsKey?:string}){
+  return point.latitude+','+point.longitude+(point.gpsKey?'|'+point.gpsKey:'');
+}
 /** Registros de la vista activa que comparten exactamente un mismo punto. */
-export function pointsAtSameLocation(points: TerritoryPoint[], point: Coordinate): TerritoryPoint[] {
-  return points.filter(item => item.latitude === point.latitude && item.longitude === point.longitude);
+export function pointsAtSameLocation(points: TerritoryPoint[], point: Coordinate & {gpsKey?:string}): TerritoryPoint[] {
+  const key=locationIdentity(point);
+  return points.filter(item => locationIdentity(item)===key);
 }
 
 /** Solo agrupa coordenadas guardadas idénticas. La lista y las fichas conservan cada envío. */
 export function groupMapMarkers(points: TerritoryPoint[], selectedId: string, noun: string) {
   const groups = new Map<string, {point: TerritoryPoint; count: number}>();
   for (const point of points) {
-    const key = point.latitude + ',' + point.longitude;
+    const key = locationIdentity(point);
     const group = groups.get(key);
     if (!group) groups.set(key, {point, count: 1});
     else {
@@ -25,8 +31,8 @@ export function groupMapMarkers(points: TerritoryPoint[], selectedId: string, no
   }
   const labels: Record<string, string> = {};
   const markers = Array.from(groups.values(), ({point, count}) => {
-    if (count === 1) return point;
     labels[point.id] = String(count);
+    if (count === 1) return point;
     return {...point, name: count + ' ' + noun + ' en este punto · ' + point.name};
   });
   return {markers, labels};

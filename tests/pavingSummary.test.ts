@@ -141,3 +141,18 @@ test('ninguna posición cruda, ajena, de prueba, no autorizada o reemplazada ent
     assert.deepEqual(summarizePaving([older,visit(1,{...gps,...patch,_id:99})]).coverage,[]);
   }
 });
+
+test('solo se ofrecen a la comparación transitoria los envíos finales con GPS autorizado y zona válida',()=>{
+  const gps={'visita/autoriza_gps':'si','visita/zona_gps':'9.50 -73.98'};
+  const rows=[
+    visit(1,gps),visit(2,gps),visit(2,{...gps,_id:99,'visita/autoriza_gps':'no'}),
+    visit(3,{...gps,_validation_status:'validation_status_not_approved'}),
+    visit(4,{...gps,'inicio/participa':'no'}),visit(5,{...gps,'visita/tipo_registro':'piloto'}),
+    visit(6,{...gps,'visita/zona_gps':'0 0'}),visit(7,{...gps,'visita/id_unidad':'T001-P00007-L','visita/tipo_unidad':'local'}),
+  ];
+  const ids:string[]=[];
+  const report=summarizePaving(rows,(_zone,id)=>ids.push(id));
+  assert.deepEqual(ids,['1','7']);
+  assert.deepEqual(report,summarizePaving(rows));
+  assert.deepEqual(report.coverage,[{latitude:9.5,longitude:-73.98,count:2}]);
+});

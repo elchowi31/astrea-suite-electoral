@@ -135,3 +135,102 @@ test('en la previa activa, solo se piden celdas consentidas y el enlace de captu
   for(const key of ['visita/autoriza_gps','visita/zona_gps','cierre/q11_profesional'])assert(requested().includes(key));
   assert(!requested().some((k:string)=>/ubicacion_gps|latitud|longitud|observaciones|encuestador|predio/.test(k)));
 });
+
+function coverageFixture(){
+  const f=fixture();
+  f.asset.content!.survey!.splice(7,0,{type:'geopoint',name:'ubicacion_gps'},{type:'calculate',name:'zona_gps'},{type:'select_one',name:'autoriza_gps'});
+  const row=(n:number,patch:Record<string,unknown>={})=>({
+    _id:n,_submission_time:'2025-02-01T12:30:00Z','visita/fecha':'2025-02-01',
+    'inicio/participa':'si','visita/tipo_unidad':'hogar','visita/tipo_registro':'campo',
+    'visita/id_unidad':'T001-P'+String(n).padStart(5,'0')+'-H1',
+    'visita/autoriza_gps':'si','visita/zona_gps':'9.50 -73.98',...patch,
+  });
+  const rows=[
+    row(1),row(2),row(3),row(4),row(5),row(6,{'visita/tipo_unidad':'local','visita/id_unidad':'T001-P00006-L'}),
+    row(7,{'visita/zona_gps':'9.51 -73.99'}),row(8,{'visita/autoriza_gps':'no'}),
+    row(9,{'visita/tipo_registro':'piloto'}),row(10),row(10,{_id:11,'visita/autoriza_gps':'no'}),
+    row(12,{'visita/zona_gps':'0 0'}),row(13,{_validation_status:{uid:'validation_status_not_approved'}}),
+  ];
+  const coords=['9.498104 -73.978501 0 3','9.498103 -73.978501 11 8','9.4981030 -73.978501 32 10',
+    '9.498103 -73.978502 0 7','9.498103 -73.978501 11 4','9.498104 -73.9785010 9 4'];
+  const calls:URL[]=[];
+  const fetchImpl=async(input:string,init?:RequestInit)=>{
+    const url=new URL(input);
+    if(!url.pathname.endsWith('/data/'))return f.fetchImpl(input,init);
+    calls.push(url);
+    const params=url.searchParams;
+    if(!params.get('query'))return Response.json({count:rows.length,results:rows});
+    const requested=JSON.parse(params.get('query')!)._id.$in as number[];
+    const start=Number(params.get('start'));
+    const page=requested.slice(start,start+5);
+    const results=page.map(_id=>({_id,'visita/ubicacion_gps':coords[_id-1],extra:'reservado'}));
+    return Response.json({count:requested.length,results,next:start+results.length<requested.length?'https://ajeno.invalid/':null});
+  };
+  return {f,calls,fetchImpl,rows,row,coords};
+}
+
+test('solo el mapa compara pares GPS autorizados, tras retirar pruebas y duplicados, y entrega tamaños ordenados por zona',async()=>{
+  const {calls,fetchImpl}=coverageFixture();
+  const dashboard=await readPaving(config,'municipio',{fetchImpl});
+  assert.equal(calls.length,1);
+  assert(!calls[0].searchParams.get('fields')!.includes('ubicacion_gps'));
+  assert.deepEqual(dashboard.summary.coverage,[{latitude:9.5,longitude:-73.98,count:6},{latitude:9.51,longitude:-73.99,count:1}]);
+  const data=await readPaving(config,'municipio',{fetchImpl,compareGps:true});
+  assert.equal(calls.length,4);
+  for(const url of calls.slice(2)){
+    assert.equal(url.origin,config.server);
+    assert.deepEqual(JSON.parse(url.searchParams.get('fields')!),['_id','visita/ubicacion_gps']);
+    assert.deepEqual(JSON.parse(url.searchParams.get('query')!),{
+      _id:{$in:[1,2,3,4,5,6]},'inicio/participa':'si','visita/autoriza_gps':'si','visita/tipo_registro':'campo',
+    });
+  }
+  assert.deepEqual(data.summary.coverage,[
+    {latitude:9.5,longitude:-73.98,count:6,pointCounts:[3,2,1]},
+    {latitude:9.51,longitude:-73.99,count:1,pointCounts:[1]},
+  ]);
+  assert.deepEqual({...data.summary,coverage:[]},{...dashboard.summary,coverage:[]});
+  assert.doesNotMatch(JSON.stringify(data),/9\.498|73\.978|T001|ubicacion_gps|reservado|_id|_uuid|solo-prueba/);
+});
+
+test('una visita sola o un borrador no requieren consultar ninguna coordenada individual',async()=>{
+  const {f,rows,calls,fetchImpl}=coverageFixture();
+  f.asset.version_id='borrador';
+  const draft=await readPaving(config,'municipio',{fetchImpl,compareGps:true});
+  assert.equal(calls.length,1);
+  assert.equal(draft.summary.coverage[0].unverified,true);
+  f.asset.version_id='orig';
+  rows.length=1;
+  const single=await readPaving(config,'municipio',{fetchImpl,compareGps:true});
+  assert.equal(calls.length,2);
+  assert.deepEqual(single.summary.coverage,[{latitude:9.5,longitude:-73.98,count:1,pointCounts:[1]}]);
+});
+
+test('si falta un punto, la lectura cambió de zona o Kobo no confirma, no se inventan coincidencias',async()=>{
+  for(const kind of ['missing','stale','network','foreign']){
+    const {coords,fetchImpl}=coverageFixture();
+    if(kind==='missing')coords[0]='';
+    if(kind==='stale')coords[0]='9.5199 -73.979 0 7';
+    const data=await readPaving(config,'municipio',{compareGps:true,fetchImpl:async(input,init)=>{
+      if(new URL(input).searchParams.has('query')){
+        if(kind==='network')return new Response('reservado',{status:503});
+        if(kind==='foreign')return Response.json({count:1,results:[{_id:9,'visita/ubicacion_gps':'9.4981 -73.9785'}]});
+      }
+      return fetchImpl(input,init);
+    }});
+    assert.deepEqual(data.summary.coverage,[
+      {latitude:9.5,longitude:-73.98,count:6,pointCounts:[1,1,1,1,1,1],unverified:true},
+      {latitude:9.51,longitude:-73.99,count:1,pointCounts:[1]},
+    ],kind);
+    assert.equal(data.summary.received,13);
+    assert.equal(data.summary.households,9);
+    assert.doesNotMatch(JSON.stringify(data),/9\.498|73\.978|T001|ubicacion_gps|reservado/);
+  }
+});
+
+test('las coincidencias de una zona se cuentan entre lotes de referencias diferentes',async()=>{
+  const {rows,row,coords,fetchImpl}=coverageFixture();
+  rows.length=0;
+  for(let i=1;i<=151;i++){rows.push(row(i));coords[i-1]='9.498102 -73.978501 1 2';}
+  const data=await readPaving(config,'municipio',{fetchImpl,compareGps:true});
+  assert.deepEqual(data.summary.coverage,[{latitude:9.5,longitude:-73.98,count:151,pointCounts:[151]}]);
+});

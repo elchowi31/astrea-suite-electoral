@@ -7,6 +7,7 @@ import {KoboError,deployKoboForm,getKoboForm,getKoboSubmissions,koboConfig,koboS
 import {receivePavingSignal,verifyPavingSignal} from '../src/server/pavingSignal.js';
 import {installGps} from '../src/server/pavingGps.js';
 import {pavingEnabled,readPaving} from '../src/server/pavingKobo.js';
+import {surveyGps} from '../src/server/surveyGps.js';
 import {surveyFollowUp} from '../src/server/surveyFollowUp.js';
 import {connectKobo,receiveKobo,receptionContext,verifyKoboNotification} from '../src/server/koboReception.js';
 import type {SurveyDefinition} from '../src/lib/surveys.js';
@@ -139,23 +140,25 @@ export async function authorize(req: ApiRequest, res: ServerResponse) {
 }
 
 // Orígenes de la app instalada (Capacitor). La API se autoriza con token Bearer, no con cookies.
-export const KOBO_ROUTES = ['/api/kobo/status', '/api/kobo/pavimentacion', '/api/kobo/forms', '/api/kobo/form', '/api/kobo/submissions', '/api/kobo/deploy', '/api/kobo/seguimiento','/api/kobo/automatico'];
+export const KOBO_ROUTES = ['/api/kobo/status', '/api/kobo/gps', '/api/kobo/pavimentacion', '/api/kobo/forms', '/api/kobo/form', '/api/kobo/submissions', '/api/kobo/deploy', '/api/kobo/seguimiento','/api/kobo/automatico'];
 const KOBO_ROLES = ['AdminTenant', 'Gobernador', 'Diputado', 'Alcalde', 'Concejal', 'JefePolitico'];
 
 /** Kobo usa un token compartido: solo perfiles directivos de organizaciones autorizadas en KOBO_TENANT_IDS. */
 async function handleKobo(pathname: string, user: TokenPayload, token: string, body: Record<string, unknown>, res: ServerResponse,oidc:string) {
+  const gpsOnly=pathname==='/api/kobo/gps';
   const profile = await readAuthorizedDocument(`usuarios/${encodeURIComponent(user.sub)}`, token);
   const admin = isPlatformAdminClaims(user as unknown as Record<string, unknown>);
   const tenantId = typeof body.tenantId === 'string' ? body.tenantId : '';
-  if (!/^[a-zA-Z0-9_-]{1,120}$/.test(tenantId) || (!admin && (!profile || profile.active !== true || profile.accessVersion !== 2 || profile.tenantId !== tenantId || !KOBO_ROLES.includes(String(profile.role)))))
+  if (!/^[a-zA-Z0-9_-]{1,120}$/.test(tenantId) || (!admin && (!profile || profile.active !== true || profile.accessVersion !== 2 || profile.tenantId !== tenantId || (!KOBO_ROLES.includes(String(profile.role))&&!(gpsOnly&&['Supervisor','Operador','LiderVeredal'].includes(String(profile.role)))))))
     return json(res, 403, { success: false, error: 'Su perfil no puede usar la conexión con KoboToolbox en esta organización.' });
   const organization = await readAuthorizedDocument(`organizaciones/${tenantId}`, token);
   if (organization?.active !== true) return json(res, 403, { success: false, error: 'La organización no está activa.' });
-  if(!admin&&profile?.role!=='AdminTenant'&&pathname!=='/api/kobo/seguimiento')
+  if(!admin&&!gpsOnly&&profile?.role!=='AdminTenant'&&pathname!=='/api/kobo/seguimiento')
     return json(res,403,{success:false,error:'El catálogo compartido de Kobo requiere administración de la organización.'});
   const config = koboConfig();
   if(pathname==='/api/kobo/status'&&!config?.tenants.has(tenantId))
     return json(res,200,{success:true,configured:false,connected:false});
+  if(gpsOnly&&!config)return json(res,503,{success:false,error:'No hay conexión GPS con Kobo.'});
   if(pathname==='/api/kobo/automatico'&&!config)return json(res,503,{success:false,error:'No hay una cuenta de Kobo conectada.'});
   if(pathname==='/api/kobo/seguimiento'&&!config)return json(res,503,{success:false,error:'La conexión de Kobo no está disponible.'});
   if(pathname==='/api/kobo/pavimentacion'&&(!config||!admin||!pavingEnabled(config,tenantId)))
@@ -163,6 +166,10 @@ async function handleKobo(pathname: string, user: TokenPayload, token: string, b
   if (!config) return json(res, 200, { success: true, configured: false, connected: false });
   if (!config.tenants.has(tenantId)) return json(res, 403, { success: false, configured: false, error: 'Esta organización no tiene una cuenta de Kobo conectada.' });
   try {
+    if(gpsOnly){
+      const result=await surveyGps({projectId:FIREBASE_PROJECT_ID,databaseId:FIRESTORE_DATABASE_ID,token,tenantId,config},body);
+      return json(res,200,{success:true,...result});
+    }
     if(pathname==='/api/kobo/automatico'){
       const ctx=await receptionContext(FIREBASE_PROJECT_ID,FIRESTORE_DATABASE_ID,config,oidc);
       const result=await connectKobo(ctx,tenantId,String(body.surveyId||''),body.enable===true);
@@ -186,7 +193,7 @@ async function handleKobo(pathname: string, user: TokenPayload, token: string, b
           throw error;
         }
       }
-      return json(res,200,{success:true,...await readPaving(config,tenantId)});
+      return json(res,200,{success:true,...await readPaving(config,tenantId,{compareGps:body.compareGps===true})});
     }
     if (pathname === '/api/kobo/forms') return json(res, 200, { success: true, forms: await listKoboForms(config) });
     if (!validAssetUid(body.uid) && pathname !== '/api/kobo/deploy') return json(res, 422, { success: false, error: 'Indique el identificador del formulario de Kobo.' });
