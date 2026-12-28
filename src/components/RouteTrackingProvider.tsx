@@ -20,7 +20,7 @@ export function useRouteTracking(){const context=useContext(Context);if(!context
 /** Intervalo mínimo entre posiciones guardadas, latido con el teléfono quieto (web) y refresco del registro del dispositivo y la batería. */
 const CAPTURE_MS=10000,HEARTBEAT_MS=60000,REGISTRY_MS=300000;
 const SAMPLE_DOUBLES=['latitude','longitude','accuracy'],LIVE_DOUBLES=['latitude','longitude','accuracy','speed','heading'];
-export function RouteTrackingProvider({user,tenantId,monitorTenantId=tenantId,children}:{user:UserProfile;tenantId:string;monitorTenantId?:string;children:React.ReactNode}){
+export function RouteTrackingProvider({user,tenantId,monitorTenantId=tenantId,children}:{key?:React.Key;user:UserProfile;tenantId:string;monitorTenantId?:string;children:React.ReactNode}){
   const native=isNativeApp();
   const [routes,setRoutes]=useState<AssignedRoute[]>([]);const [activeId,setActiveId]=useState('');const [message,setMessage]=useState('');const [pending,setPending]=useState(0);
   const [monitorStatus,setMonitorStatus]=useState({tenantId:'',loading:true,error:''});const [monitorAttempt,setMonitorAttempt]=useState(0);
