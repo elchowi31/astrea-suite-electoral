@@ -32,9 +32,11 @@ function indicators(s:PavingSummary,gps:boolean,local=false){
   if(s.households>=5){
     if(s.validHouseholds)items.push({label:'Personas registradas',value:s.population,icon:Users,
       detail:'Registros con conteo válido · '+num(s.validHouseholds)});
-    if(gps||s.withGps)items.push({label:'Registros con GPS',value:s.withGps,icon:MapPin,
-      detail:pct(s.withGps,s.households)+' con dato de precisión'});
   }
+  if((gps||s.withGps)&&(s.paperRecords||s.households>=5))items.push({
+    label:'Registros con GPS',value:s.withGps,icon:MapPin,
+    detail:pct(s.withGps,s.households)+' de '+num(s.households)+' registros válidos',
+  });
   return items;
 }
 

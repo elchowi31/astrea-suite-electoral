@@ -48,7 +48,7 @@ const items:Item[] = [
     values:choices.respuesta,relevant:first},
   {field:'visita/actividad',label:'¿Cuál es la actividad económica principal?',
     values:choices.actividad,relevant:r=>first(r)&&r.negocio==='si'},
-  {field:'informacion/q01_conoce',label:'1. Antes de esta visita, ¿sabía que se prevé iniciar la pavimentación de este tramo?',
+  {field:'informacion/q01_conoce',label:'1. Antes de esta visita, ¿sabía que se prevé iniciar la pavimentación de su calle?',
     values:choices.conoce},
   {field:'informacion/q02_medios',label:'2. ¿Por qué medios se enteró del proyecto?',
     values:choices.medios,multiple:true,relevant:r=>r.q01_conoce==='si'},
@@ -257,6 +257,9 @@ export function summarizePaving(rows:Record<string,unknown>[],onLocated?:(zone:P
   const zones=new Map<string,PavingZone>();
   const locate=(row:Answers)=>{
     const zone=addZone(row,zones);
+    // El formulario actual registra una ubicación con permiso y zona válidos.
+    // La precisión por sí sola no es un punto, y algunos equipos no la informan.
+    if(zone&&paper(row))out.withGps++;
     // La referencia se usa solo durante la consulta y nunca se incorpora al resumen.
     if(zone)onLocated?.(zone,row._id);
   };
@@ -283,7 +286,7 @@ export function summarizePaving(rows:Record<string,unknown>[],onLocated?:(zone:P
   if(current.length&&current.length<households.length)labels[5]='Mayor de 60 años (antes, 60 años o más)';
   out.groups=labels.map(label=>({label,men:0,women:0}));
   for(const row of households){
-    if(((!paper(row)&&!row.autoriza_gps)||row.autoriza_gps==='si')&&/^\d+(?:\.\d+)?$/.test(row.precision_metros)&&Number.isFinite(+row.precision_metros)&&+row.precision_metros>0)out.withGps++;
+    if(!paper(row)&&(!row.autoriza_gps||row.autoriza_gps==='si')&&/^\d+(?:\.\d+)?$/.test(row.precision_metros)&&Number.isFinite(+row.precision_metros)&&+row.precision_metros>0)out.withGps++;
     addPopulation(row,out);
   }
   // No combinar respuestas a preguntas con opciones y enunciados diferentes.

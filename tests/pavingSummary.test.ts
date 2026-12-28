@@ -223,3 +223,33 @@ test('un envío impreso nunca se combina por cercanía con otro ni se mezcla con
   assert.equal(out.questions.find(q=>q.label.startsWith('3.'))?.base,5);
   assert.equal(out.coverage[0].count,6);
 });
+
+test('la previa muestra la cantidad con GPS autorizado a partir de la primera visita sin abrir el detalle',()=>{
+  for(const n of [1,2,4]){
+    const visits=Array.from({length:n},(_,i)=>printed(i+1,{'visita/autoriza_gps':i%2?'si':['si']}));
+    const summary=summarizePaving(visits);
+    assert.equal(summary.withGps,n);
+    assert.equal(summary.coverage.reduce((sum,c)=>sum+c.count,0),n);
+    assert.equal(summary.households,n);
+    assert.equal(summary.questions.length,0);
+    assert.equal(summary.groups.length,0);
+    assert.equal(summary.validHouseholds,0);
+  }
+});
+
+test('la previa cuenta las ubicaciones visibles, sin confundir precisión con punto y respetando el permiso GPS',()=>{
+  const visits=[
+    printed(1,{'visita/precision_metros':'0'}),
+    printed(2,{'visita/precision_metros':''}),
+    printed(3,{'visita/zona_gps':''}),
+    printed(4,{'visita/autoriza_gps':'no'}),
+    printed(5,{'visita/zona_gps':'0 0'}),
+    printed(6,{'visita/zona_gps':'9.48 -73.97'}),
+    printed(7,{_validation_status:'validation_status_not_approved'}),
+  ];
+  const summary=summarizePaving(visits);
+  assert.equal(summary.households,6);
+  assert.equal(summary.withGps,3);
+  assert.equal(summary.coverage.reduce((sum,c)=>sum+c.count,0),summary.withGps);
+  assert.equal(summary.coverage.length,2);
+});
