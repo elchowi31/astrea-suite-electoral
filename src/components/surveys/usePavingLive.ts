@@ -8,7 +8,7 @@ const interval=15000;
 
 // El aviso solo trae un cambio de hora. La lectura de resultados vuelve a validar el acceso.
 // Se consulta también con la vista abierta por si se retrasa el aviso o se corrige una visita.
-export function usePavingLive(tenantId:string,active:boolean){
+export function usePavingLive(tenantId:string,active:boolean,compareGps=false){
   const key=active?tenantId:'';
   const [state,set]=useState<State>(()=>initial(key));
   const refresh=useRef<(version?:string)=>void>(()=>{});
@@ -27,7 +27,7 @@ export function usePavingLive(tenantId:string,active:boolean){
       busy=true;notified=false;
       if(manual)set(prev=>({...prev,loading:true,error:''}));
       try{
-        const report=await pavingReport(key,version);
+        const report=await pavingReport(key,version,compareGps);
         if(!report?.summary||!Number.isFinite(Date.parse(report.asOf)))throw new Error('Kobo no devolvió un resumen válido.');
         if(live)set(previous=>{
           // Conservar el encuadre cuando el marcador de tiempo cambia sin modificar la cobertura.
@@ -60,6 +60,6 @@ export function usePavingLive(tenantId:string,active:boolean){
       window.removeEventListener('online',check);
       document.removeEventListener('visibilitychange',check);
     };
-  },[key]);
+  },[key,compareGps]);
   return {...(state.tenantId===key?state:initial(key)),refresh:(version?:string)=>refresh.current(version)};
 }

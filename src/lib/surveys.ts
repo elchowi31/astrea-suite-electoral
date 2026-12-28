@@ -315,6 +315,14 @@ export function matchOptionValues(q: SurveyQuestion, answer: SurveyAnswer): Surv
   return valueOf(String(answer));
 }
 
+// En formularios propios y archivos, conservar solo una referencia de igualdad por organización.
+// El campo de respuesta sigue conteniendo el punto aproximado. ':' no se admite en nombres de pregunta.
+export const gpsMeta=(field:string)=>'gps:'+field;
+export async function localGpsIdentity(tenantId:string,raw:unknown){
+  const [lat,lon]=String(raw??'').trim().split(/[\s,]+/).map(Number);
+  if(!tenantId||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180||(!lat&&!lon))return;
+  return sha256Hex(JSON.stringify(['astrea.gps.local',tenantId,lat,lon]));
+}
 export type KeyHasher = (text: string) => string | Promise<string>;
 
 /** Clave de hogar irreversible a partir de los campos de identificación de la vivienda. */
@@ -341,7 +349,7 @@ function parseKoboTime(value: unknown): string {
  * Convierte un envío (de Kobo, de un archivo exportado o de Google Forms) en una respuesta de la app.
  * Las preguntas marcadas como datos personales nunca se copian; solo sirven para la clave de hogar.
  */
-export async function toSurveyResponse(raw: Record<string, unknown>, survey: SurveyDefinition, options: { source: SurveySource; hash: KeyHasher; externalId?: string; submittedAt?: string }): Promise<SurveyResponse | null> {
+export async function toSurveyResponse(raw: Record<string, unknown>, survey: SurveyDefinition, options: { source: SurveySource; hash: KeyHasher; gpsScope?:string; externalId?: string; submittedAt?: string }): Promise<SurveyResponse | null> {
   const externalId = String(options.externalId ?? raw._id ?? raw._uuid ?? '').trim();
   if (!externalId) return null;
   const answers: Record<string, SurveyAnswer> = {}, keyValues: Record<string, unknown> = {};
@@ -351,6 +359,10 @@ export async function toSurveyResponse(raw: Record<string, unknown>, survey: Sur
     if (q.personal || q.type === 'note') continue;
     const answer = matchOptionValues(q, coerceAnswer(q, value));
     if (answer !== null) answers[q.name] = answer;
+    if(q.type==='geopoint'&&answer!==null&&options.gpsScope&&options.source!=='kobo'){
+      const ref=await localGpsIdentity(options.gpsScope,value);
+      if(ref)answers[gpsMeta(q.name)]=ref;
+    }
   }
   const householdKey = await householdKeyFor(survey, keyValues, options.hash);
   const submittedAt = options.submittedAt || parseKoboTime(raw._submission_time ?? raw.end ?? raw.fin) || new Date(0).toISOString();
@@ -368,6 +380,7 @@ function numericId(value: string): number {
  */
 export function applySavedPrivacy(survey: SurveyDefinition, response: SurveyResponse): SurveyResponse {
   const blocked = new Set(survey.questions.filter(q => q.personal || q.type === 'note').map(q => q.name));
+  for(const name of [...blocked])blocked.add(gpsMeta(name));
   if (!blocked.size) return response;
   return { ...response, answers: Object.fromEntries(Object.entries(response.answers).filter(([name]) => !blocked.has(name))) as Record<string, SurveyAnswer> };
 }

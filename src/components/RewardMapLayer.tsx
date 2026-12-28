@@ -3,7 +3,8 @@ import {collection, onSnapshot, query, where} from 'firebase/firestore';
 import {X} from 'lucide-react';
 import {authenticatedFetch,db} from '../lib/firebase';
 import {ticketLabel,entriesWithPending,type PendingRegistration,isFreeDraw, type Draw, type Entry} from '../lib/rewardMap';
-import {groupMapMarkers, pointsAtSameLocation, type TerritoryPoint} from '../lib/territorialMaps';
+import type {TerritoryPoint} from '../lib/territorialMaps';
+import {deliveryMarkers,DeliveryLocationPager,DeliveryMarkerGuide} from './RewardDeliveryPanel';
 import type {Tenant, UserProfile} from '../types';
 import {prizeRoster,markerPriority,matchesPrizeFilter,type PrizeFilter,type PrizeReceipt} from '../lib/prizeRoster';
 import {MemberDetails,PrizeSummary,RegistrationSummary} from './PrizeDelivery';
@@ -152,16 +153,7 @@ export function useRewardMapLayer(active:boolean, user:UserProfile, readOnly:boo
     ?prizeRoster(draw,entriesWithPending(draw,current.entries,waiting),current.receipts):null,[draw,current,waiting]);
   const members=useMemo(()=>roster?.members.filter(member=>matchesPrizeFilter(member,filter))||[],[roster,filter]);
   const points=useMemo(()=>[...members].sort((a,b)=>markerPriority(a)-markerPriority(b)).flatMap(member=>member.point?[member.point]:[]),[members]);
-  const places=useMemo(()=>{
-    const grouped=groupMapMarkers(points,selectedId,'participantes');
-    // Al cambiar de ficha en una ubicación compartida sigue visible el color del premio prioritario.
-    const colors=new Map<string,string>();
-    for(const item of points){
-      const key=item.latitude+','+item.longitude;
-      if(!colors.has(key))colors.set(key,item.color);
-    }
-    return {...grouped,markers:grouped.markers.map(item=>({...item,color:colors.get(item.latitude+','+item.longitude)}))};
-  },[points,selectedId]);
+  const places=useMemo(()=>deliveryMarkers(points,selectedId),[points,selectedId]);
   const point = points.find(item => item.id === selectedId);
   return {queueError,refreshPrivateQueue,available,draw,recoveryNotice,choose:setChosen,error:error || current?.error,loading:!draws || (!!draw && !roster && !current?.error),
     roster,user,members,filter,setFilter,points,places,point,select:setSelectedId,selected:point && members.find(item=>item.entry.id===point.id)};
@@ -199,6 +191,7 @@ export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenan
           </select>
         </label>}
         <p role="status">{members.length} {members.length===1?'inscripción':'inscripciones'} · {points.length} con GPS en {places.markers.length} {places.markers.length===1?'ubicación':'ubicaciones'} · {members.length-points.length} sin GPS confirmado</p>
+        {points.length>0&&<DeliveryMarkerGuide/>}
         <div className="flex flex-wrap gap-x-3 gap-y-1"><span className="text-violet-300">● Participante</span>{draw.results && <><span className="text-amber-300">● Ganador pendiente</span><span className="text-emerald-300">● Entregado</span><span className="text-orange-300">● Revisar</span></>}</div>
         {points.length>0 && <button className={button+' w-full'} onClick={onFit}>Ver en el mapa</button>}
         <label className="block">Buscar número, nombre, celular o municipio
@@ -224,17 +217,11 @@ export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenan
 export function RewardMapCard({layer,onSelect}:Selection) {
   const {point,selected,draw} = layer;
   if (!point || !selected || !draw) return null;
-  const shared = pointsAtSameLocation(layer.points,point);
-  const index = shared.findIndex(item => item.id === point.id);
   return <article aria-label="Ficha de entrega" className="absolute bottom-12 right-3 z-[1200] max-h-[80%] w-[min(370px,calc(100%-24px))] space-y-3 overflow-auto rounded-2xl border border-violet-500 bg-slate-900 p-4 text-sm shadow-xl">
     <button aria-label="Cerrar ficha de entrega" className="float-right min-h-11 min-w-11" onClick={()=>layer.select('')}><X className="mx-auto" size={18}/></button>
     <p className="break-words text-xs text-violet-200">{draw.source==='astrea'?'Astrea':'Sorteapp'} · {draw.name}</p>
     <h3 className="break-words font-bold">{selected.entry.participant?.name}</h3>
-    {shared.length>1 && <div className="flex items-center justify-between gap-2 text-xs">
-      <button className={button} disabled={!index} onClick={()=>onSelect(shared[index-1])}>Anterior</button>
-      <span>{index+1} de {shared.length}</span>
-      <button className={button} disabled={index===shared.length-1} onClick={()=>onSelect(shared[index+1])}>Siguiente</button>
-    </div>}
+    <DeliveryLocationPager points={layer.points} point={point} onSelect={onSelect}/>
     <MemberDetails draw={draw} member={selected} user={layer.user}/>
   </article>;
 }

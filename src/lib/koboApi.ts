@@ -59,6 +59,9 @@ export function watchPavingSignal(tenantId:string,onChange:()=>void){
   },()=>{/* La consulta periódica continúa aunque el aviso no esté disponible. */});
 }
 
-export const pavingReport=(tenantId:string,version?:string)=>post<{
+export const compareSurveyGps=(tenantId:string,surveyId:string,field:string,ids:string[])=>
+  post<{matches:{id:string;key:string}[]}>('/api/kobo/gps',{tenantId,surveyId,field,ids});
+
+export const pavingReport=(tenantId:string,version?:string,compareGps=false)=>post<{
   asOf:string;gps:boolean;deployed:boolean;collectUrl?:string;local?:boolean;draft?:boolean;updateVersion?:string;summary:import('../server/pavingSummary').PavingSummary;
-}>('/api/kobo/pavimentacion',version?{tenantId,version,confirmed:true,action:'activarGPS'}:{tenantId});
+}>('/api/kobo/pavimentacion',version?{tenantId,version,confirmed:true,action:'activarGPS'}:{tenantId,compareGps});

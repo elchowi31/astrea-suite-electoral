@@ -15,7 +15,7 @@ function QuestionInput({q,value,onChange}:{q:SurveyQuestion;value:SurveyAnswer|u
     }}/>{option.label}</label>)}</div></fieldset>;
   }
   if(q.type==='dropdown')return <label className="grid gap-1">{label}{help}<select id={id} className="compact-input" value={String(value??'')} onChange={e=>onChange(e.target.value||null)}><option value="">Seleccione…</option>{questionOptions(q).map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>;
-  if(q.type==='geopoint')return <div className="grid gap-1">{label}{help}<button type="button" className="compact-button justify-self-start" onClick={()=>navigator.geolocation?.getCurrentPosition(position=>onChange(`${position.coords.latitude.toFixed(3)} ${position.coords.longitude.toFixed(3)}`),()=>onChange(null),{enableHighAccuracy:false,timeout:15000})}>{value?`Ubicación aproximada: ${value}`:'Tomar ubicación aproximada'}</button></div>;
+  if(q.type==='geopoint')return <div className="grid gap-1">{label}{help}<button type="button" className="compact-button justify-self-start" onClick={()=>navigator.geolocation?.getCurrentPosition(position=>onChange(`${position.coords.latitude} ${position.coords.longitude}`),()=>onChange(null),{enableHighAccuracy:true,maximumAge:0,timeout:15000})}>{value?'GPS capturado · Volver a tomar':'Tomar ubicación GPS'}</button></div>;
   const numeric=q.type==='integer'||q.type==='decimal';
   const common={id,className:'compact-input',value:value===null||value===undefined?'':String(value)};
   return <label className="grid gap-1">{label}{help}{q.type==='paragraph'
@@ -36,7 +36,7 @@ export function SurveyForm({survey,onDone}:{survey:StoredSurvey;onDone:(message:
     setErrors(problems);if(problems.length)return;
     setBusy(true);
     try{
-      const prepared=await toSurveyResponse(cleaned,definition,{source:'app',externalId:'app',hash:text=>sha256Hex(`${survey.id}:${text}`)});
+      const prepared=await toSurveyResponse(cleaned,definition,{source:'app',externalId:'app',gpsScope:survey.tenantId,hash:text=>sha256Hex(`${survey.id}:${text}`)});
       const warnings=prepared?failedChecks(definition,prepared):[];
       if(warnings.length&&!window.confirm(`${warnings.join('. ')}. ¿Desea enviar la respuesta de todos modos?`)){setBusy(false);return;}
       await submitAppResponse(survey,prepared?.answers||{},prepared?.householdKey);

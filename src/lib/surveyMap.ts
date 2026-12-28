@@ -119,36 +119,35 @@ export const PAVING_MAP_ID = '@paving';
 export const PAVING_MAP_TITLE = 'Encuesta previa a la pavimentación · Astrea, Cesar';
 
 /** Recibe únicamente celdas agregadas. Ningún marcador identifica una entrevista. */
-export function pavingCoverage(coverage: ReadonlyArray<Coordinate & {count:number}>) {
-  const cells = new Map<string, Coordinate & {count:number}>();
-  for (const row of coverage) {
-    if (!validLocation(row) || !Number.isSafeInteger(row.count) || row.count < 1) continue;
-    const latitude = Number(row.latitude.toFixed(2));
-    const longitude = Number(row.longitude.toFixed(2));
-    if (!latitude && !longitude) continue;
-    const key = 'pavimento-' + latitude + ',' + longitude;
-    cells.set(key, {latitude, longitude, count: (cells.get(key)?.count || 0) + row.count});
-  }
-  const markers: TerritoryPoint[] = [];
-  const labels: Record<string,string> = {};
+export function pavingCoverage(coverage: ReadonlyArray<Coordinate & {count:number;pointCounts?:number[];unverified?:boolean}>) {
+  const markers: TerritoryPoint[] = [], labels: Record<string,string> = {};
   const bounds: Coordinate[] = [];
-  let count = 0;
-  for (const [id, cell] of cells) {
-    const {latitude, longitude} = cell;
-    count += cell.count;
-    labels[id] = String(cell.count);
-    markers.push({
-      latitude, longitude, id, recordId:'', type:'survey', color:'#0e7490',
-      name:cell.count === 1 ? '1 visita en esta zona' : cell.count + ' visitas en esta zona',
-      subtitle:'Cobertura aproximada · 1,1 km por lado', municipality:'Astrea', status:PAVING_MAP_TITLE,
-    });
-    // Encuadrar el área completa también cuando hay una única celda.
-    for (const d of [-0.005, 0.005]) bounds.push({
-      latitude:Math.min(90,Math.max(-90,latitude+d)),
-      longitude:Math.min(180,Math.max(-180,longitude+d)),
-    });
+  let count=0,unverified=0;
+  const cells=new Map<string,number>();
+  for(const row of coverage){
+    if(!validLocation(row)||!Number.isSafeInteger(row.count)||row.count<1||row.count>50000)continue;
+    const latitude=Number(row.latitude.toFixed(2)),longitude=Number(row.longitude.toFixed(2));
+    if(!latitude&&!longitude)continue;
+    const cell=latitude+','+longitude;
+    const grouped=Array.isArray(row.pointCounts)&&row.pointCounts.every(n=>Number.isSafeInteger(n)&&n>0)
+      &&row.pointCounts.reduce((a,b)=>a+b,0)===row.count&&!row.unverified;
+    if(!grouped&&row.count>1)unverified+=row.count;
+    const counts:number[]=grouped?row.pointCounts!:Array(row.count).fill(1);
+    if(!cells.has(cell)){
+      for(const d of [-0.005,0.005])bounds.push({latitude:Math.min(90,Math.max(-90,latitude+d)),
+        longitude:Math.min(180,Math.max(-180,longitude+d))});
+    }
+    let i=cells.get(cell)??0;
+    for(const n of counts){
+      const id='pavimento-'+cell+'-'+i++;
+      labels[id]=String(n);
+      markers.push({latitude,longitude,id,recordId:'',type:'survey',color:'#0e7490',
+        name:n===1?'1 visita':n+' visitas con el mismo GPS',
+        subtitle:'Cobertura aproximada · 1,1 km por lado',municipality:'Astrea',status:PAVING_MAP_TITLE});
+    }
+    cells.set(cell,i);count+=row.count;
   }
-  return {markers,labels,bounds,count};
+  return {markers,labels,bounds,count,zones:cells.size,unverified};
 }
 
 /** El ámbito del mapa se mantiene separado de la organización activa en la plataforma. */
