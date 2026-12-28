@@ -1,6 +1,7 @@
 import {MapCloseUp} from '../MapCloseUp';
-// Capa «Encuestas» del mapa de Ubicaciones: cada envío con ubicación GPS se muestra como un punto
-// y su ficha enseña los datos enviados. Reutiliza la depuración y los filtros del tablero gerencial.
+import {displayGroups} from '../../lib/pointGroups';
+import {MapSurveyNames} from './MapSurveyNames';
+import {BackToRecords} from '../PointRecordList';
 import React, {useEffect, useMemo, useState} from 'react';
 import {ChevronLeft, ChevronRight, ClipboardList, X} from 'lucide-react';
 import type {Tenant, UserProfile} from '../../types';
@@ -10,7 +11,7 @@ import {useSurveyGps} from './useSurveyGps';
 import {correctMappedAnswers, correctedFields, editableQuestions} from '../../lib/surveyCorrections';
 import {questionOptions, type SurveyAnswer, type SurveyQuestion, type SurveyResponse, type SurveySource} from '../../lib/surveys';
 import {ALL_SEGMENTS, CHANNELS, analyzeSurvey, displayLabel, prepareSurvey, type Segments} from '../../lib/surveyAnalytics';
-import {ALL_SURVEYS, PAVING_MAP_ID, PAVING_MAP_TITLE, pavingCoverage, surveyMapScope, combineSurveyPoints, hiddenLocationQuestions, locationQuestions, matchesMapSurvey, pointsAtSameLocation, submissionFields, submissionTime, surveyMapPoints, surveyMarkers} from '../../lib/surveyMap';
+import {ALL_SURVEYS, PAVING_MAP_ID, PAVING_MAP_TITLE, pavingCoverage, surveyMapScope, combineSurveyPoints, hiddenLocationQuestions, locationQuestions, matchesMapSurvey, pointsAtSameLocation, submissionFields, submissionTime, surveyMapPoints} from '../../lib/surveyMap';
 import {googleLocationUrl, type Coordinate, type TerritoryPoint} from '../../lib/territorialMaps';
 import {koboStatus, type KoboStatus} from '../../lib/koboApi';
 import {usePavingLive} from './usePavingLive';
@@ -111,7 +112,7 @@ export function useSurveyMapLayer(home: string, user: UserProfile, enabled: bool
   const gps=useSurveyGps(tenantId,user.uid,results,enabled&&!paving);
   const combined = useMemo(() => combineSurveyPoints(gps.sources),[gps.sources]);
   const single = !all ? results[0] : undefined;
-  const places = useMemo(() => paving ? coverage : surveyMarkers(combined.points), [combined.points,paving,coverage]);
+  const places = useMemo(() => paving ? displayGroups(coverage.markers,'',coverage.labels) : displayGroups(combined.points), [combined.points,paving,coverage]);
   const lastKobo = selected.filter(item => item.source === 'kobo' && item.lastSync)
     .map(item => Date.parse(item.lastSync!.at)).filter(Number.isFinite).sort((a,b) => b-a)[0];
   const located = {
@@ -147,7 +148,7 @@ export function useSurveyMapLayer(home: string, user: UserProfile, enabled: bool
 
 export type SurveyMapLayer = ReturnType<typeof useSurveyMapLayer>;
 
-type PanelProps = {layer: SurveyMapLayer; onSelect: (point: TerritoryPoint) => void; onFit: () => void; onLoad: (surveyId:string, tenantId:string) => void; tenants?: Tenant[]};
+type PanelProps = {layer: SurveyMapLayer; onMarker:(point:TerritoryPoint)=>void; onSelect: (point: TerritoryPoint) => void; onFit: () => void; onLoad: (surveyId:string, tenantId:string) => void; tenants?: Tenant[]};
 
 /** En modo de datos de prueba la capa no lee Firestore: se explica cómo verla en lugar de ocultar el botón. */
 export function SurveyMapDemoNotice({onUseRealData}: {onUseRealData?: () => void}) {
@@ -157,7 +158,7 @@ export function SurveyMapDemoNotice({onUseRealData}: {onUseRealData?: () => void
   </div>;
 }
 
-export function SurveyMapPanel({layer, onSelect, onFit, onLoad, tenants = []}: PanelProps) {
+export function SurveyMapPanel({layer, onSelect, onMarker, onFit, onLoad, tenants = []}: PanelProps) {
   const {survey, base, analysis, filters, setFilters, located, all} = layer;
   const [limit,setLimit]=useState(80);
   useEffect(()=>{setLimit(80);},[layer.tenantId,layer.surveyId,layer.filters,layer.locationField]);
@@ -233,8 +234,9 @@ export function SurveyMapPanel({layer, onSelect, onFit, onLoad, tenants = []}: P
           : !layer.report.gps ? 'El formulario aún no tiene un campo GPS.'
           : !layer.report.summary.received ? 'Aún no hay envíos de Kobo. El mapa se actualizará al llegar la primera visita con GPS.'
           : 'Aún no hay visitas de campo con ubicación GPS válida.'}</p>
-        <p>Un punto sin número indica una visita. Si dos o más visitas comparten el mismo GPS, aparece la cantidad. Para proteger las viviendas, se muestra el centro de cada zona de 1,1 km por lado.</p>
-        {layer.coverage.unverified>0&&<p className="text-amber-200">{layer.coverage.unverified} sin GPS original verificable. Se muestran por separado.</p>}
+        <PointTotals layer={layer} onMarker={onMarker}/>
+        <p>El número suma las visitas de la zona de 1,1 km por lado. Un punto sin número representa una visita. Toque un punto para consultar el desglose por GPS.</p>
+        {layer.coverage.unverified>0&&<p className="text-amber-200">{layer.coverage.unverified} sin GPS original verificable. Se incluyen en el total de su zona.</p>}
       </>}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={button+' min-h-11'} disabled={layer.loading} onClick={()=>layer.refresh()}>{layer.error?'Reintentar':'Actualizar'}</button>
@@ -252,9 +254,10 @@ export function SurveyMapPanel({layer, onSelect, onFit, onLoad, tenants = []}: P
         <p className={layer.cached ? 'text-amber-200' : 'text-emerald-300'}>{layer.cached ? 'Datos guardados en el dispositivo. Esperando confirmación del servidor.' : 'Conectado a Astrea · Actualización automática'}</p>
         {layer.lastKobo !== undefined && <p>Última carga de Kobo · {new Date(layer.lastKobo).toLocaleString('es-CO',{timeZone:'America/Bogota',dateStyle:'medium',timeStyle:'short'})}</p>}
         <p><strong className="text-rose-200">{located.points.length} {located.points.length===1?'envío':'envíos'} con GPS</strong> · {layer.places.markers.length} {layer.places.markers.length===1?'marcador':'marcadores'} · {located.missing} sin ubicación · {located.outside} fuera del filtro</p>
-        <p className="text-slate-300">Un punto sin número indica un envío. Si dos o más envíos comparten el mismo GPS, aparece la cantidad. Toque el punto para ver las fichas.</p>
+        <PointTotals layer={layer} onMarker={onMarker}/>
+        <p className="text-slate-300">Cada número suma los envíos de un punto aproximado. Pueden ser GPS distintos. Toque el punto para ver la lista y abrir cada ficha.</p>
         {layer.gps.checking?<p role="status">Comparando coordenadas con Kobo…</p>:layer.gps.unverified>0&&<p className="text-amber-200">
-          {layer.gps.unverified} sin GPS original verificable. Se muestran por separado.
+          {layer.gps.unverified} sin GPS original verificable. Se incluyen en el total de su zona.
         </p>}
         {layer.gps.failed&&<button type="button" className={button} onClick={layer.gps.retry}>Reintentar comparación</button>}
         <button type="button" className={button + ' w-full'} disabled={!located.points.length} onClick={onFit}>Cargar en el mapa</button>
@@ -307,14 +310,32 @@ export function SurveyMapPanel({layer, onSelect, onFit, onLoad, tenants = []}: P
   </div>;
 }
 
+function PointTotals({layer,onMarker}:Pick<PanelProps,'layer'|'onMarker'>){
+  const {markers,labels,total,singles}=layer.places;
+  if(!total)return null;
+  return <details className="rounded-lg border border-slate-700 bg-slate-950/60 text-xs">
+    <summary className="cursor-pointer p-2.5 font-semibold text-cyan-200">
+      Ver conteo por punto
+      <span className="mt-1 block font-normal tabular-nums text-slate-200">{total-singles} en puntos numerados + {singles} individuales = {total}</span>
+    </summary>
+    <div className="max-h-60 divide-y divide-slate-800 overflow-auto overscroll-contain px-2">
+      {markers.map((p,i)=><button type="button" key={p.id} className="flex min-h-11 w-full items-center gap-2 py-1 text-left hover:bg-slate-800" onClick={()=>onMarker(p)}>
+        <span className="flex-1">Punto {i+1}<span className="block text-[11px] tabular-nums text-slate-400">{p.latitude}, {p.longitude}</span></span>
+        <b className="text-cyan-100">{labels[p.id]} {layer.paving?(labels[p.id]==='1'?'visita':'visitas'):(labels[p.id]==='1'?'envío':'envíos')}</b><ChevronRight size={14}/>
+      </button>)}
+    </div>
+  </details>;
+}
+
 type CardProps = {
+  onBackToList?:()=>void;
   onCloseUp?:()=>void;
   layer: SurveyMapLayer; point: TerritoryPoint; onSelect: (point: TerritoryPoint) => void; onClose: () => void;
   /** Corrección de ubicación: el mapa entrega el punto tocado mientras `placing` está activo. */
   placing?: boolean; onPlacing?: (active: boolean) => void; picked?: Coordinate | null;
 };
 
-export function SurveySubmissionCard({layer, point, onSelect, onClose, onCloseUp, placing = false, onPlacing, picked}: CardProps) {
+export function SurveySubmissionCard({layer, point, onSelect, onClose, onCloseUp, onBackToList, placing = false, onPlacing, picked}: CardProps) {
   const entry = layer.entryFor(point.id);
   const survey = entry?.survey, response = entry?.response;
   const [editing, setEditing] = useState(false);
@@ -343,7 +364,9 @@ export function SurveySubmissionCard({layer, point, onSelect, onClose, onCloseUp
     }
     return result;
   }, [survey, response]);
-  const sameSpot = useMemo(() => pointsAtSameLocation(layer.points, point), [layer.points, point]);
+  const group=layer.places.byId.get(point.id);
+  const sameSpot=group?.members || [point];
+  const exact=pointsAtSameLocation(sameSpot,point);
   const index = sameSpot.findIndex(item => item.id === point.id);
   if (!survey || !response) return null;
   const flagged = entry.flagged;
@@ -351,20 +374,23 @@ export function SurveySubmissionCard({layer, point, onSelect, onClose, onCloseUp
     <header className="flex items-start gap-3 border-b border-slate-700 p-4">
       <ClipboardList className="mt-1 shrink-0 text-rose-300" size={20}/>
       <div className="min-w-0 flex-1">
-        <p className="text-[10px] uppercase tracking-widest text-rose-300">Envío de encuesta</p>
+        <MapSurveyNames layer={layer} ids={[point.id]}>{({names})=>
+          <p className="break-words text-sm font-semibold text-rose-300">{names.get(point.id)||('Envío '+(index+1))}</p>}
+        </MapSurveyNames>
         <h3 className="mt-1 break-words text-lg font-bold text-white">{survey.title}</h3>
         <p className="mt-1 text-xs text-slate-400">{CHANNELS[response.source] || response.source} · {submissionTime(response)}</p>
       </div>
       <button className="rounded-lg p-2 hover:bg-slate-700" aria-label="Cerrar ficha del envío" onClick={onClose}><X size={20}/></button>
     </header>
     <div className="min-h-0 space-y-4 overflow-auto overscroll-contain p-4">
-      {sameSpot.length > 1 && <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-950 p-2 text-xs">
+      {sameSpot.length>1&&onBackToList&&!editing&&!placing&&!saving&&<BackToRecords count={sameSpot.length} onClick={onBackToList}/>}
+      {sameSpot.length > 1 && !editing&&!placing&&!saving&&<div className="flex items-center justify-between gap-2 rounded-lg bg-slate-950 p-2 text-xs">
         <button className={button} aria-label="Envío anterior en este punto" disabled={index <= 0} onClick={() => onSelect(sameSpot[index - 1])}><ChevronLeft size={14}/></button>
         <span>{index + 1} de {sameSpot.length} envíos en este punto</span>
         <button className={button} aria-label="Envío siguiente en este punto" disabled={index >= sameSpot.length - 1} onClick={() => onSelect(sameSpot[index + 1])}><ChevronRight size={14}/></button>
       </div>}
       {flagged && <p className="rounded-lg border border-amber-700 p-2 text-xs text-amber-200">Este envío tiene una inconsistencia en los totales declarados. Revíselo en el tablero gerencial.</p>}
-      <div className="text-xs"><p className="font-mono text-rose-200">{point.latitude}, {point.longitude}</p><p className="mt-1 text-[11px] text-slate-400">Ubicación aproximada (unos 100 m). {point.gpsKey?.startsWith('individual:')?(layer.gps.checking?'Comparando GPS…':'GPS original sin verificar. Este registro se muestra por separado.'):'El conteo usa las coordenadas originales.'}</p>
+      <div className="text-xs"><p className="font-mono text-rose-200">{point.latitude}, {point.longitude}</p><p className="mt-1 text-[11px] text-slate-400">Ubicación aproximada (unos 100 m). {point.gpsKey?.startsWith('individual:')?(layer.gps.checking?'Comparando GPS…':'GPS original sin verificar.'):(exact.length>1?exact.length+' envíos comparten el GPS original.':'No hay otro envío confirmado con el mismo GPS.')}</p>
         {onCloseUp&&!editing&&!placing&&!saving&&<div className="mt-2"><MapCloseUp onClick={onCloseUp}/></div>}
         <a className={button + ' mt-2 inline-block'} href={googleLocationUrl(point)} target="_blank" rel="noreferrer">Ver en Google Maps ↗</a>
         {allowed && entry.field && <div className="mt-3 space-y-2 rounded-lg border border-slate-700 p-2">
@@ -386,7 +412,7 @@ export function SurveySubmissionCard({layer, point, onSelect, onClose, onCloseUp
         {group.title && <h4 className="text-[11px] font-semibold uppercase tracking-wider text-rose-300">{group.title}</h4>}
         <dl className="divide-y divide-slate-800">{group.fields.map(item => <div key={item.name} className="py-2.5"><dt className="break-words text-xs text-slate-400">{item.label}</dt><dd className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-100">{item.value}</dd></div>)}</dl>
       </section>) : <p className="text-sm text-slate-400">Este envío no tiene respuestas visibles.</p>}
-      <p className="text-[11px] text-slate-500">Los datos personales (nombre, documento, teléfono, firma, dirección) no se guardan en la plataforma y no aparecen aquí.</p>
+      <p className="text-[11px] text-slate-500">El nombre solo se consulta con autorización vigente para visitas. La ficha omite documento, teléfono, firma y dirección.</p>
     </div>
   </article>;
 }

@@ -1,3 +1,4 @@
+import {BackToRecords} from './PointRecordList';
 import {MapCloseUp} from './MapCloseUp';
 import React, {useEffect, useMemo, useState} from 'react';
 import {collection, onSnapshot, query, where} from 'firebase/firestore';
@@ -215,7 +216,7 @@ export function RewardMapPanel({layer,tenants,onFit,onSelect}:Selection & {tenan
   </section>;
 }
 
-export function RewardMapCard({layer,onSelect,onCloseUp}:Selection & {onCloseUp?:()=>void}) {
+export function RewardMapCard({layer,onSelect,onCloseUp,onBackToList}:Selection & {onCloseUp?:()=>void;onBackToList?:()=>void}) {
   const {point,selected,draw} = layer;
   if (!point || !selected || !draw) return null;
   return <article aria-label="Ficha de entrega" className="absolute bottom-12 right-3 z-[1200] max-h-[80%] w-[min(370px,calc(100%-24px))] space-y-3 overflow-auto rounded-2xl border border-violet-500 bg-slate-900 p-4 text-sm shadow-xl">
@@ -223,6 +224,7 @@ export function RewardMapCard({layer,onSelect,onCloseUp}:Selection & {onCloseUp?
     <p className="break-words text-xs text-violet-200">{draw.source==='astrea'?'Astrea':'Sorteapp'} · {draw.name}</p>
     <h3 className="break-words font-bold">{selected.entry.participant?.name}</h3>
     {onCloseUp&&<MapCloseUp onClick={onCloseUp}/>}
+    {onBackToList&&Number(layer.places.labels[point.id])>1&&<BackToRecords count={Number(layer.places.labels[point.id])} onClick={onBackToList}/>}
     <DeliveryLocationPager points={layer.points} point={point} onSelect={onSelect}/>
     <MemberDetails draw={draw} member={selected} user={layer.user}/>
   </article>;
