@@ -38,7 +38,7 @@ test('CSV y Excel leen zona, autorización y profesional tanto con rutas XML com
   for(const file of [csv([names,...rows]),workbook([names.map((v,i)=>i===9||i===10?v:v.split('/').at(-1)!),...rows])]){
     const {summary}=await readPavingFile(file);
     assert.deepEqual(summary.coverage,[{latitude:9.5,longitude:-73.98,count:1}]);
-    assert.equal(summary.questions.find(q=>q.label.startsWith('11.'))?.base,5);
+    assert.equal(summary.questions.find(q=>q.label.startsWith('10.'))?.base,5);
     assert.equal(summary.withGps,1);
     assert.doesNotMatch(JSON.stringify(summary),/9\.55555|73\.44444|Confidencial/);
   }

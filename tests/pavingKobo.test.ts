@@ -42,7 +42,7 @@ function fixture(){
     if(path.endsWith('/data/')){
       const start=Number(url.searchParams.get('start'));
       const fields=JSON.parse(url.searchParams.get('fields')!);
-      assert(!fields.some((k:string)=>/ubicacion_gps|latitud|longitud|observaciones|encuestador|predio/.test(k)));
+      assert(!fields.some((k:string)=>/ubicacion_gps|latitud|longitud|observaciones|encuestador|predio|q03_acta/.test(k)));
       const results=Array.from({length:start?2:3},(_,i)=>({_id:i+start+1,_submission_time:'2025-01-01T12:00:00Z',
         'inicio/participa':'si','visita/fecha':'2025-01-01','visita/tipo_unidad':'hogar','visita/tipo_registro':'campo',
         'visita/id_unidad':'T001-P0000'+(i+start+1)+'-H1','visita/precision_metros':6,
@@ -93,6 +93,16 @@ test('no lee otra organización, no selecciona otra encuesta y rechaza coinciden
   assert.deepEqual(f.writes,[]);
 });
 
+test('reconoce por diseño la previa renombrada sin la antigua pregunta del acta',async()=>{
+  const f=fixture();
+  f.asset.name='Visitas a hogares';
+  f.asset.content!.settings={};
+  const names=['q02_medios','q05_medidas','q06_garaje','q07_acueducto','q08_alcantarillado','q10_categoria','control_total','cantidad_m_6'];
+  f.asset.content!.survey!.push(...names.map(name=>({name,type:'text'})));
+  assert.equal((await findPaving(config,f)).uid,uid);
+  assert.deepEqual(f.writes,[]);
+});
+
 test('consulta paginada, sin enviar registros al navegador ni admitir la importación individual',async()=>{
   const f=fixture();await installGps(config,f);
   const data=await readPaving(config,'municipio',f);
@@ -133,7 +143,7 @@ test('en la previa activa, solo se piden celdas consentidas y el enlace de captu
   const updated=await readPaving(config,'municipio',f);
   assert.equal(updated.collectUrl,undefined);
   for(const key of ['visita/autoriza_gps','visita/zona_gps','cierre/q11_profesional'])assert(requested().includes(key));
-  assert(!requested().some((k:string)=>/ubicacion_gps|latitud|longitud|observaciones|encuestador|predio/.test(k)));
+  assert(!requested().some((k:string)=>/ubicacion_gps|latitud|longitud|observaciones|encuestador|predio|q03_acta/.test(k)));
 });
 
 function coverageFixture(){

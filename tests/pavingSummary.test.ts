@@ -7,7 +7,7 @@ function visit(n:number, patch:Record<string,unknown>={}):Record<string,unknown>
     _id:n,_submission_time:'2025-04-01T08:00:00', 'inicio/participa':'si','visita/tipo_registro':'campo',
     'visita/fecha':'2025-04-01','visita/tipo_unidad':'hogar','visita/numero_hogar':1,
     'visita/id_unidad':'T001-P'+String(n).padStart(5,'0')+'-H1','visita/precision_metros':'7.25',
-    'informacion/q01_conoce':'si','informacion/q02_medios':'jac radio','informacion/q03_acta':'si',
+    'informacion/q01_conoce':'si','informacion/q02_medios':'jac radio','accesos/q04_problema':'polvo',
     'accesos/q05_apoyo':'si','accesos/q05_medidas':'rampa','cierre/q11_canal':'si',
     'poblacion/q09_informa':'si','poblacion/grupos_edad_presentes':'edad_1 edad_5',
     'poblacion/total_hogar_declarado':3,'poblacion/total_poblacion':3,
@@ -57,14 +57,27 @@ test('respeta los saltos del formulario y usa como base las respuestas válidas 
     visit(5,{'informacion/q01_conoce':'no','accesos/q05_medidas':'paso rampa'}),
   ]);
   const q=(prefix:string)=>out.questions.find(x=>x.label.startsWith(prefix))!;
-  assert.equal(out.questions.length,22);
+  assert.equal(out.questions.length,21);
   assert.equal(q('2.').base,2);
   assert.equal(q('2.').multiple,true);
   assert.equal(q('2.').options.reduce((sum,item)=>sum+item.count,0),3);
-  assert.equal(q('3.').base,4);
-  assert.equal(q('5a.').base,3);
-  assert.equal(q('5a.').options.find(i=>i.label==='Rampa o paso sin escalones')?.count,3);
-  assert.equal(q('10a.').base,0);
+  assert.match(q('3.').label,/principal problema/);
+  assert.equal(q('3.').base,5);
+  assert.equal(q('4a.').base,3);
+  assert.equal(q('4a.').options.find(i=>i.label==='Rampa o paso sin escalones')?.count,3);
+  assert.equal(q('9a.').base,0);
+});
+
+test('la pregunta retirada se excluye del tablero sin perder las visitas anteriores ni mezclar respuestas',()=>{
+  const rows=[1,2,3,4,5].map(i=>visit(i,{'visita/autoriza_gps':'si','visita/zona_gps':'9.50 -73.98'}));
+  const mixed=rows.map((r,i)=>i<3?{...r,'informacion/q03_acta':'si'}:r);
+  assert(!PAVING_FIELDS.includes('informacion/q03_acta'));
+  assert(!pavingQuestions.some(q=>/acta de vecindad/i.test(q.label)));
+  const out=summarizePaving(mixed);
+  assert.deepEqual(out,summarizePaving(rows));
+  assert.equal(out.coverage[0].count,5);
+  const problem=out.questions.find(q=>q.label.startsWith('3.'))!;
+  assert.equal(problem.options.find(o=>o.label==='Polvo')?.count,5);
 });
 
 test('excluye del conteo de personas los hogares inconsistentes sin perder sus demás respuestas',()=>{
@@ -80,7 +93,7 @@ test('excluye del conteo de personas los hogares inconsistentes sin perder sus d
   assert.equal(out.groups.length,6);
   assert.deepEqual(out.groups[0],{label:'0 a 5 años',men:0,women:2});
   assert.deepEqual(out.groups[4],{label:'27 a 59 años',men:2,women:2});
-  assert.equal(out.questions.find(q=>q.label.startsWith('11a.'))?.base,8);
+  assert.equal(out.questions.find(q=>q.label.startsWith('10a.'))?.base,8);
 });
 
 test('la consulta omite textos y coordenadas exactas y la respuesta solo contiene agregados y etiquetas del formulario',()=>{
@@ -97,16 +110,16 @@ test('la consulta omite textos y coordenadas exactas y la respuesta solo contien
   assert.doesNotMatch(JSON.stringify(out),/T001|P00001|E888|privado|9\.55555|_submission_time|2025-04-01/);
 });
 
-test('la pregunta 11 sobre el profesional y la 11a sobre el canal usan bases independientes',()=>{
+test('la pregunta 10 sobre el profesional y la 10a sobre el canal usan bases independientes',()=>{
   const out=summarizePaving([visit(1),visit(2,{'cierre/q11_profesional':'si'}),visit(3,{'cierre/q11_profesional':'no'}),
     visit(4,{'cierre/q11_profesional':'ns'}),visit(5,{'cierre/q11_profesional':'pnr'}),visit(6,{'cierre/q11_profesional':'nombre ajeno'})]);
-  assert.equal(pavingQuestions.length,23);
-  assert.equal(out.questions.length,23);
-  const professional=out.questions.find(q=>q.label.startsWith('11.'))!;
+  assert.equal(pavingQuestions.length,22);
+  assert.equal(out.questions.length,22);
+  const professional=out.questions.find(q=>q.label.startsWith('10.'))!;
   assert.match(professional.label,/profesional que formuló/);
   assert.equal(professional.base,4);
   assert.deepEqual(professional.options.map(o=>o.count),[1,1,1,1]);
-  assert.equal(out.questions.find(q=>q.label.startsWith('11a.'))?.base,6);
+  assert.equal(out.questions.find(q=>q.label.startsWith('10a.'))?.base,6);
   assert.doesNotMatch(JSON.stringify(out),/nombre ajeno/);
 });
 
