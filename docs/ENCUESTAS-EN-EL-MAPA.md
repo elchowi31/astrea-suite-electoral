@@ -4,18 +4,18 @@ Complementa [ENCUESTAS-Y-KOBO.md](ENCUESTAS-Y-KOBO.md).
 
 ## Qué significa el número de cada marcador
 
-Cada número cuenta registros de la selección actual. El **1** identifica un registro y el **2** indica dos registros con la misma latitud y longitud. La altura y el margen de precisión del GPS pueden ser diferentes. Una diferencia en cualquiera de las dos coordenadas da lugar a otro marcador. Dos capturas en la misma casa pueden dar lecturas distintas, y dos lecturas iguales por sí solas tampoco prueban cuántas personas había.
+En **Encuestas**, cada círculo representa un punto aproximado. El círculo sin número representa un envío. A partir de dos, el número suma todos los envíos de esa posición visible. Dos GPS originales distintos pueden caer en la misma zona. La cifra cuenta envíos y no permite deducir cuántas personas viven en una casa.
 
-Las etiquetas cercanas se separan en pantalla. Una línea indica su ancla cuando se desplazan. El acercamiento cambia la presentación y conserva los conteos. En un punto compartido, use **Anterior** y **Siguiente** o las flechas para recorrer sus fichas. En las encuestas, **Ver más envíos** permite acceder al resto de la lista.
+En **Ver conteo por punto**, la suma de los puntos numerados más los individuales debe coincidir con los envíos con ubicación de la selección actual. Para revisar un grupo, toque el círculo o su fila. Elija una ficha y pulse **Volver a la lista** para regresar a la misma página. El zoom conserva el conteo y cada círculo permanece centrado, sin líneas auxiliares.
 
-En una encuesta de Kobo el servidor compara los pares originales antes del redondeo. El navegador recibe una referencia de coincidencia por organización que solo se utiliza en la vista y no incluye el GPS de la vivienda. Los nuevos formularios propios, archivos y correcciones guardan una referencia para comparar sus capturas. Si falta el dato original o no se puede verificar, cada registro queda separado y se indica en pantalla.
+En la lista, los envíos con la misma referencia GPS verificada comparten un número de GPS local al punto. Las lecturas sin verificar se incluyen en el total de la zona sin atribuirles una coincidencia exacta. La plataforma compara las referencias de origen sin mostrar el GPS de una vivienda. En **Sorteos** y **Emprendedores** las coordenadas distintas siguen generando puntos independientes.
 
 ## Encuesta previa a la pavimentación de Astrea
 
 1. Con la cuenta de administración global, elija la organización vinculada a Kobo. En **Encuestas y sondeos**, abra **Encuesta previa a la pavimentación · Astrea, Cesar**.
 2. Pulse **Abrir formulario en Kobo** para registrar una visita. Elija **Encuesta de campo** para el recorrido real. Use el mismo código de predio para sus distintos hogares y cambie el número de hogar. Si la persona autoriza el GPS, el botón de captura aparece junto al código del predio. Sin permiso o sin lectura válida puede continuar la entrevista.
 3. Pulse **Ver cobertura en el mapa** en el tablero. También puede abrir **Mapa territorial → Encuestas → Encuesta por título** y seleccionar la previa. La encuesta de satisfacción se puede consultar por separado.
-4. La primera visita de campo válida con ubicación autorizada ya cuenta en el mapa. La comparación de coincidencias se hace entre las visitas autorizadas. Los marcadores se muestran alrededor del centro de una zona de aproximadamente 1,1 km de lado. Una zona puede contener varios marcadores. El punto exacto y las observaciones quedan en Kobo. Las visitas sin GPS cuentan en el tablero. El desglose por preguntas y por población se habilita desde cinco hogares únicos.
+4. Cada zona de aproximadamente 1,1 km de lado tiene un marcador con su total de visitas autorizadas. Al tocarlo se ve el desglose de coincidencias confirmadas y visitas sin coincidencia confirmada. Esta capa solo entrega agregados. Los datos individuales permanecen en Kobo. Las visitas sin GPS cuentan en el tablero. El desglose por preguntas y por población se habilita desde cinco hogares únicos.
 5. Las entrevistas sin conexión aparecerán cuando el dispositivo las envíe a Kobo. El tablero y el mapa reciben un aviso de cambio y consultan los resultados con la sesión autorizada. Además, mientras la vista esté visible, se vuelven a consultar cada 15 segundos en condiciones normales. **Actualizar** fuerza una consulta.
 
 Las pruebas se cuentan aparte. Si hay dos envíos de la misma unidad se toma el último. Una visita rechazada no recupera la versión anterior. Antes de revisar una diferencia entre el tablero y el mapa compruebe el tipo de registro, la fecha, el código de unidad, la autorización y la calidad de la lectura GPS.
@@ -25,7 +25,7 @@ Las pruebas se cuentan aparte. Si hay dos envíos de la misma unidad se toma el 
 1. Abra **Territorio y campo → Mapa territorial**. Los puntos y las fichas de los archivos cargados están en **Emprendedores**. Pulse **Encuestas** para ver todos los envíos con ubicación de la organización indicada en el encabezado. También puede entrar por **Elegir encuesta en el mapa** en Análisis → Encuestas y sondeos.
 2. Escriba parte del nombre de la encuesta o de la organización en **Buscar encuesta** y pulse **Cargar en el mapa** en el resultado. Puede buscar sin tildes. Para ver varias encuestas, elija **Todas las encuestas guardadas**. Cada encuesta aporta sus propios envíos, incluso si la organización tiene más de 25 formularios. Si un formulario tiene varias preguntas GPS, elija cuál usar.
 3. Filtre por fechas, origen (Kobo, app, Google Forms, archivo) o por las respuestas de una o varias preguntas. Los filtros son los mismos del tablero gerencial: se retiran las pruebas y se conserva el envío más reciente de cada hogar.
-4. Toque un punto o un envío de la lista para abrir su ficha. El número sobre un punto indica cuántos envíos comparten las coordenadas originales. Las flechas permiten pasar de una ficha a otra. **Encuadrar envíos** ajusta el mapa a los resultados.
+4. Toque un punto numerado para ver los envíos por páginas. Un punto individual abre directamente la ficha. Use las flechas para cambiar de envío y **Volver a la lista** para elegir otro registro. **Encuadrar envíos** ajusta el mapa a los resultados.
 5. Cierre el panel para ampliar el mapa sin cambiar de vista. Pulse **Emprendedores** para recuperar todos los archivos y encuadrar sus ubicaciones. Al volver a **Encuestas** desde otra vista se muestran de nuevo todas las encuestas y fechas.
 6. El botón **Sorteos** de administración global muestra por separado las [entregas de Sorteapp](sorteapp-wellbeing-integration.md). Los equipos y las rutas conservan sus controles.
 
@@ -35,7 +35,7 @@ Al abrir una encuesta, Astrea consulta las respuestas de la organización en Fir
 
 El panel distingue los datos guardados en el dispositivo de los confirmados por el servidor de Astrea. La hora de la última carga de Kobo usa la zona horaria de Bogotá y corresponde al registro de carga más reciente entre las encuestas seleccionadas. El mapa no solicita el catálogo privado de Kobo ni vuelve a importar respuestas. Para revisar un envío que falta, compruebe la recepción automática en **Análisis y escenarios → Encuestas y sondeos**.
 
-La ficha no muestra datos personales (no se guardan) ni identificadores del encuestador. La ubicación es la guardada en la plataforma, redondeada a unos 100 metros. Los envíos sin ubicación se cuentan aparte.
+El listado consulta los nombres de Kobo solo para los perfiles habilitados y los envíos con autorización vigente de visita. Si el nombre no está disponible, se identifica el envío por su orden en el punto y la fecha. Los nombres se descartan al salir de la vista y no se incluyen en el informe. La ubicación es aproximada (unos 100 metros). Los envíos sin ubicación se cuentan aparte.
 
 ## Corregir un envío
 

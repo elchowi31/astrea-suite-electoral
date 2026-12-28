@@ -1,3 +1,4 @@
+import {BackToRecords,PointRecordList} from './PointRecordList';
 import React,{lazy,Suspense,useEffect,useMemo,useState} from 'react';
 import {deliveryAddress,deliveryMapsUrl,type RewardDelivery} from '../lib/rewardDelivery';
 import {groupMapMarkers,pointsAtSameLocation,type TerritoryPoint} from '../lib/territorialMaps';
@@ -19,7 +20,7 @@ export function deliveryMarkers(points:TerritoryPoint[],selectedId:string){
 }
 
 export function DeliveryMarkerGuide(){
- return <p className="text-xs text-slate-300">Un punto sin número indica una inscripción. Desde dos inscripciones con la misma latitud y longitud, el punto muestra la cantidad.</p>;
+ return <p className="text-xs text-slate-300">Un punto sin número indica una inscripción. Toque un número para ver a quienes se inscribieron con la misma latitud y longitud.</p>;
 }
 
 export function DeliveryLocationPager({points,point,onSelect}:{points:TerritoryPoint[];point:TerritoryPoint;onSelect:(item:TerritoryPoint)=>void}){
@@ -48,23 +49,31 @@ export function RewardDeliveryPanel({entries,markers}:{key?:React.Key;entries:Re
  const [showMap,setShowMap]=useState(false),[selectedId,setSelectedId]=useState('');
  const points=useMemo(()=>markers||deliveryPoints(entries),[entries,markers]);
  const places=useMemo(()=>deliveryMarkers(points,selectedId),[points,selectedId]);
- const selectPoint=(item:TerritoryPoint)=>setSelectedId(item.id);
+ const [showList,setShowList]=useState(false);
+ const selectPoint=(item:TerritoryPoint)=>{setShowList(false);setSelectedId(item.id);};
+ const selectMarker=(item:TerritoryPoint)=>{setSelectedId(item.id);setShowList(Number(places.labels[item.id])>1);};
  useEffect(()=>{setSelectedId(current=>points.some(point=>point.id===current)?current:points[0]?.id||'');},[points]);
  const selected=entries.find(entry=>entry.id===selectedId),point=points.find(item=>item.id===selectedId);
+ const shared=point?pointsAtSameLocation(points,point):[];
+ const listing=showList&&shared.length>1;
  return <section aria-label="Ubicaciones de entrega" className="mb-5 space-y-3 rounded-xl border border-slate-700 p-3">
-  <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">Ubicaciones de entrega</h3><p className="text-xs text-slate-400">{points.length} {points.length===1?'inscripción':'inscripciones'} con GPS en {places.markers.length} {places.markers.length===1?'ubicación':'ubicaciones'}</p></div><button type="button" aria-expanded={showMap} onClick={()=>setShowMap(value=>!value)} className="min-h-11 rounded-lg border border-cyan-700 px-3 text-sm text-cyan-200">{showMap?'Ocultar mapa de entregas':'Ver mapa de entregas'}</button></div>
-  {showMap&&(points.length?<><p className="text-xs text-slate-400">Seleccione un marcador o una persona para consultar la dirección. El mapa requiere conexión para cargar sus imágenes.</p><label className="block text-xs text-slate-300">Ubicación de participante<select aria-label="Ubicación de participante" value={selectedId} onChange={event=>setSelectedId(event.target.value)} className="mt-1 min-h-11 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 text-sm">{points.map(item=><option key={item.id} value={item.id}>{item.name} · {item.municipality}</option>)}</select></label>
+  <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="font-semibold">Ubicaciones de entrega</h3><p className="text-xs text-slate-400">{points.length} {points.length===1?'inscripción':'inscripciones'} con GPS en {places.markers.length} {places.markers.length===1?'ubicación':'ubicaciones'}</p></div><button type="button" aria-expanded={showMap} onClick={()=>{setShowList(false);setShowMap(value=>!value);}} className="min-h-11 rounded-lg border border-cyan-700 px-3 text-sm text-cyan-200">{showMap?'Ocultar mapa de entregas':'Ver mapa de entregas'}</button></div>
+  {showMap&&(points.length?<><p className="text-xs text-slate-400">Seleccione un marcador o una persona para consultar la dirección. El mapa requiere conexión para cargar sus imágenes.</p><label className="block text-xs text-slate-300">Ubicación de participante<select aria-label="Ubicación de participante" value={selectedId} onChange={event=>{setShowList(false);setSelectedId(event.target.value);}} className="mt-1 min-h-11 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 text-sm">{points.map(item=><option key={item.id} value={item.id}>{item.name} · {item.municipality}</option>)}</select></label>
    <DeliveryMarkerGuide/>
    <MapStyleButtons view={view} onChange={setView}/>
-   <Suspense fallback={<p role="status">Cargando mapa de entregas…</p>}>
+   <div className="relative"><Suspense fallback={<p role="status">Cargando mapa de entregas…</p>}>
     {view==='google'
-      ?<GoogleMap points={places.markers} markerCounts={places.labels} center={point||points[0]} onSelectPoint={selectPoint}
+      ?<GoogleMap points={places.markers} markerCounts={places.labels} center={point||points[0]} onSelectPoint={selectMarker}
          onPickLocation={()=>{}} route={[]} pickedLocation={null} fitCoordinates={points}/>
-      :<DeliveryMap points={places.markers} markerCounts={places.labels} center={point||points[0]} selectedId={selectedId} onSelectPoint={selectPoint}
+      :<DeliveryMap points={places.markers} markerCounts={places.labels} center={point||points[0]} selectedId={selectedId} onSelectPoint={selectMarker}
          fitCoordinates={points} fitLabel="Ver todas las entregas" layer={view} compact/>}
    </Suspense>
-   {selected&&point&&<div className="space-y-2 rounded-lg bg-slate-950 p-3">
+   {listing&&<div className="absolute inset-0 z-[1200] mx-auto max-w-md">
+     <PointRecordList group={{members:shared,total:shared.length}} initialId={point?.id} onClose={()=>setShowList(false)} onSelect={selectPoint}/>
+   </div>}</div>
+   {selected&&point&&!listing&&<div className="space-y-2 rounded-lg bg-slate-950 p-3">
     <h4 className="break-words font-semibold">{selected.participant?.name}</h4>
+    {shared.length>1&&<BackToRecords count={shared.length} onClick={()=>setShowList(true)}/>}
     <DeliveryLocationPager points={points} point={point} onSelect={selectPoint}/>
     <DeliveryDetails delivery={selected.delivery}/>
    </div>}</>:<p className="text-sm text-slate-400">Aún no hay ubicaciones autorizadas. Las direcciones escritas se pueden consultar en cada inscripción.</p>)}
