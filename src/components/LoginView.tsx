@@ -1,3 +1,4 @@
+import {PersonalRegistration,registrationReturn} from './PersonalRegistration';
 import React, { useState } from 'react';
 import { UserProfile, UserRole, ElectoralLevel, Tenant } from '../types';
 import { CESAR_MUNICIPALITIES } from '../data/geography';
@@ -59,7 +60,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   onContinueToApp,
   onBackToLanding
 }) => {
-  const [activeTab, setActiveTab] = useState<'direct' | 'register' | 'switch'>('direct');
+  const [activeTab, setActiveTab] = useState<'direct' | 'register' | 'switch'>(()=>registrationReturn()?'register':'direct');
   const [loading, setLoading] = useState<boolean>(false);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -70,8 +71,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
   // Streamlined Register form state
   const [prefix, setPrefix] = useState<'Dr.' | 'Dra.' | 'Ing.' | 'Lic.' | 'Abg.' | 'Sr.' | 'Sra.' | 'Economista'>('Dr.');
   const [fullName, setFullName] = useState('');
-  const [regEmail, setRegEmail] = useState('');
-  const [regPassword, setRegPassword] = useState('');
   const [role, setRole] = useState<UserRole>('Alcalde');
   const [municipality, setMunicipality] = useState('Astrea');
   const [party, setParty] = useState('');
@@ -156,27 +155,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
   };
 
   // 3. Register New Candidate / User directly into Firebase Auth & Firestore
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!fullName.trim() || !regEmail.trim() || regPassword.length < 8) {
-      setFeedbackMsg({ type: 'error', text: 'Nombre, correo real y contraseña de mínimo 8 caracteres son obligatorios.' });
-      return;
-    }
-
-    setFeedbackMsg(null);
-    setLoading(true);
-
-    try {
+  const finishRegistration=async (email:string,password:string)=>{
+    if(!fullName.trim())throw new Error('Escriba su nombre completo.');
       let electoralLevel: ElectoralLevel = 'Alcaldía';
       if (role === 'Gobernador') electoralLevel = 'Gobernación';
       else if (role === 'Concejal') electoralLevel = 'Concejo Municipal';
       else if (role === 'Diputado') electoralLevel = 'Asamblea / Diputación';
 
-      const emailToUse = regEmail.trim().toLowerCase();
-
       const result = await registerWithEmailPassword({
         displayName: fullName.trim(),
-        email: emailToUse,
+        email,
         prefix,
         tenantId: tenantId || currentTenant.tenantId,
         role,
@@ -185,26 +173,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
         department: 'Cesar',
         municipality,
         phone: phone.trim()
-      }, regPassword);
+      }, password);
 
-      if (result.success && result.user) {
-        setFeedbackMsg({
-          type: 'success',
-          text: 'Cuenta creada. Su organización está lista; puede crear los accesos de su equipo desde Usuarios y accesos.'
-        });
-        onRegister(result.user);
-        onLogin(result.user);
-      } else {
-        setFeedbackMsg({
-          type: 'error',
-          text: result.error || 'Error al registrar el usuario en Firebase.'
-        });
-      }
-    } catch (err: any) {
-      setFeedbackMsg({ type: 'error', text: err?.message || 'Error al guardar el nuevo usuario en Firestore.' });
-    } finally {
-      setLoading(false);
-    }
+    if(!result.success||!result.user)throw new Error(result.error||'No se pudo crear la cuenta.');
+    onRegister(result.user);
+    onLogin(result.user);
   };
 
   // Scoped users list (Strict Hierarchical Isolation - Candidates only see themselves and subordinates)
@@ -418,7 +391,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             id="tab-btn-register"
             type="button"
             onClick={() => { setActiveTab('register'); setFeedbackMsg(null); }}
-            className="flex-1 py-2.5 font-bold rounded-xl flex items-center justify-center gap-2 transition cursor-pointer text-slate-400 hover:text-slate-200"
+            className={'flex-1 py-2.5 font-bold rounded-xl flex items-center justify-center gap-2 transition cursor-pointer '+(activeTab==='register'?'bg-blue-600 text-white':'text-slate-400 hover:text-slate-200')}
           >
             <UserPlus className="w-4 h-4" />
             <span>Crear cuenta</span>
@@ -549,10 +522,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
         {/* TAB 2: REGISTER NEW CANDIDATE / USER */}
         {activeTab === 'register' && (
-          <form id="form-register-user" autoComplete="on" onSubmit={handleRegister} className="space-y-4 text-xs">
-
-            <p className="rounded-xl bg-slate-950 p-3 text-slate-300">Creará una organización propia para su equipo. Si ya le crearon una cuenta, use Ingreso directo con esas credenciales.</p>
-
+          <PersonalRegistration onComplete={finishRegistration} onLogin={address=>{setLoginEmail(address);setLoginPassword('');setFeedbackMsg(null);setActiveTab('direct');}}>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {/* Prefix */}
               <div>
@@ -627,38 +597,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* Email */}
-              <div>
-                <label id="lbl-reg-email" className="block text-slate-300 font-bold mb-1">Correo electrónico *</label>
-                <input
-                  id="input-reg-email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  placeholder="usuario@organizacion.co"
-                  value={regEmail}
-                  onChange={(e) => setRegEmail(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-blue-500"
-                />
-              </div>
-
-              {/* Password */}
-              <div>
-                <label id="lbl-reg-pass" htmlFor="input-reg-pass" className="block text-slate-300 font-bold mb-1">Contraseña de Acceso</label>
-                <PasswordInput
-                  id="input-reg-pass"
-                  autoComplete="new-password"
-                  required minLength={8}
-                  placeholder="Mínimo 8 caracteres"
-                  value={regPassword}
-                  onChange={(e) => setRegPassword(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-blue-500"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Party */}
               <div>
                 <label id="lbl-reg-party" className="block text-slate-300 font-bold mb-1">Movimiento Político / Coalición</label>
@@ -686,31 +625,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
             </div>
 
-            <div className="pt-2 flex items-center justify-between border-t border-slate-800">
-              <span className="text-[10px] text-slate-400">
-                Su cuenta y organización se guardan antes de ingresar.
-              </span>
-
-              <button
-                id="btn-submit-register"
-                type="submit"
-                disabled={loading}
-                className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs shadow-lg shadow-emerald-600/30 transition flex items-center gap-2 cursor-pointer"
-              >
-                {loading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Guardando en Firebase...</span>
-                  </>
-                ) : (
-                  <>
-                    <UserPlus className="w-4 h-4" />
-                    <span>Crear cuenta y organización</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
+          </PersonalRegistration>
         )}
 
         {/* TAB 3: MI EQUIPO Y CAMBIO DE PERFIL AUTORIZADO (STRICT HIERARCHY FILTER) */}

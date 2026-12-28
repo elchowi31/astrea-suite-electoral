@@ -63,6 +63,7 @@ service cloud.firestore {
     function ownOrganizationBootstrap(data, userId) {
       let tenant = getAfter(/databases/$(database)/documents/organizaciones/$(data.tenantId)).data;
       return signedIn() && request.auth.uid == userId
+        && request.auth.token.get('email_verified', false) == true
         && data.email == request.auth.token.email
         && data.tenantId == 'org-' + userId && data.role == 'AdminTenant'
         && data.active == true && tenant.ownerUid == userId
