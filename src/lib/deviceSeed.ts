@@ -23,6 +23,7 @@ export interface DeviceSeed {
   notificationAskedAt?: string;
   trackingSetupCompleted?: boolean;
   trackingConsentAt?: string; trackingConsentVersion?: number;
+  trackingOwner?: {version:1; userId:string;tenantId:string;deviceId:string};
   automaticSession?: { userId: string; tenantId: string; movement: MovementState; route?: AssignedRoute; lastRoute?: AssignedRoute; lastPosition?: Fix };
 }
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -155,3 +156,11 @@ export function hasTrackingConsent(seed:DeviceSeed|null):boolean{return seed?.tr
 
 /** Installing the tracking configuration requires affirmative consent; old grants alone are not consent. */
 export function trackingConsentNeeded(seed:DeviceSeed|null):boolean{return !(seed?.trackingSetupCompleted&&seed.automaticTracking===false)&&(seed?.trackingConsentVersion!==1||!seed.trackingConsentAt);}
+
+/** El permiso del sistema para el teléfono no autoriza a otra cuenta a compartir su GPS. */
+export function canShareTrip(seed:DeviceSeed|null,userId:string,tenantId:string,deviceId:string):boolean{
+  const owner=seed?.trackingOwner;
+  return !!userId && !!tenantId && !!deviceId && !!seed && hasTrackingConsent(seed)
+    && seed.automaticTracking===true && seed.automaticPaused===false && seed.deviceId===deviceId
+    && owner?.version===1 && owner.userId===userId && owner.tenantId===tenantId && owner.deviceId===deviceId;
+}

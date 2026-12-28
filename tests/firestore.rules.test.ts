@@ -479,3 +479,19 @@ check('Manual rewards certify one capture and require immutable previous version
  await assertFails(getDocs(collection(dbFor('other'),ref.path,'versiones')));await assertFails(updateDoc(doc(operator,ref.path,'versiones','1'),{actorId:'admin'}));await assertFails(deleteDoc(doc(admin,ref.path,'versiones','1')));
  const tampered=writeBatch(operator);tampered.update(ref,{revision:3});tampered.set(doc(operator,ref.path,'versiones','2'),{...archive,revision:2,plan:{...plan,revision:2,name:'Altered'}});await assertFails(tampered.commit());
 });
+
+check('A voluntary live session can report its first stationary fix, close and stay isolated',async()=>{
+  const at=Date.now(),db=dbFor('operator'),id='team-a--operator';
+  const route=automaticRoute('team-a','operator','operator','phone','team-a--vivo-1',{latitude:9.5,longitude:-74,accuracy:6,speed:0,heading:null,timestamp:at});
+  route.name='En vivo · sesión voluntaria';
+  const ref=doc(db,'recorridos',route.id);
+  await assertSucceeds(setDoc(ref,route));
+  const live={id,tenantId:'team-a',userId:'operator',routeId:route.id,deviceId:'phone',latitude:9.5,longitude:-74,accuracy:6,
+    speed:0,heading:null,battery:65,source:'android',capturedAt:new Date(at).toISOString(),capturedAtMillis:at,observedAtMillis:at,motion:'stationary',updatedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(doc(db,'posiciones_actuales',id),live));
+  await assertSucceeds(getDoc(doc(dbFor('admin'),'posiciones_actuales',id)));
+  await assertFails(getDoc(doc(dbFor('other'),'posiciones_actuales',id)));
+  await assertFails(getDoc(doc(dbFor('reader'),'posiciones_actuales',id)));
+  const end=Date.now();
+  await assertSucceeds(updateDoc(ref,{status:'Finalizado',finishedAtMillis:end,finishedAt:new Date(end).toISOString(),updatedAt:new Date().toISOString()}));
+});

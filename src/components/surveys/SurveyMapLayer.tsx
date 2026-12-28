@@ -1,3 +1,4 @@
+import {MapCloseUp} from '../MapCloseUp';
 // Capa «Encuestas» del mapa de Ubicaciones: cada envío con ubicación GPS se muestra como un punto
 // y su ficha enseña los datos enviados. Reutiliza la depuración y los filtros del tablero gerencial.
 import React, {useEffect, useMemo, useState} from 'react';
@@ -307,12 +308,13 @@ export function SurveyMapPanel({layer, onSelect, onFit, onLoad, tenants = []}: P
 }
 
 type CardProps = {
+  onCloseUp?:()=>void;
   layer: SurveyMapLayer; point: TerritoryPoint; onSelect: (point: TerritoryPoint) => void; onClose: () => void;
   /** Corrección de ubicación: el mapa entrega el punto tocado mientras `placing` está activo. */
   placing?: boolean; onPlacing?: (active: boolean) => void; picked?: Coordinate | null;
 };
 
-export function SurveySubmissionCard({layer, point, onSelect, onClose, placing = false, onPlacing, picked}: CardProps) {
+export function SurveySubmissionCard({layer, point, onSelect, onClose, onCloseUp, placing = false, onPlacing, picked}: CardProps) {
   const entry = layer.entryFor(point.id);
   const survey = entry?.survey, response = entry?.response;
   const [editing, setEditing] = useState(false);
@@ -363,6 +365,7 @@ export function SurveySubmissionCard({layer, point, onSelect, onClose, placing =
       </div>}
       {flagged && <p className="rounded-lg border border-amber-700 p-2 text-xs text-amber-200">Este envío tiene una inconsistencia en los totales declarados. Revíselo en el tablero gerencial.</p>}
       <div className="text-xs"><p className="font-mono text-rose-200">{point.latitude}, {point.longitude}</p><p className="mt-1 text-[11px] text-slate-400">Ubicación aproximada (unos 100 m). {point.gpsKey?.startsWith('individual:')?(layer.gps.checking?'Comparando GPS…':'GPS original sin verificar. Este registro se muestra por separado.'):'El conteo usa las coordenadas originales.'}</p>
+        {onCloseUp&&!editing&&!placing&&!saving&&<div className="mt-2"><MapCloseUp onClick={onCloseUp}/></div>}
         <a className={button + ' mt-2 inline-block'} href={googleLocationUrl(point)} target="_blank" rel="noreferrer">Ver en Google Maps ↗</a>
         {allowed && entry.field && <div className="mt-3 space-y-2 rounded-lg border border-slate-700 p-2">
           {!placing ? <button className={button} disabled={saving} onClick={() => { setNotice(''); onPlacing?.(true); }}>Corregir ubicación en el mapa</button> : <>
