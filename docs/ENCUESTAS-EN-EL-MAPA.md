@@ -2,10 +2,20 @@
 
 Complementa [ENCUESTAS-Y-KOBO.md](ENCUESTAS-Y-KOBO.md).
 
-## Cómo usarlo
+## Encuesta previa a la pavimentación de Astrea
 
-1. Abra **Territorio y campo → Mapa territorial**. Los puntos y las fichas de los archivos cargados están en **Emprendedores**. Pulse **Encuestas** para ver todos los envíos con ubicación de la organización indicada en el encabezado. También puede entrar por **Ver todas en el mapa** en Análisis → Encuestas y sondeos.
-2. Escriba parte del nombre de la encuesta o de la organización en **Buscar encuesta** y pulse **Cargar en el mapa** en el resultado. Puede buscar sin tildes. Para ver varias encuestas, elija **Todas las encuestas**. Cada encuesta aporta sus propios envíos, incluso si la organización tiene más de 25 formularios. Si un formulario tiene varias preguntas GPS, elija cuál usar.
+1. Con la cuenta de administración global, elija la organización vinculada a Kobo. En **Encuestas y sondeos**, abra **Encuesta previa a la pavimentación · Astrea, Cesar**.
+2. Pulse **Abrir formulario en Kobo** para registrar una visita. Elija **Encuesta de campo** para el recorrido real. Use el mismo código de predio para sus distintos hogares y cambie el número de hogar. Si la persona autoriza el GPS, el botón de captura aparece junto al código del predio. Sin permiso o sin lectura válida puede continuar la entrevista.
+3. Pulse **Ver cobertura en el mapa** en el tablero. También puede abrir **Mapa territorial → Encuestas → Encuesta por título** y seleccionar la previa. La encuesta de satisfacción se puede consultar por separado.
+4. La primera visita de campo válida con ubicación autorizada ya cuenta en el mapa. Cada marcador indica cuántos hogares y locales únicos se visitaron en una zona de aproximadamente 1,1 km de lado. El punto exacto y las observaciones quedan en Kobo. Las visitas sin GPS cuentan en el tablero. El desglose por preguntas y por población se habilita desde cinco hogares únicos.
+5. Las entrevistas sin conexión aparecerán cuando el dispositivo las envíe a Kobo. El tablero y el mapa reciben un aviso de cambio y consultan los resultados con la sesión autorizada. Además, mientras la vista esté visible, se vuelven a consultar cada 15 segundos en condiciones normales. **Actualizar** fuerza una consulta.
+
+Las pruebas se cuentan aparte. Si hay dos envíos de la misma unidad se toma el último. Una visita rechazada no recupera la versión anterior. Antes de revisar una diferencia entre el tablero y el mapa compruebe el tipo de registro, la fecha, el código de unidad, la autorización y la calidad de la lectura GPS.
+
+## Otras encuestas guardadas en la plataforma
+
+1. Abra **Territorio y campo → Mapa territorial**. Los puntos y las fichas de los archivos cargados están en **Emprendedores**. Pulse **Encuestas** para ver todos los envíos con ubicación de la organización indicada en el encabezado. También puede entrar por **Elegir encuesta en el mapa** en Análisis → Encuestas y sondeos.
+2. Escriba parte del nombre de la encuesta o de la organización en **Buscar encuesta** y pulse **Cargar en el mapa** en el resultado. Puede buscar sin tildes. Para ver varias encuestas, elija **Todas las encuestas guardadas**. Cada encuesta aporta sus propios envíos, incluso si la organización tiene más de 25 formularios. Si un formulario tiene varias preguntas GPS, elija cuál usar.
 3. Filtre por fechas, origen (Kobo, app, Google Forms, archivo) o por las respuestas de una o varias preguntas. Los filtros son los mismos del tablero gerencial: se retiran las pruebas y se conserva el envío más reciente de cada hogar.
 4. Toque un punto o un envío de la lista para abrir su ficha. El número sobre un punto indica cuántos envíos comparten esa ubicación aproximada. Las flechas permiten pasar de una ficha a otra. **Encuadrar envíos** ajusta el mapa a los resultados.
 5. Cierre el panel para ampliar el mapa sin cambiar de vista. Pulse **Emprendedores** para recuperar todos los archivos y encuadrar sus ubicaciones. Al volver a **Encuestas** desde otra vista se muestran de nuevo todas las encuestas y fechas.
