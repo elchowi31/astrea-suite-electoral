@@ -6,7 +6,7 @@ import 'leaflet/dist/leaflet.css';
 import { Crosshair, Expand, RotateCcw } from 'lucide-react';
 import { ASTREA_CENTER, type Coordinate, type TerritoryPoint } from '../lib/territorialMaps';
 import type { GeographicLayer } from '../lib/geographicImport';
-import { BADGE_SIZE, badgeStyle, markerColor, markerLayout } from '../lib/markerLayout';
+import { badgeStyle, markerColor, markerDimensions } from '../lib/markerLayout';
 
 export type BaseLayer = 'satellite' | 'streets';
 interface SatelliteRadarCanvasProps {
@@ -25,7 +25,6 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
   currentBounds.current = fitCoordinates || [...points, ...route, ...geographicLayers.flatMap(layer => layer.features.flatMap(feature => feature.geometries.flatMap(geometry => geometry.coordinates)))];
   const lastFit = useRef<MapFrame | undefined>(undefined);
   const [zoom, setZoom] = useState(13);
-  const [crowded, setCrowded] = useState(false);
   const [tileFailure, setTileFailure] = useState(false); const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
@@ -69,19 +68,16 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
   useEffect(() => {
     const instance = map.current; if (!instance) return;
     const markers = L.layerGroup().addTo(instance);
-    const leaders = L.layerGroup().addTo(instance);
-    const pins = new Map<string,L.Marker>();
     for (const point of points) {
       const badge = markerLabels[point.id] || '';
-      const size = badge ? BADGE_SIZE : 20;
+      const {size, radius} = markerDimensions(badge);
       const marker = document.createElement('span');
       Object.assign(marker.style,badgeStyle(badge,markerColor(point),point.id === selectedId));
       marker.textContent = badge;
-      const icon = L.divIcon({ className: '', html: marker, iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
+      const icon = L.divIcon({ className: '', html: marker, iconSize: [size, size], iconAnchor: [radius, radius] });
       const label = document.createElement('span'); label.textContent = point.name;
       const pin = L.marker([point.latitude, point.longitude], { icon, title: `Ver ${point.name}`, alt: point.name, keyboard: true })
         .bindTooltip(label).on('click', () => callbacks.current.onSelectPoint?.(point)).addTo(markers);
-      if (badge) pins.set(point.id,pin);
       if (onSelectPoint) {
         const element = pin.getElement();
         element?.setAttribute('aria-label', `Ver ${point.name}`);
@@ -92,42 +88,7 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
         });
       }
     }
-    const arrange = () => {
-      leaders.clearLayers();
-      const size = instance.getSize();
-      const anchors = Array.from(pins,([id,pin])=>{
-        const {x,y} = instance.latLngToContainerPoint(pin.getLatLng());
-        return {id,x,y};
-      });
-      const {offsets,crowded,size:diameter} = markerLayout(anchors,size.x,size.y);
-      setCrowded(crowded);
-      for (const anchor of anchors) {
-        const pin = pins.get(anchor.id)!;
-        const offset = offsets.get(anchor.id);
-        // Mantener el ancla GPS de Leaflet, incluido el destino original del clic.
-        const el = pin.getElement();
-        if (el) {
-          if (el.style.width!==diameter+'px' && el.firstElementChild instanceof HTMLElement) {
-            el.style.width=el.style.height=diameter+'px';
-            const span = el.firstElementChild;
-            Object.assign(span.style,badgeStyle(span.textContent || '',span.style.backgroundColor,anchor.id===selectedId,diameter));
-          }
-          el.style.marginLeft = ((offset?.x || 0) - diameter/2)+'px';
-          el.style.marginTop = ((offset?.y || 0) - diameter/2)+'px';
-        }
-        if (!offset || Math.hypot(offset.x,offset.y)<diameter/2) continue;
-        const end = instance.containerPointToLatLng([anchor.x+offset.x,anchor.y+offset.y]);
-        L.polyline([pin.getLatLng(),end],{color:'#fff',weight:2,opacity:0.96,interactive:false}).addTo(leaders);
-        L.circleMarker(pin.getLatLng(),{radius:3,color:'#fff',weight:1.5,fillColor:'#0f172a',fillOpacity:1,interactive:false}).addTo(leaders);
-      }
-    };
-    arrange();
-    if (pins.size) instance.on('moveend resize',arrange);
-    return () => {
-      instance.off('moveend resize',arrange);
-      instance.removeLayer(leaders);
-      instance.removeLayer(markers);
-    };
+    return () => { instance.removeLayer(markers); };
   }, [points, selectedId, markerLabels]);
   useEffect(() => {
     const instance = map.current; if (!instance) return;
@@ -181,7 +142,6 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
       {!compact && !fill && <button type="button" aria-label={expanded ? 'Reducir mapa' : 'Ampliar mapa'} title={expanded ? 'Reducir mapa' : 'Ampliar mapa'} onClick={() => setExpanded(value => !value)} className="min-h-12 min-w-12 rounded p-3 hover:bg-slate-700"><Expand size={20} /></button>}
     </div>
     {zoom>=(layer==='streets'?STREETS_NATIVE+1:21) && <div className="pointer-events-none absolute left-3 top-24 z-[1000] rounded-md bg-slate-950/90 px-2 py-1 text-[11px] font-semibold text-white shadow-md">{zoom===DETAIL_ZOOM?'Zoom máximo':'Zoom '+zoom}</div>}
-    {crowded && <p role="status" className="pointer-events-none absolute bottom-7 left-1/2 z-[1000] -translate-x-1/2 w-max max-w-[90%] rounded-lg bg-slate-950/90 px-3 py-2 text-center text-xs text-white">Acerca el mapa o consulta la lista de registros</p>}
     {tileFailure && <p role="alert" className="absolute left-14 right-3 top-16 z-[1000] rounded-lg bg-slate-950/95 p-3 text-xs text-amber-200">No se pudieron cargar las imágenes. Cambie a Calles o Google Maps y compruebe la conexión.</p>}
   </div>;
 };
