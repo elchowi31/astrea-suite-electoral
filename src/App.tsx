@@ -571,7 +571,7 @@ export default function App() {
         </div>
       );
     }
-    if (activeTab !== 'login') {
+    if (activeTab !== 'login' && new URLSearchParams(window.location.search).get('registro')!=='correo') {
       return <LandingPage onEnterLogin={() => navigate('login')} onOpenDemo={() => setShowPublicDemo(true)} tenantName={currentTenant.name || 'Astrea'} />;
     }
     return <LoginView users={users} currentUser={null} tenants={tenants} currentTenant={currentTenant} onLogin={handleLogin} onRegister={handleRegisterUser} onLogout={handleLogout} onContinueToApp={() => navigate('dashboard')} onBackToLanding={() => navigate('dashboard')} />;

@@ -1,3 +1,4 @@
+import {PersonalRegistration} from './PersonalRegistration';
 import {ProfileParticipation} from './ProfileParticipation';
 import React, { useState, useEffect } from 'react';
 import { Leader, UserProfile, UserRole, ElectoralLevel, Tenant } from '../types';
@@ -61,7 +62,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // Register form state
   const [prefix, setPrefix] = useState<'Dr.' | 'Dra.' | 'Ing.' | 'Lic.' | 'Abg.' | 'Sr.' | 'Sra.' | 'Economista'>('Dr.');
   const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [role, setRole] = useState<UserRole>('Alcalde');
   const [electoralLevel, setElectoralLevel] = useState<ElectoralLevel>('Alcaldía');
@@ -115,16 +115,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleRegisterSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!fullName.trim() || !email.trim() || loginPin.length < 8) {
-      setErrorMsg('Ingrese nombre, correo y una contraseña de al menos 8 caracteres.');
-      return;
-    }
-    setErrorMsg(null);
-    setLoading(true);
-
-    try {
+  const finishRegistration=async (email:string,password:string)=>{
+    if(!fullName.trim())throw new Error('Escriba su nombre completo.');
       const result = await registerWithEmailPassword({
         displayName: fullName.trim(),
         email: email.trim(),
@@ -136,20 +128,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         department,
         municipality,
         phone: phone.trim(),
-      }, loginPin);
+      }, password);
 
-      if (result.success && result.user) {
-        onRegister(result.user);
-        onLogin(result.user);
-        onClose();
-      } else {
-        setErrorMsg(result.error || 'Error al registrar usuario');
-      }
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Error al guardar');
-    } finally {
-      setLoading(false);
-    }
+    if(!result.success||!result.user)throw new Error(result.error||'No se pudo crear la cuenta.');
+    onRegister(result.user);
+    onLogin(result.user);
+    onClose();
   };
 
   return (
@@ -302,7 +286,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         {/* TAB 2: REGISTER */}
         {activeTab === 'register' && (
-          <form onSubmit={handleRegisterSubmit} className="space-y-3 text-xs"><p className="text-slate-300">Creará una organización propia. Para ingresar a un equipo existente, use la cuenta creada por su administrador.</p>
+          <PersonalRegistration onComplete={finishRegistration} onLogin={address=>{setLoginEmail(address);setLoginPin('');setErrorMsg(null);setActiveTab('login');}}>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="block text-slate-300 font-bold mb-1">Tratamiento</label>
@@ -361,18 +345,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <div>
-                <label className="block text-slate-300 font-bold mb-1">Correo Electrónico *</label>
-                <input
-                  type="email"
-                  placeholder="usuario@organizacion.co"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl px-2.5 py-1.5 text-xs"
-                />
-              </div>
-
+                      <div className="grid grid-cols-1 gap-2">
               <div>
                 <label className="block text-slate-300 font-bold mb-1">Partido o Movimiento</label>
                 <input
@@ -385,24 +358,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
             </div>
 
-            <div>
-              <label htmlFor="modal-register-password" className="block text-slate-300 font-bold mb-1">Contraseña *</label>
-              <PasswordInput id="modal-register-password" required minLength={8} autoComplete="new-password"
-                placeholder="Mínimo 8 caracteres" value={loginPin} onChange={event=>setLoginPin(event.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl px-2.5 py-1.5 text-xs" />
-            </div>
-
-            <div className="pt-3 border-t border-slate-800 flex justify-end">
-              <button
-                type="submit"
-                disabled={loading}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition flex items-center gap-2 cursor-pointer shadow-lg"
-              >
-                {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>Guardar y Entrar</span>
-              </button>
-            </div>
-          </form>
+          </PersonalRegistration>
         )}
 
       </div>

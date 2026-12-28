@@ -292,7 +292,7 @@ check('All active roles create, regenerate and delete only their personal demo f
 });
 
 check('Registration atomically creates an owned organization and usable administrator',async()=>{
-  const db=dbFor('new');const batch=writeBatch(db);
+  const db=env.authenticatedContext('new',{email:'new@test.invalid',email_verified:true}).firestore();const batch=writeBatch(db);
   batch.set(doc(db,'organizaciones','org-new'),{tenantId:'org-new',ownerUid:'new',active:true,plan:'Gratuito'});
   batch.set(doc(db,'usuarios','new'),{uid:'new',email:'new@test.invalid',displayName:'New',tenantId:'org-new',role:'AdminTenant',active:true,accessVersion:2});
   await assertSucceeds(batch.commit());
@@ -494,4 +494,11 @@ check('A voluntary live session can report its first stationary fix, close and s
   await assertFails(getDoc(doc(dbFor('reader'),'posiciones_actuales',id)));
   const end=Date.now();
   await assertSucceeds(updateDoc(ref,{status:'Finalizado',finishedAtMillis:end,finishedAt:new Date(end).toISOString(),updatedAt:new Date().toISOString()}));
+});
+
+check('A pending email cannot create an organization, even with its own uid',async()=>{
+  const db=dbFor('unverified'),batch=writeBatch(db);
+  batch.set(doc(db,'organizaciones','org-unverified'),{tenantId:'org-unverified',ownerUid:'unverified',active:true,plan:'Gratuito'});
+  batch.set(doc(db,'usuarios','unverified'),{uid:'unverified',email:'unverified@test.invalid',displayName:'Example',tenantId:'org-unverified',role:'AdminTenant',active:true,accessVersion:2});
+  await assertFails(batch.commit());
 });
