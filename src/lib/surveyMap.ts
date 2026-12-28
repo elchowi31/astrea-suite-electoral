@@ -2,7 +2,7 @@
 // Sin dependencias del navegador: la usan el mapa y las pruebas.
 import {CHANNELS, optionName} from './surveyAnalytics.js';
 import {isPersonalField, normalizeKeyText, questionOptions, type SurveyAnswer, type SurveyDefinition, type SurveyQuestion, type SurveyResponse} from './surveys.js';
-import {groupMapMarkers, type Coordinate, type TerritoryPoint} from './territorialMaps.js';
+import {groupMapMarkers, validLocation, type Coordinate, type TerritoryPoint} from './territorialMaps.js';
 
 export const SURVEY_POINT_COLOR = '#e11d48';
 const POINT_PREFIX = 'encuesta-';
@@ -114,6 +114,42 @@ export function matchesMapSurvey(title: string, organization: string, query: str
 /** Colores para distinguir encuestas cuando se muestran todas a la vez. El primero es el de siempre. */
 export const SURVEY_PALETTE = ['#e11d48', '#f97316', '#0ea5e9', '#a855f7', '#22c55e', '#eab308', '#ec4899', '#14b8a6', '#6366f1', '#84cc16'];
 export const ALL_SURVEYS = '*';
+// Las zonas municipales nunca forman parte de la agrupación de envíos individuales.
+export const PAVING_MAP_ID = '@paving';
+export const PAVING_MAP_TITLE = 'Encuesta previa a la pavimentación · Astrea, Cesar';
+
+/** Recibe únicamente celdas agregadas. Ningún marcador identifica una entrevista. */
+export function pavingCoverage(coverage: ReadonlyArray<Coordinate & {count:number}>) {
+  const cells = new Map<string, Coordinate & {count:number}>();
+  for (const row of coverage) {
+    if (!validLocation(row) || !Number.isSafeInteger(row.count) || row.count < 1) continue;
+    const latitude = Number(row.latitude.toFixed(2));
+    const longitude = Number(row.longitude.toFixed(2));
+    if (!latitude && !longitude) continue;
+    const key = 'pavimento-' + latitude + ',' + longitude;
+    cells.set(key, {latitude, longitude, count: (cells.get(key)?.count || 0) + row.count});
+  }
+  const markers: TerritoryPoint[] = [];
+  const labels: Record<string,string> = {};
+  const bounds: Coordinate[] = [];
+  let count = 0;
+  for (const [id, cell] of cells) {
+    const {latitude, longitude} = cell;
+    count += cell.count;
+    labels[id] = String(cell.count);
+    markers.push({
+      latitude, longitude, id, recordId:'', type:'survey', color:'#0e7490',
+      name:cell.count === 1 ? '1 visita en esta zona' : cell.count + ' visitas en esta zona',
+      subtitle:'Cobertura aproximada · 1,1 km por lado', municipality:'Astrea', status:PAVING_MAP_TITLE,
+    });
+    // Encuadrar el área completa también cuando hay una única celda.
+    for (const d of [-0.005, 0.005]) bounds.push({
+      latitude:Math.min(90,Math.max(-90,latitude+d)),
+      longitude:Math.min(180,Math.max(-180,longitude+d)),
+    });
+  }
+  return {markers,labels,bounds,count};
+}
 
 /** El ámbito del mapa se mantiene separado de la organización activa en la plataforma. */
 export function surveyMapScope<T extends {tenantId:string; definition:SurveyDefinition}>(

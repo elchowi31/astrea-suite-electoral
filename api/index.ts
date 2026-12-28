@@ -4,6 +4,7 @@ import {validateOperationalSnapshot} from '../src/lib/operationalSnapshot.js';
 import {generateWorkspaceJson} from '../src/server/workspaceAi.js';
 import {parseSuggestedForm} from '../src/lib/formDesign.js';
 import {KoboError,deployKoboForm,getKoboForm,getKoboSubmissions,koboConfig,koboStatus,listKoboForms,validAssetUid} from '../src/server/kobo.js';
+import {receivePavingSignal,verifyPavingSignal} from '../src/server/pavingSignal.js';
 import {installGps} from '../src/server/pavingGps.js';
 import {pavingEnabled,readPaving} from '../src/server/pavingKobo.js';
 import {surveyFollowUp} from '../src/server/surveyFollowUp.js';
@@ -225,16 +226,18 @@ export default async function handler(req: ApiRequest, res: ServerResponse) {
   }
   if (!pathname.startsWith('/api/')) return json(res, 404, { success: false, error: 'Ruta no encontrada.' });
   const oidc=String(req.headers['x-vercel-oidc-token']||'');
-  if(pathname==='/api/kobo/recibir'){
+  const pavingSignal=pathname==='/api/kobo/pavimentacion/aviso';
+  if(pavingSignal||pathname==='/api/kobo/recibir'){
     if(req.method!=='POST')return json(res,405,{success:false});
     const config=koboConfig();
-    const id=config&&verifyKoboNotification(config,req.headers['x-astrea-kobo']);
+    const id=config&&(pavingSignal?verifyPavingSignal:verifyKoboNotification)(config,req.headers['x-astrea-kobo']);
     if(!config||!id)return json(res,401,{success:false});
     if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))return json(res,415,{success:false});
     try{
       const payload=await parseBody(req);
       const ctx=await receptionContext(FIREBASE_PROJECT_ID,FIRESTORE_DATABASE_ID,config,oidc);
-      await receiveKobo(ctx,id,payload);
+      if(pavingSignal)await receivePavingSignal(ctx,id,payload);
+      else await receiveKobo(ctx,id,payload);
       return json(res,200,{success:true});
     }catch(error){
       const status=error instanceof KoboError&&[403,422].includes(error.status)?error.status:503;

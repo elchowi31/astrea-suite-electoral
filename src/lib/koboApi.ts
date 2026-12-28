@@ -1,5 +1,6 @@
 // Cliente de la conexión con KoboToolbox. El navegador nunca recibe el token: todo pasa por /api/kobo/*.
-import {authenticatedFetch} from './firebase';
+import {authenticatedFetch,db} from './firebase';
+import {doc,onSnapshot} from 'firebase/firestore';
 import type {SurveyDefinition,SurveyResponse} from './surveys';
 import type {FollowUpRequest,FollowUpResult} from './surveyFollowUp';
 
@@ -46,6 +47,18 @@ export async function koboSubmissions(tenantId:string,uid:string,onPage?:(loaded
   return {responses,total,complete:start===null,signedIds:[...signedIds]};
 }
 
+export function watchPavingSignal(tenantId:string,onChange:()=>void){
+  let seen:string|undefined;
+  return onSnapshot(doc(db,'fuentes_estadisticas',tenantId+'--cobertura-obra'),{includeMetadataChanges:true},snap=>{
+    if(!snap.exists()||snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+    const record=snap.data();
+    if(record.tenantId!==tenantId||typeof record.updatedAt?.toMillis!=='function')return;
+    const stamp=String(record.updatedAt.toMillis());
+    if(seen!==stamp&&(seen!==undefined||Date.now()-Number(stamp)<15000))onChange();
+    seen=stamp;
+  },()=>{/* La consulta periódica continúa aunque el aviso no esté disponible. */});
+}
+
 export const pavingReport=(tenantId:string,version?:string)=>post<{
-  asOf:string;gps:boolean;deployed:boolean;local?:boolean;draft?:boolean;updateVersion?:string;summary:import('../server/pavingSummary').PavingSummary;
+  asOf:string;gps:boolean;deployed:boolean;collectUrl?:string;local?:boolean;draft?:boolean;updateVersion?:string;summary:import('../server/pavingSummary').PavingSummary;
 }>('/api/kobo/pavimentacion',version?{tenantId,version,confirmed:true,action:'activarGPS'}:{tenantId});

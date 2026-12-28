@@ -2,6 +2,7 @@
 export type PavingSummary = {
   received:number; households:number; shops:number; pilots:number; duplicates:number; discarded:number;
   withGps:number; population:number; validHouseholds:number;
+  coverage:{latitude:number; longitude:number; count:number}[];
   groups:{label:string; men:number; women:number}[];
   questions:{label:string; base:number; multiple:boolean; options:{label:string; count:number}[]}[];
 };
@@ -75,16 +76,19 @@ const items:Item[] = [
     values:choices.respuesta},
   {field:'cierre/q10_categoria',label:'10a. ¿Cuál entidad recuerda?',
     values:choices.categoria,relevant:r=>r.q10_conoce_entidad==='si'},
-  {field:'cierre/q11_canal',label:'11. ¿Sabe dónde presentar una inquietud o reportar un problema relacionado con la obra?',
+  {field:'cierre/q11_profesional',label:'11. ¿Sabe quién fue el profesional que formuló el proyecto de pavimentación de esta calle?',
+    values:choices.respuesta},
+  {field:'cierre/q11_canal',label:'11a. ¿Sabe dónde presentar una inquietud o reportar un problema relacionado con la obra?',
     values:choices.respuesta},
   {field:'cierre/q12_expectativa',label:'12. ¿Cuál es su principal expectativa frente a la pavimentación?',
     values:choices.expectativa},
 ];
 
-// Solicitar a Kobo únicamente estas columnas. La precisión permite contar capturas sin leer puntos GPS.
+// El mapa solo recibe la zona calculada por el formulario. Se excluyen puntos GPS y textos libres.
 export const PAVING_FIELDS:string[] = [
   '_id','_submission_time','_validation_status','inicio/participa','visita/tipo_registro','visita/fecha',
   'visita/tipo_unidad','visita/id_unidad','visita/numero_hogar','visita/precision_metros',
+  'visita/autoriza_gps','visita/zona_gps',
   ...items.map(q=>q.field), 'poblacion/grupos_edad_presentes','poblacion/total_hogar_declarado',
   'poblacion/total_masculino','poblacion/total_femenino','poblacion/total_poblacion',
   ...ages.flatMap((_,i)=>['cantidad_m','cantidad_f','poblacion_m','poblacion_f','total_edad']
@@ -97,11 +101,28 @@ function readRow(raw:Record<string,unknown>):Answers {
   for(const path of PAVING_FIELDS){
     const name=fieldName(path);
     let value=Object.hasOwn(raw,path)?raw[path]:raw[name];
+    if((name==='autoriza_gps'||name==='zona_gps')&&typeof value!=='string')value='';
     if(name==='_validation_status' && value && typeof value==='object')value=(value as {uid?:string}).uid;
     if(Array.isArray(value)&&value.every(v=>typeof v==='string'))value=value.join(' ');
     row[name]=typeof value==='number'||typeof value==='string'?String(value).trim():'';
   }
   return row;
+}
+
+// Solo la autorización expresa y dos números en zona_gps habilitan la cobertura.
+// Repetimos el redondeo al centésimo antes de agrupar, incluso si el archivo se editó.
+function addZone(row:Answers,zones:Map<string,PavingSummary['coverage'][number]>){
+  if(row.autoriza_gps!=='si'||!/^[-]?\d{1,2}(?:\.\d+)?\s+-\d{1,2}(?:\.\d+)?$/.test(row.zona_gps))return;
+  const [latitude,longitude]=row.zona_gps.split(/\s+/).map(value=>Math.round(Number(value)*100)/100);
+  // Filtro de rangos geográficos, sin consultar servicios externos.
+  const mainland=latitude>=-4.25&&latitude<=12.5&&longitude>=-79.1&&longitude<=-66.8;
+  const islands=latitude>=12.45&&latitude<=13.5&&longitude>=-81.8&&longitude<=-81.25;
+  const malpelo=latitude>=3.95&&latitude<=4&&longitude>=-81.62&&longitude<=-81.57;
+  if(!mainland&&!islands&&!malpelo)return;
+  const key=latitude+','+longitude;
+  const cell=zones.get(key);
+  if(cell)cell.count++;
+  else zones.set(key,{latitude,longitude,count:1});
 }
 
 const integer=(s:string)=>/^(0|[1-9]\d*)$/.test(s)&&Number.isSafeInteger(+s)?+s:-1;
@@ -158,13 +179,12 @@ function tally(item:Item,rows:Answers[]):PavingSummary['questions'][number]{
 
 export function summarizePaving(rows:Record<string,unknown>[]):PavingSummary{
   const out:PavingSummary={received:rows.length,households:0,shops:0,pilots:0,duplicates:0,discarded:0,
-    withGps:0,population:0,validHouseholds:0,groups:[],questions:[]};
+    withGps:0,population:0,validHouseholds:0,coverage:[],groups:[],questions:[]};
   const today=new Date(Date.now()-5*3600000).toISOString().slice(0,10); // Colombia
   const latest=new Map<string,{order:string;row:Answers}>();
   for(const raw of rows){
     if(!raw||typeof raw!=='object'){out.discarded++;continue;}
     const row=readRow(raw);
-    if(row.participa!=='si'){out.discarded++;continue;}
     if(row.tipo_registro==='piloto'){out.pilots++;continue;}
     const id=row.id_unidad,order=submissionOrder(row);
     if(row.tipo_registro!=='campo'||!order||!/^T(?!000)\d{3}-P(?!00000)\d{5}-(?:H[1-9]\d*|L)$/.test(id)){
@@ -175,26 +195,31 @@ export function summarizePaving(rows:Record<string,unknown>[]):PavingSummary{
     if(!previous||previous.order<order)latest.set(id,{order,row});
   }
   const households:Answers[]=[];
+  const zones=new Map<string,PavingSummary['coverage'][number]>();
   for(const {row} of latest.values()){
     // No sustituir una entrevista rechazada por la versión anterior de la misma unidad.
-    if(row._validation_status==='validation_status_not_approved'||!dateOK(row.fecha)||row.fecha>today){
+    if(row.participa!=='si'||row._validation_status==='validation_status_not_approved'||!dateOK(row.fecha)||row.fecha>today){
       out.discarded++;continue;
     }
-    if(row.tipo_unidad==='local'&&row.id_unidad.endsWith('-L')){out.shops++;continue;}
+    if(row.tipo_unidad==='local'&&row.id_unidad.endsWith('-L')){out.shops++;addZone(row,zones);continue;}
     if(row.tipo_unidad!=='hogar'||row.id_unidad.endsWith('-L')||
        (row.numero_hogar&&row.numero_hogar!==row.id_unidad.split('-H')[1])){
       out.discarded++;continue;
     }
     households.push(row);
+    addZone(row,zones);
   }
+  out.coverage=[...zones.values()].sort((a,b)=>a.latitude-b.latitude||a.longitude-b.longitude);
   out.households=households.length;
   if(out.households<5)return out;
   out.groups=ages.map(label=>({label,men:0,women:0}));
   for(const row of households){
-    if(/^\d+(?:\.\d+)?$/.test(row.precision_metros)&&Number.isFinite(+row.precision_metros)&&+row.precision_metros>0)out.withGps++;
+    if((!row.autoriza_gps||row.autoriza_gps==='si')&&/^\d+(?:\.\d+)?$/.test(row.precision_metros)&&Number.isFinite(+row.precision_metros)&&+row.precision_metros>0)out.withGps++;
     addPopulation(row,out);
   }
-  out.questions=items.map(item=>tally(item,households));
+  // La versión anterior solo preguntaba por el canal en el numeral 11.
+  const hasProfessional=households.some(row=>row.q11_profesional);
+  out.questions=items.filter(item=>item.field!=='cierre/q11_profesional'||hasProfessional).map(item=>tally(item,households));
   return out;
 }
 

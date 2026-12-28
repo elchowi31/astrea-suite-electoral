@@ -4,6 +4,7 @@ import {normalizeKeyText} from '../lib/surveys.js';
 export type PavingAsset={
   uid:string;name?:string;asset_type?:string;content?:KoboContent;owner__username?:string;
   deployment__active?:boolean;has_deployment?:boolean;deployment__submission_count?:number;
+  deployment__links?:{offline_url?:string};
   version_id?:string;deployed_version_id?:string;
 };
 

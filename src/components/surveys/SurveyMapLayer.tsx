@@ -8,8 +8,10 @@ import {SURVEY_STATUS_LABELS, canCorrectSurvey, saveSurveyCorrection, subscribeS
 import {applyCorrections, correctedFields, editableQuestions} from '../../lib/surveyCorrections';
 import {questionOptions, type SurveyAnswer, type SurveyQuestion, type SurveyResponse, type SurveySource} from '../../lib/surveys';
 import {ALL_SEGMENTS, CHANNELS, analyzeSurvey, displayLabel, prepareSurvey, type Segments} from '../../lib/surveyAnalytics';
-import {ALL_SURVEYS, surveyMapScope, combineSurveyPoints, hiddenLocationQuestions, locationQuestions, matchesMapSurvey, pointsAtSameLocation, submissionFields, submissionTime, surveyMapPoints, surveyMarkers} from '../../lib/surveyMap';
+import {ALL_SURVEYS, PAVING_MAP_ID, PAVING_MAP_TITLE, pavingCoverage, surveyMapScope, combineSurveyPoints, hiddenLocationQuestions, locationQuestions, matchesMapSurvey, pointsAtSameLocation, submissionFields, submissionTime, surveyMapPoints, surveyMarkers} from '../../lib/surveyMap';
 import {googleLocationUrl, type Coordinate, type TerritoryPoint} from '../../lib/territorialMaps';
+import {koboStatus, type KoboStatus} from '../../lib/koboApi';
+import {usePavingLive} from './usePavingLive';
 
 const input = 'min-h-11 w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-xs text-slate-200';
 const button = 'rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-40';
@@ -23,10 +25,10 @@ type Base = ReturnType<typeof prepareSurvey>;
  * Estado de la capa. Por omisión muestra todas las encuestas de la organización a la vez (cada una con su color),
  * como espejo de Análisis › Encuestas. Al elegir una sola se habilitan los filtros por respuesta.
  */
-export function useSurveyMapLayer(home: string, user: UserProfile, enabled: boolean, initialTenant?: string) {
+export function useSurveyMapLayer(home: string, user: UserProfile, enabled: boolean, initialTenant?: string, initialSurveyId?: string) {
   const [allSurveys, setSurveys] = useState<StoredSurvey[]>([]);
-  const [requested, setRequested] = useState(initialTenant || '');
-  const [surveyId, setSurveyId] = useState(ALL_SURVEYS);
+  const [requested, setRequested] = useState(initialTenant || (initialSurveyId ? home : ''));
+  const [surveyId, setSurveyId] = useState(initialSurveyId || ALL_SURVEYS);
   const [responses, setResponses] = useState<Record<string, SurveyResponse[]>>({});
   const [cached, setCached] = useState<Record<string, boolean>>({});
   const [listing, setListing] = useState(true);
@@ -44,19 +46,40 @@ export function useSurveyMapLayer(home: string, user: UserProfile, enabled: bool
       message => {setSurveys([]); setListError(message); setListing(false);});
   }, [home, user.uid, user.role, user.assignedCandidateId, enabled]);
   const tenantId = surveyMapScope(allSurveys, home, requested, user.role === 'AdminGlobal');
+  const [connection,setConnection] = useState<{scope:string;status:KoboStatus}|null>(null);
+  const [retry,setRetry] = useState(0);
+  const scope = enabled && user.role === 'AdminGlobal' && tenantId
+    ? JSON.stringify([user.uid,tenantId,retry]) : '';
+  useEffect(() => {
+    let active = true;
+    setConnection(null);
+    if (scope) void koboStatus(tenantId).then(status => {
+      if (active) setConnection({scope,status});
+    });
+    return () => { active=false; };
+  },[scope,tenantId]);
+  const status = scope && connection?.scope===scope ? connection.status : null;
+  const checking = !!scope && !status;
+  const pavingAvailable = status?.paving === true;
+  const paving = surveyId === PAVING_MAP_ID;
+  const live = usePavingLive(tenantId,paving && pavingAvailable);
+  const report = paving && pavingAvailable ? live.report : null;
+  const coverage = useMemo(()=>pavingCoverage(report?.summary.coverage || []),[report?.summary.coverage]);
+  const pavingError = checking ? '' : pavingAvailable ? live.error
+    : status?.error || 'La encuesta elegida no está disponible en esta organización.';
   useEffect(() => {
     if (enabled && !listing && !requested && allSurveys.some(item=>item.tenantId===tenantId)) setRequested(tenantId);
   }, [enabled, listing, requested, tenantId, allSurveys]);
   const surveys = useMemo(() => allSurveys.filter(item => item.tenantId === tenantId), [allSurveys, tenantId]);
   const all = surveyId === ALL_SURVEYS;
-  const survey = all ? undefined : surveys.find(item => item.id === surveyId);
+  const survey = all || paving ? undefined : surveys.find(item => item.id === surveyId);
   const selected = useMemo(() => all ? surveys : survey ? [survey] : [], [all, surveys, survey]);
   // Una recepción puede reordenar las encuestas sin cambiar las suscripciones necesarias.
   const selectedKey = selected.map(item => item.id).sort().join('|');
 
   const chooseSurvey = (id:string, organization = tenantId) => {
     setRequested(organization); setSurveyId(id); setLocationField('');
-    setFilters(previous => organization && organization === tenantId
+    setFilters(previous => !paving && id!==PAVING_MAP_ID && organization && organization === tenantId
       ? {...ALL_SEGMENTS,from:previous.from,to:previous.to} : ALL_SEGMENTS);
   };
   useEffect(() => {
@@ -87,7 +110,7 @@ export function useSurveyMapLayer(home: string, user: UserProfile, enabled: bool
     id: item.survey.id, title: item.survey.title, definition: item.survey.definition, points: item.located.points, responses: item.rows,
   }))), [results]);
   const single = !all ? results[0] : undefined;
-  const places = useMemo(() => surveyMarkers(combined.points), [combined.points]);
+  const places = useMemo(() => paving ? coverage : surveyMarkers(combined.points), [combined.points,paving,coverage]);
   const lastKobo = selected.filter(item => item.source === 'kobo' && item.lastSync)
     .map(item => Date.parse(item.lastSync!.at)).filter(Number.isFinite).sort((a,b) => b-a)[0];
   const located = {
@@ -103,8 +126,10 @@ export function useSurveyMapLayer(home: string, user: UserProfile, enabled: bool
   const channels = [...new Set(results.flatMap(item => item.base.channels))];
   return {
     enabled, user, tenantId, surveys, allSurveys, survey, surveyId, setSurveyId:chooseSurvey, all, selected,
-    listing, loading: listing || selected.length > results.length,
-    error: listError || Object.values(errors)[0] || '',
+    paving, pavingAvailable, coverage, report, checking, connectionError: status?.error,
+    refresh: pavingAvailable ? live.refresh : () => setRetry(n=>n+1),
+    listing, loading: paving ? checking || live.loading || (!report && !pavingError) : listing || selected.length > results.length,
+    error: paving ? pavingError : listError || Object.values(errors)[0] || '',
     cached: selected.some(item => cached[item.id] !== false), lastKobo, places,
     base: single?.base ?? null, analysis: single?.analysis ?? null, channels, filters, setFilters,
     locationField: located.field, setLocationField, located, legend: combined.legend,
@@ -115,7 +140,7 @@ export function useSurveyMapLayer(home: string, user: UserProfile, enabled: bool
       const field = (!all && located.field) || locationQuestions(owner.definition)[0]?.name || '';
       return {survey: owner, response: entry.response, field, flagged: flagged.has(owner.id + '|' + entry.response.id)};
     },
-    points: enabled ? combined.points : [],
+    points: enabled ? (paving ? coverage.markers : combined.points) : [],
   };
 }
 
@@ -136,10 +161,14 @@ export function SurveyMapPanel({layer, onSelect, onFit, onLoad, tenants = []}: P
   const [query, setQuery] = useState('');
   const searching = query.trim().length > 0;
   const orgName = (id:string) => tenants.find(t => t.tenantId === id)?.name || 'Organización';
-  const organizations = [...new Set<string>(layer.allSurveys.map(item => item.tenantId).concat(layer.tenantId))];
-  const matches = layer.allSurveys.filter(item => matchesMapSurvey(item.title, orgName(item.tenantId), query));
+  const organizations = [...new Set([layer.tenantId,...layer.allSurveys.map(item => item.tenantId),
+    ...tenants.filter(t=>t.active).map(t=>t.tenantId)])];
+  // Una organización con solo el proyecto de Kobo puede no tener encuestas guardadas en Firestore.
+  const municipal = {id:PAVING_MAP_ID,tenantId:layer.tenantId,title:PAVING_MAP_TITLE};
+  const catalog = layer.pavingAvailable ? [municipal,...layer.allSurveys] : layer.allSurveys;
+  const matches = catalog.filter(item => matchesMapSurvey(item.title, orgName(item.tenantId), query));
   const [field, setField] = useState('');
-  useEffect(() => setField(''), [layer.surveyId]);
+  useEffect(() => setField(''), [layer.surveyId,layer.tenantId]);
   const dimension = base?.dimensions.find(d => d.q.name === field) ?? base?.dimensions[0];
   const chosen = dimension ? filters.answers[dimension.q.name] || [] : [];
   const active = Object.entries(filters.answers as Record<string, string[]>).filter(([, items]) => items.length);
@@ -154,17 +183,18 @@ export function SurveyMapPanel({layer, onSelect, onFit, onLoad, tenants = []}: P
   const anyFilter = !!(filters.from || filters.to || filters.source || (!all && active.length));
   const shown = all ? layer.selected.length > 0 : !!survey;
 
-  return <div className="space-y-3">
+  return <div className="min-w-0 space-y-3 break-words">
     <label className="block text-xs">Buscar encuesta
       <input type="search" className={'mt-1 ' + input} placeholder="Nombre de la encuesta u organización" value={query} onChange={e => setQuery(e.target.value)}/>
     </label>
-    {layer.listing && <p role="status" className="text-xs">Buscando encuestas…</p>}
-    {searching && !layer.listing && !layer.error && !matches.length && <p role="status" className="text-xs">No hay encuestas que coincidan con la búsqueda.</p>}
+    {(layer.listing || layer.checking) && <p role="status" className="text-xs">Buscando encuestas…</p>}
+    {searching && !layer.listing && !layer.checking && !layer.error && !matches.length && <p role="status" className="text-xs">No hay encuestas que coincidan con la búsqueda.</p>}
     {searching && matches.map(item => <button key={item.id} type="button" className={button + ' flex w-full flex-col gap-1 text-left'} onClick={() => {setQuery(''); onLoad(item.id,item.tenantId);}}>
       {layer.user.role === 'AdminGlobal' && <span className="text-slate-400">{orgName(item.tenantId)}</span>}
       <span className="break-words">{item.title}</span><span className="text-cyan-300">Cargar en el mapa</span>
     </button>)}
     {layer.error && <p role="alert" className="rounded-lg border border-amber-700 bg-amber-950/40 p-3 text-xs text-amber-200">{layer.error}</p>}
+    {!layer.paving && layer.connectionError && <button type="button" className={button} onClick={()=>layer.refresh()}>Reintentar conexión con Kobo</button>}
     {!searching && layer.user.role === 'AdminGlobal' && organizations.length > 1 &&
       <label className="block text-xs">Organización de las encuestas
         <select aria-label="Organización de las encuestas" className={'mt-1 ' + input} value={layer.tenantId}
@@ -172,14 +202,41 @@ export function SurveyMapPanel({layer, onSelect, onFit, onLoad, tenants = []}: P
           {organizations.map(id => <option key={id} value={id}>{orgName(id)}</option>)}
         </select>
       </label>}
-    {!searching && <label className="block text-xs">Encuesta
-      <select aria-label="Encuesta en el mapa" className={'mt-1 ' + input} value={layer.surveyId} onChange={event => layer.setSurveyId(event.target.value)}>
-        <option value={ALL_SURVEYS}>Todas las encuestas ({layer.surveys.length})</option>
+    {!searching && <label className="block min-w-0 text-xs">Encuesta por título
+      <select aria-label="Encuesta en el mapa" className={'mt-1 max-w-full truncate ' + input} value={layer.surveyId}
+        onChange={event => onLoad(event.target.value,layer.tenantId)}>
+        <option value={ALL_SURVEYS}>Todas las encuestas guardadas ({layer.surveys.length})</option>
+        {layer.pavingAvailable && <option value={PAVING_MAP_ID}>{PAVING_MAP_TITLE}</option>}
+        {!all && !survey && !(layer.paving && layer.pavingAvailable) && <option value={layer.surveyId} disabled>
+          {layer.checking || layer.listing ? 'Consultando…' : 'Encuesta no disponible'}
+        </option>}
         {layer.surveys.map(item => <option key={item.id} value={item.id}>{item.title} · {CHANNELS[item.source] || item.source} · {SURVEY_STATUS_LABELS[item.status]}</option>)}
       </select>
     </label>}
-    {!layer.listing && !layer.surveys.length && !layer.error && !searching && <p className="text-xs text-slate-400">No hay encuestas disponibles para su perfil en esta organización.</p>}
-    {!layer.listing && !all && !survey && !layer.error && <p className="text-xs text-amber-200">La encuesta elegida ya no está disponible en este perfil.</p>}
+    {!layer.listing && !layer.checking && !layer.pavingAvailable && !layer.surveys.length && !layer.error && !searching && <p className="text-xs text-slate-400">No hay encuestas disponibles para su perfil en esta organización.</p>}
+    {!layer.listing && !all && !survey && !layer.paving && !layer.error && <p className="text-xs text-amber-200">La encuesta elegida ya no está disponible en este perfil.</p>}
+    {layer.pavingAvailable && !searching && all && <button type="button" className={button+' min-h-11 w-full text-left'}
+      onClick={()=>onLoad(PAVING_MAP_ID,layer.tenantId)}>
+      {PAVING_MAP_TITLE}<span className="block text-cyan-300">Ver cobertura por separado</span>
+    </button>}
+    {layer.paving && !searching && !layer.checking && <section className="space-y-2 rounded-xl border border-cyan-900 bg-slate-900 p-3 text-xs text-slate-200">
+      {layer.pavingAvailable && <h4 className="font-semibold text-cyan-200">{PAVING_MAP_TITLE}</h4>}
+      {layer.loading && <p role="status">Consultando Kobo…</p>}
+      {layer.report && <>
+        <p className="text-slate-300">Última consulta · {new Date(layer.report.asOf).toLocaleString('es-CO',
+          {dateStyle:'medium',timeStyle:'short',timeZone:'America/Bogota'})} (Bogotá)</p>
+        {!layer.report.deployed && <p className="text-amber-200">La recolección está inactiva en Kobo.</p>}
+        <p role="status">{layer.coverage.count ? <strong className="text-cyan-200">{layer.coverage.count} {layer.coverage.count===1?'visita':'visitas'} con GPS en {layer.points.length} {layer.points.length===1?'zona':'zonas'}</strong>
+          : !layer.report.gps ? 'El formulario aún no tiene un campo GPS.'
+          : !layer.report.summary.received ? 'Aún no hay envíos de Kobo. El mapa se actualizará al llegar la primera visita con GPS.'
+          : 'Aún no hay visitas de campo con ubicación GPS válida.'}</p>
+        <p>Los números indican visitas únicas a hogares y locales. Cada marcador representa una zona de unos 1,1 km por lado.</p>
+      </>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={button+' min-h-11'} disabled={layer.loading} onClick={()=>layer.refresh()}>{layer.error?'Reintentar':'Actualizar'}</button>
+        {!!layer.points.length && <button type="button" className={button+' min-h-11'} onClick={onFit}>Ver zonas</button>}
+      </div>
+    </section>}
     {shown && !searching && <>
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs">Desde<input type="date" aria-label="Envíos desde" max={filters.to || undefined} className={'mt-1 ' + input} value={filters.from} onChange={event => setFilters({...filters, from: event.target.value})}/></label>

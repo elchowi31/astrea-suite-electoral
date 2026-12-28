@@ -56,7 +56,7 @@ export async function installGps(config:KoboConfig,options:Options={},expectedVe
   if(!a.version_id||!a.owner__username)return blocked('sin-identidad');
   if(a.has_deployment&&(!a.deployment__active||a.version_id!==a.deployed_version_id))return blocked('borrador-o-archivo');
   if(a.deployment__active&&a.version_id!==a.deployed_version_id)return blocked('version-en-edicion');
-  const me=await koboRequest(config,'/api/v2/me/',{},options) as {username:string};
+  const me=await koboRequest(config,'/me/',{},options) as {username:string};
   if(!me.username||a.owner__username!==me.username)return blocked('verificar-titular');
   const edited=withOptionalGps(content);
   if(!edited)return 'gps-existente';

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {PAVING_FIELDS,summarizePaving} from '../src/server/pavingSummary';
+import {PAVING_FIELDS,pavingQuestions,summarizePaving} from '../src/server/pavingSummary';
 
 function visit(n:number, patch:Record<string,unknown>={}):Record<string,unknown>{
   return {
@@ -28,7 +28,7 @@ test('solo entrega avance con menos de cinco hogares válidos de campo',()=>{
     visit(14,{_submission_time:'incorrecto'}),visit(15,{_id:0}),
   ]);
   assert.deepEqual(summary,{received:15,households:4,shops:1,pilots:1,duplicates:1,discarded:8,
-    population:0,validHouseholds:0,withGps:0,questions:[],groups:[]});
+    population:0,validHouseholds:0,withGps:0,coverage:[],questions:[],groups:[]});
   assert.equal(summarizePaving([]).questions.length,0);
 });
 
@@ -80,10 +80,10 @@ test('excluye del conteo de personas los hogares inconsistentes sin perder sus d
   assert.equal(out.groups.length,6);
   assert.deepEqual(out.groups[0],{label:'0 a 5 años',men:0,women:2});
   assert.deepEqual(out.groups[4],{label:'27 a 59 años',men:2,women:2});
-  assert.equal(out.questions.find(q=>q.label.startsWith('11.'))?.base,8);
+  assert.equal(out.questions.find(q=>q.label.startsWith('11a.'))?.base,8);
 });
 
-test('la consulta omite textos y coordenadas y la respuesta solo contiene agregados y etiquetas del formulario',()=>{
+test('la consulta omite textos y coordenadas exactas y la respuesta solo contiene agregados y etiquetas del formulario',()=>{
   const forbidden=/ubicacion_gps|_geolocation|latitud|longitud|observaciones|encuestador|localidad|predio|tramo|direccion/i;
   assert.equal(PAVING_FIELDS.some(field=>forbidden.test(field)),false);
   assert.equal(PAVING_FIELDS.length,new Set(PAVING_FIELDS).size);
@@ -93,5 +93,51 @@ test('la consulta omite textos y coordenadas y la respuesta solo contiene agrega
     visit(3,{'visita/precision_metros':-1}),visit(4,{'visita/precision_metros':null}),visit(5),
   ]);
   assert.equal(out.withGps,2);
+  assert.deepEqual(out.coverage,[]);
   assert.doesNotMatch(JSON.stringify(out),/T001|P00001|E888|privado|9\.55555|_submission_time|2025-04-01/);
+});
+
+test('la pregunta 11 sobre el profesional y la 11a sobre el canal usan bases independientes',()=>{
+  const out=summarizePaving([visit(1),visit(2,{'cierre/q11_profesional':'si'}),visit(3,{'cierre/q11_profesional':'no'}),
+    visit(4,{'cierre/q11_profesional':'ns'}),visit(5,{'cierre/q11_profesional':'pnr'}),visit(6,{'cierre/q11_profesional':'nombre ajeno'})]);
+  assert.equal(pavingQuestions.length,23);
+  assert.equal(out.questions.length,23);
+  const professional=out.questions.find(q=>q.label.startsWith('11.'))!;
+  assert.match(professional.label,/profesional que formuló/);
+  assert.equal(professional.base,4);
+  assert.deepEqual(professional.options.map(o=>o.count),[1,1,1,1]);
+  assert.equal(out.questions.find(q=>q.label.startsWith('11a.'))?.base,6);
+  assert.doesNotMatch(JSON.stringify(out),/nombre ajeno/);
+});
+
+test('la cobertura empieza en la primera visita y agrupa hogares y locales por zona autorizada',()=>{
+  const gps={'visita/autoriza_gps':'si','visita/zona_gps':'9.50 -73.98'};
+  const one=summarizePaving([visit(1,gps)]);
+  assert.deepEqual(one.coverage,[{latitude:9.5,longitude:-73.98,count:1}]);
+  assert.deepEqual(one.questions,[]);
+  const rows=[visit(1,gps),visit(2,{...gps,'visita/zona_gps':'9.49810 -73.97850'}),
+    visit(3,{...gps,'visita/tipo_unidad':'local','visita/id_unidad':'T001-P00003-L','visita/numero_hogar':''}),
+    visit(4,{...gps,'visita/zona_gps':'9.51 -73.97'})];
+  const out=summarizePaving(rows);
+  assert.equal(out.households,3);
+  assert.equal(out.shops,1);
+  assert.deepEqual(out.coverage,[{latitude:9.5,longitude:-73.98,count:3},{latitude:9.51,longitude:-73.97,count:1}]);
+  assert.deepEqual(out.coverage,summarizePaving(rows.reverse()).coverage);
+  assert.doesNotMatch(JSON.stringify(out),/9\.4981|73\.9785|P0000/);
+});
+
+test('ninguna posición cruda, ajena, de prueba, no autorizada o reemplazada entra en el mapa',()=>{
+  const gps={'visita/autoriza_gps':'si','visita/zona_gps':'9.50 -73.98'};
+  const attempts=[
+    {'visita/autoriza_gps':'si','visita/ubicacion_gps':'9.50 -73.98 0 5','visita/latitud':9.5,'visita/longitud':-73.98},
+    {'visita/zona_gps':'9.50 -73.98'}, {...gps,'visita/autoriza_gps':'no'}, {...gps,'visita/autoriza_gps':['si']},
+    {...gps,'visita/tipo_registro':'piloto'}, {...gps,'inicio/participa':'no'}, {...gps,'visita/fecha':'2999-01-01'},
+    {...gps,'visita/tipo_unidad':'local'}, {...gps,_validation_status:{uid:'validation_status_not_approved'}},
+    ...['0 0','41.90 -74.10','9.50 -96.00','9.50 -73.98 0 5','9.50,-73.98','9.50 -73.98 comentario'].map(zone=>({...gps,'visita/zona_gps':zone})),
+  ];
+  assert.deepEqual(summarizePaving(attempts.map((patch,i)=>visit(i+1,patch))).coverage,[]);
+  const older=visit(1,gps);
+  for(const patch of [{'visita/autoriza_gps':'no'},{'inicio/participa':'no'},{_validation_status:'validation_status_not_approved'}]){
+    assert.deepEqual(summarizePaving([older,visit(1,{...gps,...patch,_id:99})]).coverage,[]);
+  }
 });

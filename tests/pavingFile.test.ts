@@ -24,11 +24,24 @@ test('exportación CSV con grupos XML, opciones separadas y valores reservados',
   assert.equal(out.gps,true);
   assert.equal(out.summary.households,5);
   assert.equal(out.summary.withGps,5);
+  assert.deepEqual(out.summary.coverage,[]);
   assert.equal(out.summary.discarded,2);
   const q=out.summary.questions.find(q=>q.label.startsWith('2.'))!;
   assert.equal(q.base,5);
   assert.equal(q.options.reduce((total,o)=>total+o.count,0),10);
   assert.doesNotMatch(JSON.stringify(out),/Confidencial|9\.55555|P00001/);
+});
+
+test('CSV y Excel leen zona, autorización y profesional tanto con rutas XML como con variables solas',async()=>{
+  const names=[...header,'visita/autoriza_gps','visita/zona_gps','cierre/q11_profesional'];
+  const rows=[1,2,3,4,5].map(id=>[...visit(id),id===1?'si':'no','9.50 -73.98','si']);
+  for(const file of [csv([names,...rows]),workbook([names.map((v,i)=>i===9||i===10?v:v.split('/').at(-1)!),...rows])]){
+    const {summary}=await readPavingFile(file);
+    assert.deepEqual(summary.coverage,[{latitude:9.5,longitude:-73.98,count:1}]);
+    assert.equal(summary.questions.find(q=>q.label.startsWith('11.'))?.base,5);
+    assert.equal(summary.withGps,1);
+    assert.doesNotMatch(JSON.stringify(summary),/9\.55555|73\.44444|Confidencial/);
+  }
 });
 
 test('XLSX con fechas numéricas de Excel y un envío repetido se ordena por fecha, no por posición',async()=>{
