@@ -1,3 +1,4 @@
+import {observationTotals,surveyCoverage} from './surveyObservations.js';
 import {
   choiceReader, compareSubmissions, failedChecks, isPersonalField, normalizeKeyText, questionOptions, summarizeQuestion, surveySample, validRating, validSurveyDate,
   type SurveyDefinition, type SurveyQuestion, type SurveyResponse, type SurveySource, type QuestionSummary,
@@ -69,7 +70,7 @@ export function prepareSurvey(def:SurveyDefinition, responses:SurveyResponse[], 
   }
   const controlled={...def,checks};
   const flagged=new Set(responses.filter(r=>failedChecks(controlled,r).length).map(r=>r.id));
-  return { ...sample, def, questions, dimensions, days, applicationDate, flagged, checks,
+  return { ...sample, vote:observationTotals(def,sample.kept), def, questions, dimensions, days, applicationDate, flagged, checks,
     channels:[...new Set(sample.kept.map(r=>r.source))],
     received:responses.length, keptIds,
     records:responses.slice().sort((a,b)=>compareSubmissions(b,a)) };
@@ -134,7 +135,8 @@ export function analyzeSurvey(base:Prepared, filters:Segments) {
   // Los títulos de filtros en informes y hojas de resumen omiten el texto escrito en campo.
   const reportFilters=[...scope,...conditions.map(({dimension},i)=>dimension?.q.type==='text'
     ?displayLabel(dimension.q)+' · filtro territorial activo':labels[i])];
-  return {count:selected.length, selected, stats, ratings, numbers, choices, overall, timeline, undated, inconsistent,
+  const coverage=base.vote?surveyCoverage(base.def,selected,stats):[];
+  return {vote:base.vote, coverage, count:selected.length, selected, stats, ratings, numbers, choices, overall, timeline, undated, inconsistent,
     population:population(questions,stats), indicators, descriptions, reportFilters, outside:kept.length-selected.length};
 }
 export type SurveyAnalysis = ReturnType<typeof analyzeSurvey>;

@@ -151,6 +151,36 @@ function Indicators({base,result}:ResultProps) {
   </>;
 }
 
+const voteColors:Record<string,string>={yes:'#2dd4bf',no:'#fb923c',unclear:'#a5b4fc',blank:'#94a3b8'};
+
+function VoteSummary({vote}:{vote:NonNullable<SurveyAnalysis['vote']>}) {
+  const {total,explicit,rows}=vote;
+  if(!total)return null;
+  return <section id="survey-vote-summary" className="manager-panel survey-vote" aria-labelledby="survey-vote-title" tabIndex={-1}>
+    <div className="survey-vote-intro">
+      <span className="survey-vote-scope">Total de la encuesta · Sin filtros</span>
+      <h2 id="survey-vote-title">Menciones de voto en «Observaciones generales»</h2>
+      <p><strong>{formatNumber(explicit)} de {formatNumber(total)}</strong> encuestas únicas contienen un «sí votaría» o «no votaría» explícito.</p>
+      <p>El conteo automático deja las dudas y respuestas condicionales en «Sin postura explícita». El apoyo a la continuidad de las obras se mide aparte.</p>
+    </div>
+    <div>
+      <div className="survey-vote-line survey-vote-head" aria-hidden="true">
+        <span>Observación</span><span>Casos</span><span>% del total</span>
+      </div>
+      <ul aria-label={'Distribución sobre '+formatNumber(total)+' encuestas únicas'}>
+        {rows.map(row=><li key={row.key} className="survey-vote-line">
+          <span>{row.label}</span>
+          <strong>{formatNumber(row.count)}<span className="sr-only"> casos</span></strong>
+          <b>{percent(ratio(row.count,total))}</b>
+          <span className="survey-vote-track" aria-hidden="true">
+            <span style={{width:(row.count/total*100)+'%',backgroundColor:voteColors[row.key]}}/>
+          </span>
+        </li>)}
+      </ul>
+    </div>
+  </section>;
+}
+
 function Records({base,result,busy,onToggleExcluded}:ResultProps & Pick<DashboardProps,'busy'|'onToggleExcluded'>) {
   const [limit,setLimit]=useState(25);
   const selected=new Set(result.selected.map(r=>r.id));
@@ -184,6 +214,7 @@ export function SurveyDashboard({survey,organization,responses,busy,onToggleExcl
   return <div className="manager-dashboard survey-dashboard">
     <Filters base={base} result={result} filters={filters} change={setFilters}/>
     <Indicators base={base} result={result}/>
+    {result.vote&&<VoteSummary vote={result.vote}/>}
     <SurveyDownloads base={base} result={result} organization={organization} busy={busy}/>
     {canFollowUp&&survey.source==='kobo'&&survey.externalId&&
       ['nombre_encuestado','ubicacion_gps'].every(name=>survey.definition.questions.some(q=>q.name===name))&&

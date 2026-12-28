@@ -2,7 +2,7 @@ import {fileScope} from './fileDelivery';
 import {calculations, CHANNELS, positive, ratio, score, type Prepared, type SurveyAnalysis} from './surveyAnalytics';
 import {
   choiceReader, fullLabel, questionOptions, SURVEY_TYPE_LABELS, validRating, validSurveyDate, validSurveyNumber,
-  type SurveyQuestion, type SurveyResponse,
+  type SurveyQuestion, type SurveyQuestionType, type SurveyResponse,
 } from './surveys';
 
 type Cell = string | number | null;
@@ -15,8 +15,21 @@ export function surveySheets(base:Prepared, result:SurveyAnalysis):Sheet[] {
   const sheets:Sheet[]=[{name:'Indicadores',rows:[
     ['Indicador','Operación','Criterio'],
     ...calculations(base,result).map(l=>[l.title,l.math,l.note]),
-    ['Alcance',result.descriptions.length+' filtros activos','Las cifras describen solo las respuestas consideradas. Se omiten los valores de los filtros.'],
+    ['Alcance',result.descriptions.length+' filtros activos',result.vote?.total
+      ?'La hoja de menciones de voto usa la base global, sin filtros.'
+      :'Las cifras describen solo las respuestas consideradas. Se omiten los valores de los filtros.'],
   ]}];
+  const vote=result.vote;
+  if(vote?.total){
+    sheets[0].rows.push(
+      ['Menciones de voto','Fuente · observaciones de la encuesta','Son comentarios espontáneos, separados de la pregunta de continuidad.'],
+      ['Postura explícita',vote.explicit+' de '+vote.total+' encuestas únicas','Se incluyen todas las encuestas en la base, aun sin observación.']);
+    sheets.push({name:'Menciones de voto',rows:[
+      ['Observaciones · base global sin filtros','Cantidad','Base global','% del total global'],
+      ...vote.rows.map(row=>[row.label,row.count,vote.total,percentage(row.count,vote.total)]),
+      ['Total de encuestas únicas',vote.total,vote.total,100],
+    ]});
+  }
   if(result.ratings.length)sheets.push({name:'Calificaciones',rows:[
     ['Aspecto','Base','Puntos','Promedio','Notas 4 y 5','Porcentaje 4 y 5'],
     ...result.ratings.map(q=>[q.label,q.answered,score(q),ratio(score(q),q.answered)??missing,positive(q),percentage(positive(q),q.answered)]),
@@ -33,6 +46,15 @@ export function surveySheets(base:Prepared, result:SurveyAnalysis):Sheet[] {
   if(result.timeline.length)sheets.push({name:'Evolución',rows:[
     ['Día','Respuestas','Acumuladas'],...result.timeline.map(t=>[t.date,t.count,t.cumulative]),
   ]});
+  if(result.coverage?.length){
+    sheets[0].rows.push(['Cobertura por sección','Encuestas con dato ÷ base filtrada × 100',
+      'Los campos sin importar se identifican por separado.']);
+    sheets.push({name:'Cobertura por sección',rows:[
+      ['Sección','Campo','Tipo','Con dato','Base filtrada','% de la base filtrada'],
+      ...result.coverage.map(f=>[f.section||'Datos generales',f.label,SURVEY_TYPE_LABELS[f.type as SurveyQuestionType]??f.type,
+        f.answered??'No importado',result.count,f.answered===null?null:percentage(f.answered,result.count)]),
+    ]});
+  }
   return sheets;
 }
 

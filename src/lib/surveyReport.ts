@@ -65,6 +65,22 @@ export function surveyReportBody(base:Prepared,result:SurveyAnalysis,generatedAt
   }else if(result.stats.some(q=>q.answered)){
     plot('counts','Respuestas válidas por pregunta',result.stats.filter(q=>q.answered).map(q=>[displayLabel(q),q.answered]));
   }
+  const vote=result.vote;
+  if(vote?.total){
+    const title='Menciones de voto en las observaciones';
+    parts.push(heading(title),
+      p('Base global de '+num(vote.total)+' encuestas únicas, incluidos los registros sin observación. '
+        +'Los filtros del informe no se aplican a este apartado.','Note',true),
+      p('En '+num(vote.explicit)+' de esas encuestas ('+pct(vote.explicit,vote.total)+') se expresó una postura de voto. '
+        +'El conteo automático se basa en el texto libre de «Observaciones generales». Las dudas y condiciones se incluyen en «Sin postura explícita». La continuidad de las obras se mide por separado.','Normal',true),
+      p('Porcentaje del total global (%)','Heading2'),
+      charts.draw('percentage',title+' · % del total global',
+        vote.rows.map(row=>[row.label,Math.round(row.count*1000/vote.total)/10])),
+      table([5440,1700,2220],['Clasificación','Cantidad','% del total global'],
+        [...vote.rows.map(row=>[row.label,row.count,pct(row.count,vote.total)]),
+          ['Total de encuestas únicas',vote.total,pct(vote.total,vote.total)]]),
+      p('Cada encuesta figura en una sola categoría. Los porcentajes pueden diferir ligeramente del 100 % por redondeo.','Note'));
+  }
   if(ratings.length){
     parts.push(heading('Calificaciones por aspecto'));
     if(measured.length>1)plot('means','Promedio por aspecto en la escala de 1 a 5',
@@ -100,9 +116,26 @@ export function surveyReportBody(base:Prepared,result:SurveyAnalysis,generatedAt
           q.counts.map(c=>[c.label,c.count,q.answered,pct(c.count,q.answered)])));
     }
   }
-  const texts=result.stats.filter(q=>q.kind==='text'||q.kind==='date');
-  if(texts.length)parts.push(heading('Cobertura de campos de texto y fecha'),
-    table([5660,1900,1800],['Campo','Con respuesta','Cobertura'],texts.map(q=>[q.label,q.answered,pct(q.answered,count)])));
+  if(result.coverage?.length){
+    parts.push(heading('Cobertura por sección'),
+      p('La cobertura indica qué porcentaje de las '+num(count)+' encuestas del grupo seleccionado tiene un dato válido en cada campo. '
+        +'Algunas preguntas se omiten por los saltos del formulario. «No importado» indica que el dato no está disponible para el análisis.','Note',true));
+    const sections=new Map<string,SurveyAnalysis['coverage']>();
+    for(const field of result.coverage){
+      const section=field.section||'Datos generales';
+      if(!sections.has(section))sections.set(section,[]);
+      sections.get(section)!.push(field);
+    }
+    for(const [name,fields] of sections){
+      parts.push(p(name,'Heading2'),
+        table([5540,1970,1850],['Campo','Con dato','% del grupo'],
+          fields.map(f=>[f.label,f.answered??'No importado',f.answered===null?'—':pct(f.answered,count)])));
+    }
+  }else{
+    const texts=result.stats.filter(q=>q.kind==='text'||q.kind==='date');
+    if(texts.length)parts.push(heading('Cobertura de campos de texto y fecha'),
+      table([5660,1900,1800],['Campo','Con respuesta','Cobertura'],texts.map(q=>[q.label,q.answered,pct(q.answered,count)])));
+  }
   parts.push(heading('Control de la base'),
     table([1860,1700,1700,2000,2100],['Recibidas','Pruebas','Repetidas','Fuera del filtro','Consideradas'],
       [[base.received,base.excluded,base.duplicates,result.outside,count]]),

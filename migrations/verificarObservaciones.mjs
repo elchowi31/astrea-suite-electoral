@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {googleFederatedFirestoreToken,readGoogleFederationEnvironment} from '../src/server/googleFederation.ts';
 import {decodeFields} from '../src/server/requestAgent.ts';
-import {surveySample} from '../src/lib/surveys.ts';
+import {analyzeSurvey, prepareSurvey, ALL_SEGMENTS} from '../src/lib/surveyAnalytics.ts';
 
 const env=process.env;
 let stage='configuración';
@@ -28,7 +28,7 @@ async function validate(){
   if(orgs.length!==1)throw Error();
   const tenantId=orgs[0].id;
   stage='encuesta';
-  const surveys=await read('encuestas',['tenantId','definition.questions','excludedIds'],{tenantId},16);
+  const surveys=await read('encuestas',['tenantId','definition.questions','definition.sections','excludedIds'],{tenantId},16);
   if(surveys.length!==1||surveys[0].tenantId!==tenantId)throw Error();
   const survey=surveys[0];
 
@@ -38,19 +38,20 @@ async function validate(){
   if(!names.includes('q08_general')||!names.includes('q14_continuidad')||!names.includes(field)){
     console.info('CONTEO28 revisar-definicion',names.length,names.includes('q08_general'),names.includes('q14_continuidad'),names.includes(field));return;
   }
-  const raw=await read('respuestas_encuesta',['externalId','submittedAt','householdKey','answers.'+field,'answers.q14_continuidad'],{tenantId,surveyId:survey.id},2000);
+  const raw=await read('respuestas_encuesta',['externalId','excluded','submittedAt','householdKey','answers.'+field,'answers.q14_continuidad'],{tenantId,surveyId:survey.id},2000);
   const rows=raw.map(r=>({...r,answers:r.answers||{},source:'kobo'}));
-  const {kept}=surveySample(rows,survey.excludedIds||[]);
-  if(kept.length<10)throw Error();
   stage='conteo';
-  const normalized=kept.map(r=>String(r.answers[field]||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim());
-  const n=pat=>normalized.filter(s=>pat.test(s)).length;
-  // Solo cantidades globales. Nunca imprimir respuestas, texto, claves, lugares ni datos de personas.
-  console.info('CONTEO28',JSON.stringify({universo:rows.length,unicas:kept.length,campos:names.length,
-    enBlanco:n(/^$/),soloSi:n(/^si$/),soloNo:n(/^no$/),mencion:n(/\bvot/),afirma:n(/\bsi (?:le |se |lo |la |volveria a )?votaria\b/),
-    niega:n(/\bno (?:le |se |lo |la |volveria a )?votaria\b/),votoSimple:n(/^(si |no )?votaria$/),
-    condicional:n(/\bvotaria\b/),disposicion:n(/\b(dispuest[oa]|decidid[oa]) a votar\b/),duda:n(/\b(no se|indecis[oa]|tal vez|de pronto|no sabe|depende|quizas|posiblemente)\b/),
-    votariaSi:n(/\bvotaria si$/),votariaNo:n(/\bvotaria no$/),variacion:n(/\bbotaria\b/),continuidad:kept.filter(r=>r.answers.q14_continuidad==='si').length}));
+  const base=prepareSurvey(survey.definition,rows,survey.excludedIds||[]);
+  const {vote,coverage,indicators}=analyzeSurvey(base,ALL_SEGMENTS);
+  const q14=indicators.find(i=>i.name==='q14_continuidad');
+  if(!vote||vote.total<10||vote.total!==base.kept.length||
+    vote.rows.reduce((a,r)=>a+r.count,0)!==vote.total||!q14)throw Error();
+  // Solo cantidades globales, nunca respuestas, claves, ubicaciones ni datos de personas.
+  console.info('CONTEO28 validado',JSON.stringify({received:raw.length,unicas:vote.total,
+    duplicadas:base.duplicates,excluidas:base.excluded,...Object.fromEntries(vote.rows.map(r=>[r.key,r.count])),
+    explicit:vote.explicit,campos:coverage.length,reservados:coverage.filter(c=>c.answered===null).length,
+    conTexto:coverage.find(c=>c.name===field)?.answered,
+    continuidad:q14.count,baseContinuidad:q14.choice.answered}));
 }
 if(env.VERCEL_ENV==='production' && env.VERCEL_GIT_COMMIT_REF==='main' &&
    env.VERCEL_GIT_REPO_OWNER==='elchowi31' && env.VERCEL_GIT_REPO_SLUG==='astrea-suite-electoral' && Date.now()<Date.parse('2026-12-29T03:00:00Z')){

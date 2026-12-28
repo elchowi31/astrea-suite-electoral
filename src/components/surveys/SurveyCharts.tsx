@@ -2,6 +2,7 @@ import React, {useMemo, useState} from 'react';
 import {Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis} from 'recharts';
 import {compareGroups, displayLabel, formatNumber as num, percent, positive, ratio, score,
   type Prepared, type Scale, type SurveyAnalysis} from '../../lib/surveyAnalytics';
+import {normalizeKeyText} from '../../lib/surveys';
 
 type AnalysisProps={result:SurveyAnalysis};
 const palette=['#fb7185','#fb923c','#fbbf24','#38bdf8','#34d399'];
@@ -140,17 +141,62 @@ function Explorer({result}:AnalysisProps) {
       <Table name="Frecuencias" columns={['Opción','Frecuencia','Base','Porcentaje']} rows={q.counts.map(c=>[c.label,c.count,q.answered,pct(c.count,q.answered)])}/>
     </>}
     {q.kind==='number'&&<p>{q.answered?'Media = '+num(q.sum)+' ÷ '+q.answered+' = '+num(q.average)+' · Mínimo '+num(q.min)+' · Máximo '+num(q.max):'Sin base'}</p>}
-    {q.kind==='text'&&<p>Solo se cuenta la presencia de una respuesta. Se omite el contenido escrito.</p>}
+    {q.kind==='text'&&(q.name==='observaciones_generales'&&result.vote?.total?
+      <button type="button" className="manager-link" onClick={()=>document.getElementById('survey-vote-summary')?.focus()}>
+        Ver el gráfico global de menciones de voto
+      </button>:<p>Solo se cuenta la presencia de una respuesta. Se omite el contenido escrito.</p>)}
     {q.kind==='date'&&<p>{q.answered?'Período del '+day(q.first)+' al '+day(q.last):'Sin base'}</p>}
   </Panel>;
 }
 
+function FieldCoverage({result:{coverage,count}}:AnalysisProps){
+  const [query,setQuery]=useState('');
+  const [section,setSection]=useState('');
+  if(!coverage?.length)return null;
+  const sections=[...new Set(coverage.map(item=>item.section).filter(Boolean))];
+  const terms=normalizeKeyText(query).split(' ').filter(Boolean);
+  const visible=coverage.filter(row=>{
+    if(section&&row.section!==section)return false;
+    const text=normalizeKeyText([row.name,row.label,row.section].join(' '));
+    return terms.every(term=>text.includes(term));
+  });
+  return <section className="manager-panel survey-coverage" aria-labelledby="survey-coverage-title">
+    <div className="survey-line">
+      <h2 id="survey-coverage-title">Cobertura de todos los campos</h2>
+      <span role="status">{num(visible.length)} de {num(coverage.length)} campos</span>
+    </div>
+    <p>El porcentaje indica cuántas de las {num(count)} encuestas consideradas tienen dato en cada campo. Incluye en la base los saltos del formulario.</p>
+    <div className="survey-fields">
+      <label>Sección<select className="compact-input" value={section} onChange={e=>setSection(e.target.value)}>
+        <option value="">Todas las secciones</option>
+        {sections.map(s=><option key={s} value={s}>{s}</option>)}
+      </select></label>
+      <label>Buscar campo<input type="search" className="compact-input" placeholder="Ej. observaciones" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+    </div>
+    {!visible.length?<p role="status">No hay campos que coincidan con esta búsqueda.</p>:
+      <div className="survey-coverage-scroll" role="region" aria-label="Tabla de cobertura por campo" tabIndex={0}>
+        <table aria-label="Campos del formulario y proporción con dato">
+          <thead><tr><th scope="col">Campo y sección</th><th scope="col">Con dato</th><th scope="col">Cobertura</th></tr></thead>
+          <tbody>{visible.map(item=><tr key={item.name}>
+            <th scope="row">{item.label}{item.section&&<small>{item.section}</small>}</th>
+            {item.answered===null?<td colSpan={2}>Reservado</td>:<>
+              <td>{num(item.answered)}</td>
+              <td><div className="survey-coverage-share"><span aria-hidden="true"><span style={{width:cssWidth(item.answered,count)}}/></span>
+                {pct(item.answered,count)}</div></td>
+            </>}
+          </tr>)}</tbody>
+        </table>
+      </div>}
+    {coverage.some(row=>row.answered===null)&&<p>Los campos reservados no se importan. Su cobertura se desconoce.</p>}
+  </section>;
+}
+
 export function SurveyCharts({base,result}:AnalysisProps & {base:Prepared}){
-  return <div className="survey-grid">
+  return <><div className="survey-grid">
     {result.overall&&<Ratings ratings={result.ratings} overall={result.overall}/>}
     <Comparison base={base} result={result}/>
     <Timeline result={result}/>
     {!!result.population.rows.length&&<Population result={result}/>}
     <Explorer result={result}/>
-  </div>;
+  </div><FieldCoverage result={result}/></>;
 }
