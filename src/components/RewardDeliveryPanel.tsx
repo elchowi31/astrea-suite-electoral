@@ -19,7 +19,7 @@ export function deliveryMarkers(points:TerritoryPoint[],selectedId:string){
 }
 
 export function DeliveryMarkerGuide(){
- return <p className="text-xs text-slate-300">Cada número cuenta las inscripciones con la misma latitud y longitud. Si cambia una coordenada, verá otro marcador, incluso en la misma casa.</p>;
+ return <p className="text-xs text-slate-300">Un punto sin número indica una inscripción. Desde dos inscripciones con la misma latitud y longitud, el punto muestra la cantidad.</p>;
 }
 
 export function DeliveryLocationPager({points,point,onSelect}:{points:TerritoryPoint[];point:TerritoryPoint;onSelect:(item:TerritoryPoint)=>void}){
@@ -58,9 +58,9 @@ export function RewardDeliveryPanel({entries,markers}:{key?:React.Key;entries:Re
    <MapStyleButtons view={view} onChange={setView}/>
    <Suspense fallback={<p role="status">Cargando mapa de entregas…</p>}>
     {view==='google'
-      ?<GoogleMap points={places.markers} markerLabels={places.labels} center={point||points[0]} onSelectPoint={selectPoint}
+      ?<GoogleMap points={places.markers} markerCounts={places.labels} center={point||points[0]} onSelectPoint={selectPoint}
          onPickLocation={()=>{}} route={[]} pickedLocation={null} fitCoordinates={points}/>
-      :<DeliveryMap points={places.markers} markerLabels={places.labels} center={point||points[0]} selectedId={selectedId} onSelectPoint={selectPoint}
+      :<DeliveryMap points={places.markers} markerCounts={places.labels} center={point||points[0]} selectedId={selectedId} onSelectPoint={selectPoint}
          fitCoordinates={points} fitLabel="Ver todas las entregas" layer={view} compact/>}
    </Suspense>
    {selected&&point&&<div className="space-y-2 rounded-lg bg-slate-950 p-3">

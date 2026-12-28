@@ -233,7 +233,7 @@ export function SurveyMapPanel({layer, onSelect, onFit, onLoad, tenants = []}: P
           : !layer.report.gps ? 'El formulario aún no tiene un campo GPS.'
           : !layer.report.summary.received ? 'Aún no hay envíos de Kobo. El mapa se actualizará al llegar la primera visita con GPS.'
           : 'Aún no hay visitas de campo con ubicación GPS válida.'}</p>
-        <p>Cada número cuenta visitas con el mismo GPS. Para proteger las viviendas, el mapa muestra los marcadores alrededor del centro de cada zona de 1,1 km por lado.</p>
+        <p>Un punto sin número indica una visita. Si dos o más visitas comparten el mismo GPS, aparece la cantidad. Para proteger las viviendas, se muestra el centro de cada zona de 1,1 km por lado.</p>
         {layer.coverage.unverified>0&&<p className="text-amber-200">{layer.coverage.unverified} sin GPS original verificable. Se muestran por separado.</p>}
       </>}
       <div className="flex flex-wrap gap-2">
@@ -252,7 +252,7 @@ export function SurveyMapPanel({layer, onSelect, onFit, onLoad, tenants = []}: P
         <p className={layer.cached ? 'text-amber-200' : 'text-emerald-300'}>{layer.cached ? 'Datos guardados en el dispositivo. Esperando confirmación del servidor.' : 'Conectado a Astrea · Actualización automática'}</p>
         {layer.lastKobo !== undefined && <p>Última carga de Kobo · {new Date(layer.lastKobo).toLocaleString('es-CO',{timeZone:'America/Bogota',dateStyle:'medium',timeStyle:'short'})}</p>}
         <p><strong className="text-rose-200">{located.points.length} {located.points.length===1?'envío':'envíos'} con GPS</strong> · {layer.places.markers.length} {layer.places.markers.length===1?'marcador':'marcadores'} · {located.missing} sin ubicación · {located.outside} fuera del filtro</p>
-        <p className="text-slate-300">El número cuenta envíos con el mismo GPS. Las líneas separan marcadores cercanos. Toque un número para ver sus fichas.</p>
+        <p className="text-slate-300">Un punto sin número indica un envío. Si dos o más envíos comparten el mismo GPS, aparece la cantidad. Toque el punto para ver las fichas.</p>
         {layer.gps.checking?<p role="status">Comparando coordenadas con Kobo…</p>:layer.gps.unverified>0&&<p className="text-amber-200">
           {layer.gps.unverified} sin GPS original verificable. Se muestran por separado.
         </p>}

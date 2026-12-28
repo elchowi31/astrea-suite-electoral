@@ -6,18 +6,18 @@ import 'leaflet/dist/leaflet.css';
 import { Crosshair, Expand, RotateCcw } from 'lucide-react';
 import { ASTREA_CENTER, type Coordinate, type TerritoryPoint } from '../lib/territorialMaps';
 import type { GeographicLayer } from '../lib/geographicImport';
-import { badgeStyle, markerColor, markerDimensions } from '../lib/markerLayout';
+import { badgeStyle, markerColor, markerDimensions, markerText } from '../lib/markerLayout';
 
 export type BaseLayer = 'satellite' | 'streets';
 interface SatelliteRadarCanvasProps {
   center?: Coordinate; closeUp?: Coordinate; fitScope?: string; points?: TerritoryPoint[]; selectedId?: string;
   layer?: BaseLayer; route?: Coordinate[]; pickedLocation?: Coordinate | null;
   onSelectPoint?: (point: TerritoryPoint) => void; onPickLocation?: (point: Coordinate) => void;
-  compact?: boolean; fill?:boolean; geographicLayers?: GeographicLayer[]; fitCoordinates?: Coordinate[]; fitLabel?:string; markerLabels?: Record<string, string>;
+  compact?: boolean; fill?:boolean; geographicLayers?: GeographicLayer[]; fitCoordinates?: Coordinate[]; fitLabel?:string; markerLabels?: Record<string, string>; markerCounts?: Record<string, string>;
   onSelectFeature?:(layerId:string,featureId:string)=>void;
 }
 export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ center = ASTREA_CENTER, closeUp, fitScope, points = [], selectedId,
-  layer = 'satellite', route = [], pickedLocation, onSelectPoint, onPickLocation, compact = false, fill=false, geographicLayers = [], fitCoordinates, fitLabel, markerLabels = {},onSelectFeature }) => {
+  layer = 'satellite', route = [], pickedLocation, onSelectPoint, onPickLocation, compact = false, fill=false, geographicLayers = [], fitCoordinates, fitLabel, markerLabels, markerCounts, onSelectFeature }) => {
   const container = useRef<HTMLDivElement>(null); const map = useRef<L.Map | null>(null);
   const callbacks = useRef({ onSelectPoint, onPickLocation }); callbacks.current = { onSelectPoint, onPickLocation };
   const featureCallback=useRef(onSelectFeature);featureCallback.current=onSelectFeature;
@@ -69,7 +69,7 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
     const instance = map.current; if (!instance) return;
     const markers = L.layerGroup().addTo(instance);
     for (const point of points) {
-      const badge = markerLabels[point.id] || '';
+      const badge = markerText(markerCounts?.[point.id], markerLabels?.[point.id]) ?? '';
       const {size, radius} = markerDimensions(badge);
       const marker = document.createElement('span');
       Object.assign(marker.style,badgeStyle(badge,markerColor(point),point.id === selectedId));
@@ -89,7 +89,7 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
       }
     }
     return () => { instance.removeLayer(markers); };
-  }, [points, selectedId, markerLabels]);
+  }, [points, selectedId, markerLabels, markerCounts]);
   useEffect(() => {
     const instance = map.current; if (!instance) return;
     const group = L.layerGroup().addTo(instance);

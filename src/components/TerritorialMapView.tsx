@@ -127,7 +127,7 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
     <button type="button" className={button+' min-h-11'} disabled={currentIndex===samePoint.length-1} onClick={()=>selectPoint(samePoint[currentIndex+1])}>Siguiente</button>
   </div>:null;
   const mapPoints=businessPlaces?businessPlaces.markers:surveying?places.markers:rewards.places.markers;
-  const labels=businessPlaces?businessPlaces.labels:surveying?places.labels:rewards.places.labels;
+  const counts=businessPlaces?businessPlaces.labels:surveying?places.labels:rewards.places.labels;
   const mapLayers=businessMode?displayLayers:EMPTY_LAYERS;
   const showRoute=businessMode && type!=='import' && !!route;
   const surveyPoint=surveying ? surveyLayer.points.find(point=>point.id===surveyPointId) : undefined;
@@ -332,8 +332,8 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
     <main className="relative flex min-h-0 flex-1 flex-col md:flex-row-reverse">
       <div ref={mapPanel} tabIndex={-1} aria-label="Mapa territorial" className="flex min-h-0 min-w-0 flex-1 flex-col focus:outline-none">
         <div className="relative min-h-0 flex-1">
-        {view==='google'?<GoogleTerritorialMap fill center={center} fitScope={fitScope} closeUp={focus?.close?focus:undefined} points={mapPoints} markerLabels={labels} route={showRoute?route.geometry:EMPTY_GEOMETRY} geographicLayers={mapLayers} fitCoordinates={fitCoordinates} pickedLocation={surveying?surveyPicked:businessMode?picked:null} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>
-          :<SatelliteRadarCanvas fill center={center} fitScope={fitScope} closeUp={focus?.close?focus:undefined} points={mapPoints} markerLabels={labels} selectedId={selectedId||surveyPointId||rewards.point?.id} layer={view} route={showRoute?route.geometry:EMPTY_GEOMETRY} geographicLayers={mapLayers} fitLabel="Ajustar ubicaciones" fitCoordinates={fitCoordinates} pickedLocation={surveying?surveyPicked:businessMode?picked:null} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>}
+        {view==='google'?<GoogleTerritorialMap fill center={center} fitScope={fitScope} closeUp={focus?.close?focus:undefined} points={mapPoints} markerCounts={counts} route={showRoute?route.geometry:EMPTY_GEOMETRY} geographicLayers={mapLayers} fitCoordinates={fitCoordinates} pickedLocation={surveying?surveyPicked:businessMode?picked:null} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>
+          :<SatelliteRadarCanvas fill center={center} fitScope={fitScope} closeUp={focus?.close?focus:undefined} points={mapPoints} markerCounts={counts} selectedId={selectedId||surveyPointId||rewards.point?.id} layer={view} route={showRoute?route.geometry:EMPTY_GEOMETRY} geographicLayers={mapLayers} fitLabel="Ajustar ubicaciones" fitCoordinates={fitCoordinates} pickedLocation={surveying?surveyPicked:businessMode?picked:null} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>}
         </div>
         <div className="shrink-0 border-t border-slate-700 bg-slate-950 px-3 py-1.5 text-[11px]">
           {surveying && <p className="font-semibold break-words text-rose-200" role="status">
