@@ -1,3 +1,5 @@
+import {visibleLivePositions} from '../lib/livePosition';
+import {MapCloseUp} from './MapCloseUp';
 import {LeaderLocationDialog} from './LeaderLocationDialog';
 import {PageReportMenu,usePageReport,type PageReport} from './PageReports';
 import {CHANNELS} from '../lib/surveyAnalytics';
@@ -52,8 +54,10 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
   const shownLayers=useMemo(()=>[...geographicLayers,...previewLayers].filter(layer=>!hiddenLayers.has(layer.importId)),[geographicLayers,previewLayers,hiddenLayers]);
   const tracking=useRouteTracking(), live=useTeamPositions(currentUser,tenantId,!readOnly);
   const administrator=isTrackingAdministrator(currentUser)&&!readOnly;
-  const teams=useMemo(()=>teamLocations({viewer:administrator?currentUser:null,tenantId,leaders:scopedLeaders,vehicles:scopedVehicles,members,positions:live.positions,routes:tracking.routes,now:live.now}),[administrator,currentUser,tenantId,scopedLeaders,scopedVehicles,members,live.positions,tracking.routes,live.now]);
-  const teamRows=useMemo(()=>mapTeams({viewer:currentUser,tenantId,leaders:scopedLeaders,members,positions:live.positions,teams,now:live.now}),[currentUser,tenantId,scopedLeaders,members,live.positions,teams,live.now]);
+  const livePositions=useMemo(()=>visibleLivePositions(tenantId,tracking.routes,live.positions,live.now),[tenantId,tracking.routes,live.positions,live.now]);
+  const teamMembers=useMemo(()=>currentUser.tenantId===tenantId?[currentUser,...members.filter(u=>u.uid!==currentUser.uid)]:members,[currentUser,members,tenantId]);
+  const teams=useMemo(()=>teamLocations({viewer:administrator?currentUser:null,tenantId,leaders:scopedLeaders,vehicles:scopedVehicles,members:teamMembers,positions:livePositions,routes:tracking.routes,now:live.now}),[administrator,currentUser,tenantId,scopedLeaders,scopedVehicles,teamMembers,livePositions,tracking.routes,live.now]);
+  const teamRows=useMemo(()=>mapTeams({viewer:currentUser,tenantId,leaders:scopedLeaders,members:teamMembers,positions:livePositions,teams,now:live.now}),[currentUser,tenantId,scopedLeaders,teamMembers,livePositions,teams,live.now]);
   const points = useMemo(() => [...(administrator?teamRows.flatMap(row=>row.point?[row.point]:[]):territoryPoints(scopedLeaders, scopedVehicles)),...importedPoints(shownLayers)], [administrator,teamRows,scopedLeaders, scopedVehicles,shownLayers]);
   const surveysAvailable=operatesSurveys(currentUser.role);
   const drawsAvailable=canMapDraws(currentUser,readOnly);
@@ -83,7 +87,7 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
     ?scopedLeaders.find(row=>row.id===editingLeader&&row.tenantId===tenantId):undefined;
   const [selectedId, setSelectedId] = useState(''); const [picked, setPicked] = useState<Coordinate | null>(null);
   const [pickedSource, setPickedSource] = useState<'GPS' | 'Mapa'>('Mapa');
-  const [focus, setFocus] = useState<Coordinate | null>(null); const [recordId, setRecordId] = useState('');
+  const [focus, setFocus] = useState<(Coordinate & {close?:boolean}) | null>(null); const [recordId, setRecordId] = useState('');
   const [busy, setBusy] = useState(false); const [message, setMessage] = useState('');
   const mounted = useRef(true);
   const gpsRequest=useRef(0);
@@ -130,18 +134,17 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
   const selectedLayer=mapLayers.find(layer=>layer.id===featureRef?.layerId),selectedFeature=selectedLayer?.features.find(feature=>feature.id===featureRef?.featureId);
   const center = focus || ASTREA_CENTER;
   const [fitRevision,refit]=React.useReducer((value:number)=>value+1,0);
-  useEffect(()=>{
-    const panel=mapPanel.current;
-    if(!panel)return;
-    const observer=new ResizeObserver(()=>refit());
-    observer.observe(panel);
-    return ()=>observer.disconnect();
-  },[]);
   const clearSelection=()=>{
     gpsRequest.current++;
     setSurveyPointId('');setSurveyPlacing(false);setSurveyPicked(null);setPendingSurvey('');
     rewards.select('');setSelectedId('');setFeatureRef(null);setPicked(null);setPlacing(false);
     setFocus(null);setMapSelection(null);setRecordId('');setMessage('');
+  };
+  const closeUp=(point:Coordinate)=>{
+    setSurveyPointId('');setSurveyPlacing(false);setSurveyPicked(null);setPendingSurvey('');
+    rewards.select('');setSelectedId('');setFeatureRef(null);setDrawer(null);
+    setFocus({latitude:point.latitude,longitude:point.longitude,close:true});
+    revealMap();
   };
   const fitActive=()=>{clearSelection();refit();setDrawer(null);revealMap();};
   const openPanel=(next:Drawer)=>{
@@ -168,6 +171,10 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
   const activeBounds=surveying?(surveyLayer.paving?surveyLayer.coverage.bounds:surveyLayer.places.markers):mode==='draws'?rewards.places.markers:
     mapSelection?.coordinates || (showRoute?route.geometry:resourceBounds);
   const pauseFit=surveying?!!surveyPoint||surveyPlacing:mode==='draws'?!!rewards.point:!!(selectedId||featureRef||picked||placing);
+  // Un cambio de filtros o un encuadre solicitado se distingue de una actualización en vivo.
+  const fitScope=JSON.stringify([visibleTenantId,mode,fitRevision,surveying?
+    [surveyLayer.surveyId,surveyLayer.locationField,surveyLayer.filters]:mode==='draws'?
+    [rewards.draw?.id,rewards.filter]:[type,municipality,zone,search,businessFilters,candidate,leader,source,[...hiddenLayers],mapSelection?.label]]);
   const fitCoordinates=useMemo(()=>pauseFit?undefined:[...activeBounds],[pauseFit,activeBounds,fitRevision]);
   useEffect(()=>{
     if(!pendingSurvey)return;
@@ -325,12 +332,12 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
     <main className="relative flex min-h-0 flex-1 flex-col md:flex-row-reverse">
       <div ref={mapPanel} tabIndex={-1} aria-label="Mapa territorial" className="flex min-h-0 min-w-0 flex-1 flex-col focus:outline-none">
         <div className="relative min-h-0 flex-1">
-        {view==='google'?<GoogleTerritorialMap fill center={center} points={mapPoints} markerLabels={labels} route={showRoute?route.geometry:EMPTY_GEOMETRY} geographicLayers={mapLayers} fitCoordinates={fitCoordinates} pickedLocation={surveying?surveyPicked:businessMode?picked:null} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>
-          :<SatelliteRadarCanvas fill center={center} points={mapPoints} markerLabels={labels} selectedId={selectedId||surveyPointId||rewards.point?.id} layer={view} route={showRoute?route.geometry:EMPTY_GEOMETRY} geographicLayers={mapLayers} fitLabel="Ajustar ubicaciones" fitCoordinates={fitCoordinates} pickedLocation={surveying?surveyPicked:businessMode?picked:null} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>}
+        {view==='google'?<GoogleTerritorialMap fill center={center} fitScope={fitScope} closeUp={focus?.close?focus:undefined} points={mapPoints} markerLabels={labels} route={showRoute?route.geometry:EMPTY_GEOMETRY} geographicLayers={mapLayers} fitCoordinates={fitCoordinates} pickedLocation={surveying?surveyPicked:businessMode?picked:null} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>
+          :<SatelliteRadarCanvas fill center={center} fitScope={fitScope} closeUp={focus?.close?focus:undefined} points={mapPoints} markerLabels={labels} selectedId={selectedId||surveyPointId||rewards.point?.id} layer={view} route={showRoute?route.geometry:EMPTY_GEOMETRY} geographicLayers={mapLayers} fitLabel="Ajustar ubicaciones" fitCoordinates={fitCoordinates} pickedLocation={surveying?surveyPicked:businessMode?picked:null} onSelectPoint={selectPoint} onPickLocation={pickLocation} onSelectFeature={selectFeature}/>}
         </div>
         <div className="shrink-0 border-t border-slate-700 bg-slate-950 px-3 py-1.5 text-[11px]">
           {surveying && <p className="font-semibold break-words text-rose-200" role="status">
-            ● {surveyLayer.pavingAvailable&&surveyLayer.paving?PAVING_MAP_TITLE:surveyLayer.survey?.title||'Encuestas'} · {surveyLayer.error?'No se pudieron cargar todos los envíos':!surveyLayer.enabled?'Datos de prueba':surveyLayer.loading?'Cargando…':
+            ● {surveyLayer.paving?'Zona aproximada':'Ubicaciones aproximadas'} · {surveyLayer.pavingAvailable&&surveyLayer.paving?PAVING_MAP_TITLE:surveyLayer.survey?.title||'Encuestas'} · {surveyLayer.error?'No se pudieron cargar todos los envíos':!surveyLayer.enabled?'Datos de prueba':surveyLayer.loading?'Cargando…':
               surveyLayer.paving ? surveyLayer.coverage.count ? <>{surveyLayer.coverage.count} {surveyLayer.coverage.count===1?'visita':'visitas'} con GPS · {places.markers.length} {places.markers.length===1?'marcador':'marcadores'} · {surveyLayer.coverage.zones} {surveyLayer.coverage.zones===1?'zona':'zonas'}</> : 'Sin visitas con GPS' :
               <>{surveyLayer.points.length} {surveyLayer.points.length === 1 ? 'envío' : 'envíos'} en {places.markers.length} {places.markers.length === 1 ? 'marcador' : 'marcadores'}{surveyLayer.gps.checking?' · Comparando GPS…':surveyLayer.gps.unverified?' · '+surveyLayer.gps.unverified+' sin verificar':''}</>}
           </p>}
@@ -413,15 +420,16 @@ export const TerritorialMapView: React.FC<Props> = ({ candidates=[],tenants=[],i
           </>}
         </div>
       </aside>
-      {mode==='draws'&&<RewardMapCard layer={rewards} onSelect={selectPoint}/>}
-      {selectedFeature&&selectedLayer&&<div className="absolute bottom-3 right-3 top-20 z-[1200] w-[min(420px,calc(100%-24px))]">{pager}<div className={pager?'h-[calc(100%-56px)] mt-1':'h-full'}><GeographicFeatureCard key={selectedLayer.id+'-'+selectedFeature.id} layer={selectedLayer} feature={selectedFeature} readOnly={readOnly||previewLayers.some(layer=>layer.id===selectedLayer.id)||!canEditElectoralData(currentUser.role)} onClose={()=>{setFeatureRef(null);setSelectedId('');}}/></div></div>}
+      {mode==='draws'&&<RewardMapCard layer={rewards} onCloseUp={rewards.point?()=>closeUp(rewards.point!):undefined} onSelect={selectPoint}/>}
+      {selectedFeature&&selectedLayer&&<div className="absolute bottom-3 right-3 top-20 z-[1200] w-[min(420px,calc(100%-24px))]">{pager}<div className={pager?'h-[calc(100%-56px)] mt-1':'h-full'}><GeographicFeatureCard key={selectedLayer.id+'-'+selectedFeature.id} layer={selectedLayer} feature={selectedFeature} onCloseUp={selected?()=>closeUp(selected):undefined} readOnly={readOnly||previewLayers.some(layer=>layer.id===selectedLayer.id)||!canEditElectoralData(currentUser.role)} onClose={()=>{setFeatureRef(null);setSelectedId('');}}/></div></div>}
       {surveyPoint&&surveyLayer.paving&&<article aria-label="Cobertura de la zona" className="absolute bottom-3 right-3 z-[1200] w-[min(340px,calc(100%-24px))] rounded-xl border border-cyan-700 bg-slate-900 p-3 text-sm shadow-xl">
-        <button type="button" className="float-right flex h-11 w-11 items-center justify-center rounded-lg hover:bg-slate-800" aria-label="Cerrar cobertura de la zona" onClick={clearSelection}><X size={18}/></button>
+        <button type="button" className="float-right flex h-11 w-11 items-center justify-center rounded-lg hover:bg-slate-800" aria-label="Cerrar cobertura de la zona" onClick={()=>setSurveyPointId('')}><X size={18}/></button>
         <h3 className="font-semibold text-cyan-200">{surveyPoint.name}</h3>
         <p className="mt-1 text-xs">{surveyPoint.subtitle}. La posición se muestra alrededor del centro de la zona.</p>
+        <div className="mt-2"><MapCloseUp onClick={()=>closeUp(surveyPoint)}/></div>
       </article>}
-      {surveyPoint&&!surveyLayer.paving&&!selectedFeature&&<div className="absolute bottom-3 right-3 top-20 z-[1200] w-[min(420px,calc(100%-24px))]"><SurveySubmissionCard layer={surveyLayer} point={surveyPoint} onSelect={selectPoint} onClose={()=>{setSurveyPointId('');setSurveyPlacing(false);setSurveyPicked(null);}} placing={surveyPlacing} picked={surveyPicked} onPlacing={active=>{setSurveyPlacing(active);setSurveyPicked(null);if(active)setPlacing(false);}}/></div>}
-      {selected&&selected.type!=='import'&&!drawer&&<article aria-label="Ficha del equipo" className="absolute bottom-12 right-3 z-[1100] w-[min(360px,calc(100%-24px))] rounded-xl border border-slate-600 bg-slate-900 p-4 shadow-2xl"><button aria-label="Cerrar ficha de equipo" className="float-right p-1" onClick={()=>setSelectedId('')}><X size={18}/></button><h3 className="pr-6 font-bold">{selected.name}</h3>{pager}<p className="mt-1 text-xs text-slate-400">{selected.subtitle} · {selected.municipality}</p><p className="mt-2 text-sm text-cyan-200">{selected.status}</p>{selected.capturedAt&&<p className="mt-1 text-xs">Última actualización: {new Date(selected.capturedAt).toLocaleString('es-CO')}</p>}<div className="mt-3 flex gap-2"><button className={button} onClick={()=>{addStop(selected,selected.name);setDrawer('tools');}}>Añadir a ruta</button><a className={button} href={googleLocationUrl(selected)} target="_blank" rel="noreferrer">Google Maps</a></div></article>}
+      {surveyPoint&&!surveyLayer.paving&&!selectedFeature&&<div className="absolute bottom-3 right-3 top-20 z-[1200] w-[min(420px,calc(100%-24px))]"><SurveySubmissionCard layer={surveyLayer} point={surveyPoint} onCloseUp={()=>closeUp(surveyPoint)} onSelect={selectPoint} onClose={()=>{setSurveyPointId('');setSurveyPlacing(false);setSurveyPicked(null);}} placing={surveyPlacing} picked={surveyPicked} onPlacing={active=>{setSurveyPlacing(active);setSurveyPicked(null);if(active)setPlacing(false);}}/></div>}
+      {selected&&selected.type!=='import'&&!drawer&&<article aria-label="Ficha del equipo" className="absolute bottom-12 right-3 z-[1100] w-[min(360px,calc(100%-24px))] rounded-xl border border-slate-600 bg-slate-900 p-4 shadow-2xl"><button aria-label="Cerrar ficha de equipo" className="float-right p-1" onClick={()=>setSelectedId('')}><X size={18}/></button><h3 className="pr-6 font-bold">{selected.name}</h3>{pager}<p className="mt-1 text-xs text-slate-400">{selected.subtitle} · {selected.municipality}</p><p className="mt-2 text-sm text-cyan-200">{selected.status}</p>{selected.capturedAt&&<p className="mt-1 text-xs">Última actualización: {new Date(selected.capturedAt).toLocaleString('es-CO')}</p>}<div className="mt-3 flex flex-wrap gap-2"><MapCloseUp onClick={()=>closeUp(selected)}/><button className={button} onClick={()=>{addStop(selected,selected.name);setDrawer('tools');}}>Añadir a ruta</button><a className={button} href={googleLocationUrl(selected)} target="_blank" rel="noreferrer">Google Maps</a></div></article>}
       {placing&&<div className="absolute left-1/2 top-3 z-[1050] flex max-w-[70%] -translate-x-1/2 items-center gap-2 rounded-xl bg-amber-950 p-3 text-xs text-amber-100">Toque el mapa para elegir una ubicación.<button className="underline" onClick={()=>setPlacing(false)}>Terminar</button></div>}
       {message&&<div role="status" className="absolute bottom-12 left-3 z-[1300] flex max-w-[calc(100%-24px)] items-center gap-3 rounded-xl border border-cyan-700 bg-slate-950 p-3 text-xs text-cyan-100">{message}<button aria-label="Cerrar mensaje" onClick={()=>setMessage('')}><X size={16}/></button></div>}
       {leaderToLocate&&<LeaderLocationDialog key={tenantId+leaderToLocate.id} tenantId={tenantId} leader={leaderToLocate}

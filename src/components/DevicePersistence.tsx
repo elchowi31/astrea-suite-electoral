@@ -23,9 +23,9 @@ const deniedHelp = native ? 'Permita la ubicación precisa en Ajustes › Apps �
  */
 export function DevicePersistenceBoundary({ children }: { children: React.ReactNode }) {
   const [choice,setChoice] = useState(deviceChoice); const [busy,setBusy] = useState(false); const [error,setError] = useState('');
-  const [gpsStep,setGpsStep] = useState(()=>!!deviceChoice()&&trackingConsentNeeded(readSeed())); const [reloadAfter,setReloadAfter] = useState(false); const [gpsNote,setGpsNote] = useState('');
+  const [gpsStep,setGpsStep] = useState(()=>!!deviceChoice()?.enabled&&trackingConsentNeeded(readSeed())); const [reloadAfter,setReloadAfter] = useState(false); const [gpsNote,setGpsNote] = useState('');
   useEffect(() => { if (choice) void setPersistence(auth,choice.enabled ? savedSession : browserSessionPersistence).catch(() => {}); void registerOfflineApp().catch(() => {}); },[choice]);
-  useEffect(() => { if (!deviceChoice()) return; ensureSeed(); void gpsPermission().then(state => {
+  useEffect(() => { if (!deviceChoice()?.enabled) return; ensureSeed(); void gpsPermission().then(state => {
     if (state !== 'unknown' && state !== 'prompt') updateSeed({ gps:state,gpsCheckedAt:new Date().toISOString() });
     if (trackingConsentNeeded(readSeed()) || gpsOnboardingNeeded(readSeed(),state) || (native && nativeTrackingOnboardingNeeded(readSeed()))) setGpsStep(true);
   }).catch(() => {}); },[]);
@@ -35,7 +35,7 @@ export function DevicePersistenceBoundary({ children }: { children: React.ReactN
   }),[]);
   const finish = () => { setGpsStep(false); if (reloadAfter) window.location.reload(); };
   return <>{choice&&!gpsStep&&children}{!choice && <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/90 p-4" role="dialog" aria-modal="true" aria-labelledby="device-consent-title">
-    <section className="w-full max-w-lg space-y-4 rounded-2xl border border-cyan-700 bg-slate-900 p-6 text-slate-200">
+    <section className="max-h-[90dvh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-cyan-700 bg-slate-900 p-6 text-slate-200">
       <p className="text-xs font-semibold uppercase tracking-wider text-cyan-300">Configurar este dispositivo · paso 1 de 2</p>
       <h2 id="device-consent-title" className="text-xl font-bold text-white">Guardar Astrea en este dispositivo</h2>
       <p className="text-sm">Permita conservar su sesión, los datos consultados y las posiciones GPS pendientes para continuar después y sincronizar cuando vuelva la conexión. Elija esta opción en su propio celular.</p>
@@ -44,21 +44,22 @@ export function DevicePersistenceBoundary({ children }: { children: React.ReactN
       <div className="flex flex-wrap gap-2">{([[true,'Permitir y guardar'],[false,'Continuar sin guardar']] as const).map(([enabled,label]) => <button key={String(enabled)} className={enabled ? primary : button} disabled={busy} onClick={async () => {
         setBusy(true); setError(''); try {
           const next = await chooseDeviceStorage(enabled); await setPersistence(auth,next.enabled ? savedSession : browserSessionPersistence); ensureSeed();
+          if(!next.enabled){window.location.reload();return;}
           const state = await gpsPermission(); if (state !== 'unknown' && state !== 'prompt') updateSeed({ gps:state,gpsCheckedAt:new Date().toISOString() });
           if (trackingConsentNeeded(readSeed()) || gpsOnboardingNeeded(readSeed(),state) || (native && nativeTrackingOnboardingNeeded(readSeed()))) { setReloadAfter(true); setChoice(next); setGpsStep(true); setBusy(false); } else window.location.reload();
         } catch { setError('No se pudo guardar la elección. Revise si el navegador bloquea el almacenamiento.'); setBusy(false); }
       }}>{label}</button>)}</div>
     </section>
   </div>}{choice && gpsStep && <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/90 p-4" role="dialog" aria-modal="true" aria-labelledby="device-gps-title">
-    <section className="w-full max-w-lg space-y-4 rounded-2xl border border-cyan-700 bg-slate-900 p-6 text-slate-200">
+    <section className="max-h-[90dvh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-cyan-700 bg-slate-900 p-6 text-slate-200">
       <p className="text-xs font-semibold uppercase tracking-wider text-cyan-300">Configurar este dispositivo · paso 2 de 2</p>
-      <h2 id="device-gps-title" className="text-xl font-bold text-white">{native?'Preparar seguimiento automático':'Activar la ubicación GPS'}</h2>
-      <p className="text-sm">{native?'Al aceptar, autoriza a Astrea a detectar y registrar sus desplazamientos con GPS y el sensor de movimiento, también con la pantalla apagada y después de iniciar sesión. Solo se guarda el historial cuando hay traslado real. Únicamente los administradores autorizados pueden ver y gestionar el seguimiento.':'Al aceptar, autoriza a Astrea a compartir su ubicación y registrar sus desplazamientos mientras esta aplicación esté abierta, para coordinar el trabajo y los vehículos. Solo los administradores autorizados pueden consultar y gestionar el seguimiento.'}</p>
-      <p className="text-xs text-slate-400">{native?'Los permisos se solicitan una sola vez. Autorice la ubicación precisa («Mientras se usa la app»); puede bloquear las notificaciones y continuar. Android conserva sus indicadores del servicio activo. Mantenga activada la ubicación del teléfono y configure la batería de Astrea sin restricciones.':'El navegador solicitará ubicación. El seguimiento comienza después de iniciar sesión y necesita mantener Astrea abierta. Puede pausarlo o retirar el permiso.'} El seguimiento es opcional: puede usar los formularios y guardar datos sin autorizar la ubicación.</p>
+      <h2 id="device-gps-title" className="text-xl font-bold text-white">Preparar el GPS del dispositivo</h2>
+      <p className="text-sm">Este permiso es opcional. Para compartir un recorrido deberás iniciar sesión y pulsar «Compartir mi recorrido» en Mi dispositivo. Los administradores de tu organización podrán ver tu posición, incluso en reposo, y el historial de desplazamientos hasta que detengas el seguimiento.</p>
+      <p className="text-xs text-slate-300">{native?'Permite la ubicación precisa mientras usas la app. Durante un recorrido podrás apagar la pantalla. Android mantendrá un aviso silencioso del seguimiento.':'En el navegador mantén esta página abierta y visible durante el recorrido.'} Puedes usar los formularios sin activar el seguimiento.</p>
       {gpsNote && <p role="status" className="text-sm text-amber-300">{gpsNote}</p>}
       <div className="flex flex-wrap gap-2">
-        <button className={primary} disabled={busy} onClick={async () => { setBusy(true); setGpsNote(''); try { if(!localDataEnabled()){await chooseDeviceStorage(true);await setPersistence(auth,savedSession);}const result = native?await prepareNativeTracking():await requestGps();
-          if (result.state === 'granted') { updateSeed({automaticTracking:true,automaticPaused:false,trackingSetupCompleted:true,trackingConsentVersion:1,trackingConsentAt:new Date().toISOString()});window.location.reload(); } else setGpsNote(result.state === 'unsupported' ? 'Este dispositivo no ofrece GPS.' : deniedHelp); } catch (error) { setGpsNote((error as Error).message); } finally { setBusy(false); } }}>{busy ? 'Preparando…' : 'Acepto y autorizo el seguimiento'}</button>
+        <button className={primary} disabled={busy} onClick={async () => { setBusy(true); setGpsNote(''); try { const result = native?await prepareNativeTracking():await requestGps();
+          if (result.state === 'granted') { updateSeed({automaticTracking:false,automaticPaused:true,trackingSetupCompleted:true,trackingOwner:undefined,trackingConsentVersion:undefined,trackingConsentAt:undefined});window.location.reload(); } else setGpsNote(result.state === 'unsupported' ? 'Este dispositivo no ofrece GPS.' : deniedHelp); } catch (error) { setGpsNote((error as Error).message); } finally { setBusy(false); } }}>{busy ? 'Preparando…' : 'Preparar permisos de ubicación'}</button>
         {native&&gpsNote&&<button className={button} onClick={()=>void openAppSettings().catch(error=>setGpsNote(error.message))}>Abrir permisos de Astrea</button>}
         {native&&!gpsNote&&<button className={button} onClick={()=>void openAppSettings().catch(error=>setGpsNote(error.message))}>Configurar batería sin restricciones</button>}
         <button className={button} disabled={busy} onClick={()=>{updateSeed({automaticTracking:false,automaticPaused:true,trackingSetupCompleted:true,trackingConsentAt:undefined,trackingConsentVersion:undefined});finish();}}>Continuar sin seguimiento</button>
@@ -72,7 +73,7 @@ export function DevicePersistencePanel() {
   const [offlineReady,setOfflineReady]=useState('Comprobando preparación sin internet…');
   useEffect(()=>{let active=true;void offlineAppReadiness().then(value=>{if(active)setOfflineReady(value);}).catch(()=>{if(active)setOfflineReady('No se pudo confirmar la preparación sin internet. Vuelva a comprobar con conexión.');});return()=>{active=false;};},[]);
   useEffect(() => { void navigator.storage?.estimate?.().then(setUsage); const refresh=()=>void gpsPermission().then(state=>{setGps(state);setSeed(updateSeed({gps:state}));}).catch(error=>setMessage((error as Error).message));refresh();document.addEventListener('visibilitychange',refresh);return()=>document.removeEventListener('visibilitychange',refresh); },[]);
-  const gpsText = { granted:'autorizado (no se volverá a preguntar)', denied:'bloqueado en el navegador', prompt:'pendiente de autorizar', unsupported:'no disponible en este navegador', unknown:'sin verificar' }[gps];
+  const gpsText = { granted:'autorizado', denied:'bloqueado', prompt:'pendiente de autorizar', unsupported:'no disponible en este navegador', unknown:'sin verificar' }[gps];
   usePageReport(()=>({
     title:'Mi dispositivo',demo:false,
     metrics:[{label:'Datos locales',value:choice?.enabled?'Activados':'Desactivados'},
@@ -90,10 +91,9 @@ export function DevicePersistencePanel() {
     <p className="text-sm">Identificador del dispositivo: <code className="text-cyan-300">{seed.deviceId.slice(0,8)}</code> · registrado {new Date(seed.createdAt).toLocaleDateString('es-CO')} · GPS: <b>{gpsText}</b>{seed.activeRouteId ? ' · hay un recorrido activo en este dispositivo' : ''}.</p>
     {gps === 'denied' && <p className="text-sm text-amber-300">{deniedHelp}</p>}
     {native && <button className={button} onClick={()=>void openAppSettings().catch(error=>setMessage(error.message))}>Revisar permisos y batería</button>}
-    {!seed.automaticTracking && <button className={button} onClick={()=>{updateSeed({automaticTracking:undefined,automaticPaused:undefined,trackingSetupCompleted:false,trackingConsentAt:undefined,trackingConsentVersion:undefined});window.location.reload();}}>Activar seguimiento voluntario</button>}
     {(gps === 'prompt' || gps === 'unknown') && <button className={primary} disabled={busy} onClick={async () => { setBusy(true); try { const result = await requestGps(); setGps(result.state); setSeed(ensureSeed()); } catch (error) { setMessage((error as Error).message); } finally { setBusy(false); } }}>Autorizar GPS en este dispositivo</button>}
     <p className="text-sm">Almacenamiento protegido por el navegador: {choice?.persistent ? 'concedido' : 'no concedido; los datos siguen guardados, pero el navegador puede eliminarlos para liberar espacio'}. {usage?.usage !== undefined && `Espacio usado por este sitio: ${(usage.usage/1048576).toFixed(1)} MB.`}</p>
-    <p className="text-sm text-slate-400">Los datos sincronizados siguen en Firestore. {native?'Los datos pendientes se conservan en esta app. Desinstalarla o borrar sus datos elimina lo que aún no se haya sincronizado. Configure la batería de Astrea sin restricciones para continuar con la pantalla apagada. Puede mantener las notificaciones bloqueadas.':'Los datos locales se conservan en este navegador. Para registrar GPS mantenga Astrea abierta y el seguimiento iniciado; con el navegador cerrado o suspendido no se garantiza la captura.'}</p>
+    <p className="text-sm text-slate-400">Los datos sincronizados siguen en Firestore. {native?'Los datos pendientes se conservan en esta app. Desinstalarla o borrar sus datos elimina lo que aún no se haya sincronizado. Configure la batería de Astrea sin restricciones para continuar con la pantalla apagada. Android mostrará el indicador del servicio activo.':'Los datos locales se conservan en este navegador. Para registrar GPS mantenga Astrea abierta y el seguimiento iniciado; con el navegador cerrado o suspendido no se garantiza la captura.'}</p>
     <div className="flex flex-wrap gap-3"><button className={button} disabled={busy} onClick={async () => { setBusy(true); try { await chooseDeviceStorage(true); await setPersistence(auth,savedSession); window.location.reload(); } catch (error) { setMessage((error as Error).message); setBusy(false); } }}>Activar conservación de datos</button>
     <button className={button} disabled={busy} onClick={async () => { setBusy(true); setMessage(''); try {
       if ((await queuedLocations()).length || (await queuedAutomaticRoutes()).length) throw new Error('Hay recorridos o posiciones GPS pendientes. Sincronícelos desde la cuenta que los registró antes de retirar los datos.');

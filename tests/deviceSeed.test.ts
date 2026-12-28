@@ -98,3 +98,17 @@ test('The interrupted 1.0.3 setup is recoverable while completed, declined and p
 
 // Permission grants alone never replace the explicit tracking decision.
 test('explicit tracking consent is distinct from finishing setup without tracking',async()=>{const {hasTrackingConsent}=await import('../src/lib/deviceSeed');assert.equal(hasTrackingConsent({trackingSetupCompleted:true,automaticTracking:false} as any),false);assert.equal(hasTrackingConsent({trackingConsentVersion:1,trackingConsentAt:'2026-11-16'} as any),true);});
+
+test('Solo comparte en vivo la cuenta, organización y dispositivo que aceptaron expresamente',async()=>{
+  const {canShareTrip}=await import('../src/lib/deviceSeed');
+  const env=environment();
+  const legacy=updateSeed({automaticTracking:true,automaticPaused:false,trackingConsentVersion:1,trackingConsentAt:'2026-12-27T23:00:00Z'},env);
+  assert(!canShareTrip(legacy,'uno','org',legacy.deviceId));
+  const seed=updateSeed({trackingOwner:{version:1,userId:'uno',tenantId:'org',deviceId:legacy.deviceId}},env);
+  assert(canShareTrip(seed,'uno','org',seed.deviceId));
+  assert(!canShareTrip(seed,'dos','org',seed.deviceId));
+  assert(!canShareTrip(seed,'uno','otra',seed.deviceId));
+  assert(!canShareTrip(seed,'uno','org','otro'));
+  assert(!canShareTrip({...seed,automaticPaused:true},'uno','org',seed.deviceId));
+  assert(!canShareTrip({...seed,trackingConsentAt:undefined},'uno','org',seed.deviceId));
+});

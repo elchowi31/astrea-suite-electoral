@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
+import {WorldImageryLayer} from './WorldImageryLayer';
+import {DETAIL_ZOOM,SATELLITE_NATIVE,STREETS_NATIVE,mapFrame,shouldFit,type MapFrame} from '../lib/mapZoom';
 import 'leaflet/dist/leaflet.css';
 import { Crosshair, Expand, RotateCcw } from 'lucide-react';
 import { ASTREA_CENTER, type Coordinate, type TerritoryPoint } from '../lib/territorialMaps';
@@ -8,19 +10,21 @@ import { BADGE_SIZE, badgeStyle, markerColor, markerLayout } from '../lib/marker
 
 export type BaseLayer = 'satellite' | 'streets';
 interface SatelliteRadarCanvasProps {
-  center?: Coordinate; points?: TerritoryPoint[]; selectedId?: string;
+  center?: Coordinate; closeUp?: Coordinate; fitScope?: string; points?: TerritoryPoint[]; selectedId?: string;
   layer?: BaseLayer; route?: Coordinate[]; pickedLocation?: Coordinate | null;
   onSelectPoint?: (point: TerritoryPoint) => void; onPickLocation?: (point: Coordinate) => void;
   compact?: boolean; fill?:boolean; geographicLayers?: GeographicLayer[]; fitCoordinates?: Coordinate[]; fitLabel?:string; markerLabels?: Record<string, string>;
   onSelectFeature?:(layerId:string,featureId:string)=>void;
 }
-export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ center = ASTREA_CENTER, points = [], selectedId,
+export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ center = ASTREA_CENTER, closeUp, fitScope, points = [], selectedId,
   layer = 'satellite', route = [], pickedLocation, onSelectPoint, onPickLocation, compact = false, fill=false, geographicLayers = [], fitCoordinates, fitLabel, markerLabels = {},onSelectFeature }) => {
   const container = useRef<HTMLDivElement>(null); const map = useRef<L.Map | null>(null);
   const callbacks = useRef({ onSelectPoint, onPickLocation }); callbacks.current = { onSelectPoint, onPickLocation };
   const featureCallback=useRef(onSelectFeature);featureCallback.current=onSelectFeature;
   const currentBounds = useRef<Coordinate[]>([]);
   currentBounds.current = fitCoordinates || [...points, ...route, ...geographicLayers.flatMap(layer => layer.features.flatMap(feature => feature.geometries.flatMap(geometry => geometry.coordinates)))];
+  const lastFit = useRef<MapFrame | undefined>(undefined);
+  const [zoom, setZoom] = useState(13);
   const [crowded, setCrowded] = useState(false);
   const [tileFailure, setTileFailure] = useState(false); const [expanded, setExpanded] = useState(false);
 
@@ -28,8 +32,12 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
     if (!container.current) return;
     // Leaflet 1.x puede terminar una animación después de retirar el mapa al cambiar de vista.
     const instance = L.map(container.current, { center: [center.latitude, center.longitude], zoom: compact ? 14 : 13,
-      minZoom: 3, maxZoom: 20, scrollWheelZoom: !compact, zoomAnimation: false, markerZoomAnimation: false });
+      minZoom: 3, maxZoom: DETAIL_ZOOM, touchZoom: true, bounceAtZoomLimits: false, scrollWheelZoom: !compact, zoomAnimation: false, markerZoomAnimation: false });
     map.current = instance;
+    lastFit.current = undefined;
+    instance.on('zoomend',()=>setZoom(instance.getZoom()));
+    instance.zoomControl.getContainer()?.querySelector('.leaflet-control-zoom-in')?.setAttribute('aria-label','Acercar');
+    instance.zoomControl.getContainer()?.querySelector('.leaflet-control-zoom-out')?.setAttribute('aria-label','Alejar');
     instance.on('click', event => callbacks.current.onPickLocation?.({ latitude: event.latlng.lat, longitude: event.latlng.lng }));
     L.control.scale({ imperial: false }).addTo(instance);
     const observer = new ResizeObserver(() => instance.invalidateSize()); observer.observe(container.current);
@@ -39,13 +47,19 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
   useEffect(() => {
     const instance = map.current; if (!instance) return;
     setTileFailure(false); let loaded = false;
-    const tiles = layer === 'satellite'
-      ? L.tileLayer(import.meta.env.VITE_SATELLITE_TILE_URL || 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-        { maxZoom: 20, maxNativeZoom: 20, attribution: 'Imágenes © <a href="https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9" target="_blank" rel="noreferrer">Esri</a>, Vantor, Earthstar Geographics y GIS User Community' })
-      : L.tileLayer(import.meta.env.VITE_STREET_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-        { maxZoom: 20, maxNativeZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors' });
+    const satelliteOptions = {
+      maxZoom: DETAIL_ZOOM, maxNativeZoom: SATELLITE_NATIVE, updateWhenIdle:true, keepBuffer:1,
+      attribution: 'Imágenes © <a href="https://www.arcgis.com/home/item.html?id=10df2279f9684e4a9f6a7f08febac2a9" target="_blank" rel="noreferrer">Esri</a>, Vantor, Earthstar Geographics y GIS User Community',
+    };
+    const custom=import.meta.env.VITE_SATELLITE_TILE_URL;
+    const tiles:L.GridLayer = layer === 'streets'
+      ? L.tileLayer(import.meta.env.VITE_STREET_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        { maxZoom: DETAIL_ZOOM, maxNativeZoom: STREETS_NATIVE, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors' })
+      : custom ? L.tileLayer(custom,{...satelliteOptions,maxNativeZoom:20}) : new WorldImageryLayer(satelliteOptions);
+    tiles.on('loading',()=>{loaded=false;});
     tiles.on('tileload', () => { loaded = true; setTileFailure(false); });
     tiles.on('tileerror', () => { if (!loaded) setTileFailure(true); }); tiles.addTo(instance);
+    // Los rótulos ampliados por encima de 20 taparían la imagen.
     const labels = layer === 'satellite' ? L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
       { maxZoom: 20, maxNativeZoom: 19, pane: 'overlayPane', attribution: 'Rótulos © Esri' }).addTo(instance) : null;
     return () => { instance.removeLayer(tiles); if (labels) instance.removeLayer(labels); };
@@ -139,6 +153,10 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
   }, [route]);
   useEffect(() => {
     if (fitCoordinates?.length && map.current) {
+      const next=mapFrame(fitCoordinates,fitScope);
+      const fit=shouldFit(lastFit.current,next,map.current.getZoom());
+      lastFit.current=next;
+      if(!fit)return;
       map.current.invalidateSize({animate:false});
       const roomForControls = fill && map.current.getSize().y >= 210;
       map.current.fitBounds(L.latLngBounds(fitCoordinates.map(point => [point.latitude, point.longitude])), {
@@ -146,7 +164,10 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
         maxZoom:fitCoordinates.length > 1 ? 19 : 17,
       });
     }
-  }, [fitCoordinates,fill]);
+  }, [fitCoordinates,fitScope,fill]);
+  useEffect(()=>{
+    if(closeUp)map.current?.setView([closeUp.latitude,closeUp.longitude],DETAIL_ZOOM,{animate:false});
+  },[closeUp]);
   const fitPoints = () => {
     const rows = currentBounds.current;
     if (rows.length) map.current?.fitBounds(L.latLngBounds(rows.map(point => [point.latitude, point.longitude])), { padding: [35, 35], maxZoom: fitCoordinates && rows.length > 1 ? 19 : 16 });
@@ -159,6 +180,7 @@ export const SatelliteRadarCanvas: React.FC<SatelliteRadarCanvasProps> = ({ cent
       <button type="button" aria-label="Centrar mapa" title="Centrar mapa" onClick={() => map.current?.setView([center.latitude, center.longitude], 13)} className="min-h-12 min-w-12 rounded p-3 hover:bg-slate-700"><RotateCcw size={20} /></button>
       {!compact && !fill && <button type="button" aria-label={expanded ? 'Reducir mapa' : 'Ampliar mapa'} title={expanded ? 'Reducir mapa' : 'Ampliar mapa'} onClick={() => setExpanded(value => !value)} className="min-h-12 min-w-12 rounded p-3 hover:bg-slate-700"><Expand size={20} /></button>}
     </div>
+    {zoom>=(layer==='streets'?STREETS_NATIVE+1:21) && <div className="pointer-events-none absolute left-3 top-24 z-[1000] rounded-md bg-slate-950/90 px-2 py-1 text-[11px] font-semibold text-white shadow-md">{zoom===DETAIL_ZOOM?'Zoom máximo':'Zoom '+zoom}</div>}
     {crowded && <p role="status" className="pointer-events-none absolute bottom-7 left-1/2 z-[1000] -translate-x-1/2 w-max max-w-[90%] rounded-lg bg-slate-950/90 px-3 py-2 text-center text-xs text-white">Acerca el mapa o consulta la lista de registros</p>}
     {tileFailure && <p role="alert" className="absolute left-14 right-3 top-16 z-[1000] rounded-lg bg-slate-950/95 p-3 text-xs text-amber-200">No se pudieron cargar las imágenes. Cambie a Calles o Google Maps y compruebe la conexión.</p>}
   </div>;

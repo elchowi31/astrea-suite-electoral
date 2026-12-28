@@ -23,7 +23,7 @@ const DataImportsView = lazy(()=>import('./components/DataImportsView').then(m=>
 const SurveysView = lazy(()=>import('./components/surveys/SurveysView').then(m=>({default:m.SurveysView})));
 const ResourcesView = lazy(()=>import('./components/operations/ResourcesView').then(m=>({default:m.ResourcesView})));
 import { DevicePersistencePanel, OfflineSyncStatus } from './components/DevicePersistence';
-import { RouteTrackingProvider } from './components/RouteTrackingProvider';
+import { RouteTrackingProvider, TrackingIndicator } from './components/RouteTrackingProvider';
 import {isTrackingAdministrator} from './lib/trackingPermissions';
 import {keepViewedTenant, type ViewerScope} from './lib/tenantSelection';
 const RouteOperationsView = lazy(()=>import('./components/RouteOperationsView').then(module=>({default:module.RouteOperationsView})));
@@ -619,7 +619,7 @@ export default function App() {
     <PageReportsProvider tab={activeTab} demo={demoActive}
       organization={tenants.find(t=>t.tenantId===selectedTenantId&&t.tenantId===currentTenant.tenantId)?.name||''}
       scope={JSON.stringify([navigation.scope,userRole,currentTenant.tenantId,currentUser.uid,currentUser.assignedCandidateId])}>
-    <RouteTrackingProvider user={currentUser} tenantId={currentUser.tenantId} monitorTenantId={currentTenant.tenantId}><div className="astrea-app min-h-screen bg-[#030712] text-slate-100 flex flex-col font-sans antialiased selection:bg-blue-500 selection:text-white relative isolate overflow-x-clip">
+    <RouteTrackingProvider key={currentUser.uid+"--"+currentUser.tenantId} user={currentUser} tenantId={currentUser.tenantId} monitorTenantId={currentTenant.tenantId}><div className="astrea-app min-h-screen bg-[#030712] text-slate-100 flex flex-col font-sans antialiased selection:bg-blue-500 selection:text-white relative isolate overflow-x-clip">
 
       {/* Top Navigation Header with Streamlined Toolbar & Profile Pill */}
       <Header
@@ -636,6 +636,7 @@ export default function App() {
         status={<PageReportMenu/>}
       />
 
+      <TrackingIndicator onOpen={()=>navigate('device')}/>
       <OfflineSyncStatus userId={currentUser.uid} tenantId={selectedTenantId || currentUser.tenantId}/>
       <DataHealthStatus tenantId={currentTenant.tenantId} userId={currentUser.uid}/>
       {/* Main Body Layout */}

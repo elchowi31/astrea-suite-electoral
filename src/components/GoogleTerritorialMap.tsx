@@ -2,16 +2,17 @@ import React, { useEffect, useState, useRef } from 'react';
 import { APIProvider, AdvancedMarker, Map, Pin, useMap } from '@vis.gl/react-google-maps';
 import { googleLocationUrl, type Coordinate, type TerritoryPoint } from '../lib/territorialMaps';
 import type { GeographicLayer } from '../lib/geographicImport';
+import {DETAIL_ZOOM,mapFrame,shouldFit,type MapFrame} from '../lib/mapZoom';
 import { badgeStyle, markerColor, markerLayout } from '../lib/markerLayout';
 
 const API_KEY = import.meta.env.VITE_GOOGLE_MAPS_PLATFORM_KEY || '';
 interface Props {
   markerLabels?: Record<string, string>;
-  center: Coordinate; points: TerritoryPoint[]; route: Coordinate[]; pickedLocation: Coordinate | null;
+  center: Coordinate; closeUp?:Coordinate; fitScope?:string; points: TerritoryPoint[]; route: Coordinate[]; pickedLocation: Coordinate | null;
   onSelectPoint: (point: TerritoryPoint) => void; onPickLocation: (point: Coordinate) => void;
   geographicLayers?: GeographicLayer[]; fitCoordinates?:Coordinate[];fill?:boolean;onSelectFeature?:(layerId:string,featureId:string)=>void;
 }
-const GoogleOverlays: React.FC<Pick<Props, 'center' | 'route' | 'geographicLayers'|'fitCoordinates'|'onSelectFeature'>> = ({ center, route, geographicLayers=[], fitCoordinates,onSelectFeature }) => {
+const GoogleOverlays: React.FC<Pick<Props, 'center' | 'closeUp' | 'fitScope' | 'route' | 'geographicLayers'|'fitCoordinates'|'onSelectFeature'>> = ({ center, closeUp, fitScope, route, geographicLayers=[], fitCoordinates,onSelectFeature }) => {
   const map = useMap();
   const featureCallback=useRef(onSelectFeature);featureCallback.current=onSelectFeature;
   useEffect(() => { map?.panTo({ lat: center.latitude, lng: center.longitude }); }, [map, center.latitude,center.longitude]);
@@ -31,7 +32,24 @@ const GoogleOverlays: React.FC<Pick<Props, 'center' | 'route' | 'geographicLayer
     shapes.forEach((shape,i)=>shape.addListener('click',()=>featureCallback.current?.(items[i].layerId,items[i].featureId)));
     return ()=>shapes.forEach(shape=>{google.maps.event.clearInstanceListeners(shape);shape.setMap(null);});
   },[map,geographicLayers]);
-  useEffect(()=>{if(!map||!fitCoordinates?.length)return;const bounds=new google.maps.LatLngBounds();fitCoordinates.forEach(point=>bounds.extend({lat:point.latitude,lng:point.longitude}));map.fitBounds(bounds,35);if(fitCoordinates.length===1)map.setZoom(17);},[map,fitCoordinates]);
+  const lastFit=useRef<MapFrame | undefined>(undefined);
+  useEffect(()=>{
+    if(!map||!fitCoordinates?.length)return;
+    const next=mapFrame(fitCoordinates,fitScope);
+    const fit=shouldFit(lastFit.current,next,map.getZoom()??13);
+    lastFit.current=next;
+    if(!fit)return;
+    const bounds=new google.maps.LatLngBounds();
+    fitCoordinates.forEach(point=>bounds.extend({lat:point.latitude,lng:point.longitude}));
+    map.fitBounds(bounds,35);
+    if(fitCoordinates.length===1)map.setZoom(17);
+  },[map,fitCoordinates,fitScope]);
+  useEffect(()=>{
+    if(!map||!closeUp)return;
+    const type=map.mapTypes.get(map.getMapTypeId()||'hybrid');
+    // Google limita el acercamiento al nivel disponible para este tipo de mapa.
+    map.moveCamera({center:{lat:closeUp.latitude,lng:closeUp.longitude},zoom:type?.maxZoom??DETAIL_ZOOM});
+  },[map,closeUp]);
   return null;
 };
 const GooglePoints: React.FC<Pick<Props,'points'|'markerLabels'|'onSelectPoint'>> = ({points,markerLabels,onSelectPoint}) => {
@@ -111,11 +129,11 @@ export const GoogleTerritorialMap: React.FC<Props> = props => {
   return <APIProvider apiKey={API_KEY} onError={() => setFailed(true)}>
     <div className="isolate overflow-hidden" style={{ height: props.fill?'100%':'min(65vh, 560px)', minHeight: props.fill?0:360 }} data-testid="google-map">
       <Map defaultCenter={{ lat: props.center.latitude, lng: props.center.longitude }} defaultZoom={13}
-        mapTypeId="hybrid" mapId={import.meta.env.VITE_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID'} gestureHandling="greedy"
+        mapTypeId="hybrid" mapId={import.meta.env.VITE_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID'} gestureHandling="greedy" zoomControl={true} cameraControl={false}
         onClick={event => { if (event.detail.latLng) props.onPickLocation({ latitude: event.detail.latLng.lat, longitude: event.detail.latLng.lng }); }}>
         <GooglePoints points={props.points} markerLabels={props.markerLabels} onSelectPoint={props.onSelectPoint}/>
         {props.pickedLocation && <AdvancedMarker position={{ lat: props.pickedLocation.latitude, lng: props.pickedLocation.longitude }} title="Ubicación seleccionada"><Pin background="#f59e0b" /></AdvancedMarker>}
-        <GoogleOverlays center={props.center} route={props.route} geographicLayers={props.geographicLayers} fitCoordinates={props.fitCoordinates} onSelectFeature={props.onSelectFeature}/>
+        <GoogleOverlays center={props.center} fitScope={props.fitScope} closeUp={props.closeUp} route={props.route} geographicLayers={props.geographicLayers} fitCoordinates={props.fitCoordinates} onSelectFeature={props.onSelectFeature}/>
       </Map>
     </div>
   </APIProvider>;
