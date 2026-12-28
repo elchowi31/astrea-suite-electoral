@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {PAVING_SATISFACTION_TEMPLATE as form} from '../src/lib/surveyTemplates.js';
-import {analyzeSurvey, ALL_SEGMENTS, prepareSurvey} from '../src/lib/surveyAnalytics.js';
+import {analyzeSurvey, ALL_SEGMENTS, calculations, prepareSurvey} from '../src/lib/surveyAnalytics.js';
 import type {SurveyAnswer,SurveyResponse} from '../src/lib/surveys.js';
 
 const records=(...texts:SurveyAnswer[]):SurveyResponse[]=>texts.map((text,i)=>({
@@ -28,6 +28,9 @@ test('La base global conserva el último envío por hogar y excluye pruebas ante
   assert.equal(base.duplicates,1);
   assert.equal(base.excluded,1);
   assert.equal(selected.count,1);
+  const math=calculations(base,selected).filter(x=>x.title.startsWith('Observaciones · '));
+  assert.equal(math.length,4);
+  assert(math.every(item=>item.math.startsWith('1 ÷ 4 × 100 = 25')));
   assert.equal(selected.vote!.total,4);
   assert.equal(selected.vote!.explicit,2);
   assert.deepEqual(selected.vote!.rows.map(r=>r.count),[1,1,1,1]);

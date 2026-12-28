@@ -179,6 +179,12 @@ export function calculations(base:Prepared, result:SurveyAnalysis) {
   }
   for(const i of result.indicators) lines.push({title:i.label,math:i.choice.answered?i.count+' ÷ '+i.choice.answered+' × 100 = '+percent(ratio(i.count,i.choice.answered)):'Sin base',
     note:'Se cuentan las opciones «'+i.labels.join('» y «')+'» sobre quienes respondieron esta pregunta.'});
+  if(result.vote?.total) {
+    const {total,rows}=result.vote;
+    for(const row of rows) lines.push({title:'Observaciones · '+row.label,
+      math:row.count+' ÷ '+total+' × 100 = '+percent(ratio(row.count,total)),
+      note:'Base global sin filtros. Cada encuesta única cuenta una vez, incluso si la observación está vacía.'});
+  }
   if(pop.available) lines.push({title:'Población declarada',math:pop.declared===null?'Sin base':'Suma de '+pop.households+(pop.households===1?' hogar':' hogares')+' = '+formatNumber(pop.declared)+(pop.declared===1?' persona':' personas')+'. Media por hogar = '+formatNumber(pop.declared)+' ÷ '+pop.households+' = '+formatNumber(ratio(pop.declared,pop.households)),
     note:'Se suma una sola vez el tamaño declarado de cada hogar. Se omiten los valores ausentes.'});
   if(pop.rows.length) lines.push({title:'Población por edad y sexo',math:pop.breakdown===null?'Sin base':formatNumber(pop.men)+' (hombres) y '+formatNumber(pop.women)+' (mujeres) · Total registrado = '+formatNumber(pop.breakdown),

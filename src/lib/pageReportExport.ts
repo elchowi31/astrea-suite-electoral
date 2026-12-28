@@ -49,9 +49,9 @@ const printable:ReportWriter={
     return '<table><colgroup>'+grid+'</colgroup><thead><tr>'+header+'</tr></thead><tbody>'+body+'</tbody></table>';
   },
   draw(kind,title,points){
-    const max=kind==='means'?5:Math.max(1,...points.map(p=>p[1]));
+    const max=kind==='percentage'?100:kind==='means'?5:Math.max(1,...points.map(p=>p[1]));
     return '<figure aria-label="'+escapeText(title)+'">'+points.map(([label,n])=>'<div><span>'+escapeText(label)
-      +'</span><i style="width:'+Math.max(0,100*n/max)+'%"></i><b>'+escapeText(display(n))+'</b></div>').join('')+'</figure>';
+      +'</span><i style="width:'+Math.max(0,100*n/max)+'%"></i><b>'+escapeText(display(n))+(kind==='percentage'?' %':'')+'</b></div>').join('')+'</figure>';
   },
 };
 export function printMarkup(data:PageReport,context:ReportContext){
