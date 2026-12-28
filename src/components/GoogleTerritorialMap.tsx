@@ -3,7 +3,7 @@ import { APIProvider, AdvancedMarker, Map, Pin, useMap } from '@vis.gl/react-goo
 import { googleLocationUrl, type Coordinate, type TerritoryPoint } from '../lib/territorialMaps';
 import type { GeographicLayer } from '../lib/geographicImport';
 import {DETAIL_ZOOM,mapFrame,shouldFit,type MapFrame} from '../lib/mapZoom';
-import { badgeStyle, markerColor, markerLayout } from '../lib/markerLayout';
+import { badgeStyle, markerColor, markerDimensions } from '../lib/markerLayout';
 
 const API_KEY = import.meta.env.VITE_GOOGLE_MAPS_PLATFORM_KEY || '';
 interface Props {
@@ -53,65 +53,16 @@ const GoogleOverlays: React.FC<Pick<Props, 'center' | 'closeUp' | 'fitScope' | '
   return null;
 };
 const GooglePoints: React.FC<Pick<Props,'points'|'markerLabels'|'onSelectPoint'>> = ({points,markerLabels,onSelectPoint}) => {
-  const map = useMap();
-  const [layout,setLayout] = useState(()=>markerLayout([],0,0));
-  useEffect(()=>{
-    if (!map) return;
-    const labeled = points.filter(p=>markerLabels?.[p.id]);
-    if (!labeled.length) { setLayout(markerLayout([],0,0)); return; }
-    // La proyección en píxeles del visor también tiene en cuenta inclinación y giro.
-    const overlay = new google.maps.OverlayView();
-    let lines:google.maps.Polyline[] = [];
-    let ready = false;
-    const arrange = ()=>{
-      const projection = overlay.getProjection();
-      if (!projection) return;
-      ready = true;
-      lines.forEach(line=>line.setMap(null));
-      lines = [];
-      const anchors = labeled.flatMap(point=>{
-        const location = new google.maps.LatLng(point.latitude,point.longitude);
-        const pixel = projection.fromLatLngToContainerPixel(location);
-        return pixel ? [{id:point.id,x:pixel.x,y:pixel.y,location}] : [];
-      });
-      const viewport = map.getDiv();
-      const next = markerLayout(anchors,viewport.clientWidth,viewport.clientHeight);
-      for (const p of anchors) {
-        const offset = next.offsets.get(p.id);
-        if (!offset || Math.hypot(offset.x,offset.y)<next.size/2) continue;
-        const end = projection.fromContainerPixelToLatLng(new google.maps.Point(p.x+offset.x,p.y+offset.y));
-        if (end) lines.push(new google.maps.Polyline({
-          map,path:[p.location,end],clickable:false,strokeColor:'#fff',strokeWeight:2,
-          icons:[{offset:'0%',icon:{path:google.maps.SymbolPath.CIRCLE,scale:3,strokeColor:'#fff',strokeWeight:1.5,fillColor:'#0f172a',fillOpacity:1}}],
-        }));
-      }
-      setLayout(next);
-    };
-    overlay.onAdd = overlay.onRemove = ()=>{};
-    overlay.draw = ()=>{if (!ready) arrange();};
-    overlay.setMap(map);
-    const listener = map.addListener('idle',arrange);
-    return ()=>{
-      listener.remove();
-      overlay.setMap(null);
-      lines.forEach(line=>line.setMap(null));
-    };
-  },[map,points,markerLabels]);
   return <>
     {points.map(point=>{
       const badge = markerLabels?.[point.id];
-      const shift = layout.offsets.get(point.id);
-      const anchors = badge ? {
-        anchorLeft:((shift?.x || 0)-layout.size/2)+'px',
-        anchorTop:((shift?.y || 0)-layout.size/2)+'px',
-      } : {};
-      return <AdvancedMarker key={point.id} position={{lat:point.latitude,lng:point.longitude}} {...anchors}
+      const center = badge ? -markerDimensions(badge).radius+'px' : undefined;
+      return <AdvancedMarker key={point.id} position={{lat:point.latitude,lng:point.longitude}} anchorLeft={center} anchorTop={center}
         title={`Ver ${point.name}`} onClick={()=>onSelectPoint(point)}>
-        {badge ? <span style={badgeStyle(badge,markerColor(point),false,layout.size)}>{badge}</span> :
+        {badge ? <span style={badgeStyle(badge,markerColor(point))}>{badge}</span> :
           <Pin background={markerColor(point)} borderColor="#fff" glyphColor="#fff"/>}
       </AdvancedMarker>;
     })}
-    {layout.crowded && <p role="status" className="pointer-events-none absolute bottom-7 left-1/2 z-10 -translate-x-1/2 w-max max-w-[90%] rounded-lg bg-slate-950/90 px-3 py-2 text-center text-xs text-white">Acerca el mapa o consulta la lista de registros</p>}
   </>;
 };
 
